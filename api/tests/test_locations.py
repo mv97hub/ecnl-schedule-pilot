@@ -18,7 +18,8 @@ from sqlmodel import SQLModel
 from app.database import engine
 from app.locations import make_venue_key
 from app.main import app
-from app.models import Base, Club, ScheduleGame, ScheduleTeam, VenueRating, VenueRecommendation, VenueTipVote
+from app.models import Base, Club, ScheduleGame, ScheduleTeam, VenueFieldPoint, VenueRating, VenueRecommendation, VenueTipVote
+from app.places import PIN_RULE_MATCH
 
 PROFILE = "probe-location-same"
 OTHER = "probe-location-other"
@@ -108,6 +109,8 @@ class LocationGuideTests(unittest.TestCase):
                         "DELETE FROM venue_recommendation WHERE city = 'Probeville' OR author_key LIKE 'probe-location-%'"
                     )
                 )
+            if connection.execute(text("SELECT to_regclass('public.venue_field_point')")).scalar() is not None:
+                connection.execute(text("DELETE FROM venue_field_point WHERE city = 'Probeville'"))
             if connection.execute(text("SELECT to_regclass('public.game')")).scalar() is not None:
                 connection.execute(
                     text(
@@ -445,6 +448,25 @@ class LocationGuideTests(unittest.TestCase):
             add_game(home.id, rival.id, "Davis Park - Field 2", "Probeville", "FL")
             add_game(home.id, rival.id, "Annex Grounds", "Probeville", "FL")
             add_game(rival.id, home.id, "Rival Stadium", "Rivalton", "GA")
+
+            def add_pin(name: str, lat: float) -> None:
+                session.add(
+                    VenueFieldPoint(
+                        venue_key=make_venue_key(name, "Probeville", "FL"),
+                        venue_name=name,
+                        city="Probeville",
+                        state="FL",
+                        status="found",
+                        latitude=lat,
+                        longitude=-81.66,
+                        formatted_address=f"{name}, Probeville, FL",
+                        pin_rule=PIN_RULE_MATCH,
+                        fetched_at=now,
+                    )
+                )
+
+            add_pin("Davis Park", 30.33)
+            add_pin("Annex Grounds", 30.34)
             session.commit()
 
         with TestClient(app) as client:
@@ -535,6 +557,27 @@ class LocationGuideTests(unittest.TestCase):
                 ordered[0]["upvotes"] - ordered[0]["downvotes"],
                 ordered[1]["upvotes"] - ordered[1]["downvotes"],
             )
+
+            detail = client.get("/locations/detail", params={"venue_key": davis_card["venue_key"]})
+            self.assertEqual(detail.status_code, 200, detail.text)
+            self.assertEqual(detail.json()["club"]["name"], "Probe Location FC")
+            self.assertEqual(detail.json()["club"]["logo_url"], "https://example.com/probe-location.png")
+            self.assertEqual(detail.json()["club"]["id"], 8803301)
+            rival_view = client.get(
+                "/locations/detail",
+                params={"venue_key": davis_card["venue_key"], "club": "8803302"},
+            )
+            self.assertEqual(rival_view.json()["club"]["name"], "Probe Location FC")
+            opened = client.get(
+                "/locations/detail",
+                params={"venue_key": davis_card["venue_key"], "club": "8803301"},
+            )
+            self.assertEqual(opened.json()["club"]["id"], 8803301)
+
+            mapped = client.get("/locations/map/club", params={"club": "8803301"})
+            self.assertEqual(mapped.status_code, 200, mapped.text)
+            self.assertEqual(sorted(tip["title"] for tip in mapped.json()["tips"]), ["Annex Inn", "Davis Inn"])
+            self.assertTrue(all(tip["category"] == "HOTEL" for tip in mapped.json()["tips"]))
 
 
 if __name__ == "__main__":

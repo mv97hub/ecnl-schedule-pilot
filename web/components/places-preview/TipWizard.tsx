@@ -4,6 +4,7 @@ import { LoaderCircle, Star } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { CommentBox, TIP_PLACEHOLDER, TermsCheckbox } from "@/components/CommentFields";
 import { EMPTY_ADDRESS, PlaceNameInput, formatTipAddress, matchesPlace, tipNoteRequired, type PlaceAddressDraft } from "@/components/PlaceNameInput";
@@ -220,6 +221,20 @@ function TipWizard({
         tags,
         place_id: searchable ? placeId : null,
         formatted_address: searchable && !placeId ? formatTipAddress(address) || null : null,
+      });
+      flushSync(() => {
+        setStep(0);
+        setCategory("HOTEL");
+        setTitle("");
+        setPlaceId(null);
+        setAddress(EMPTY_ADDRESS);
+        setDraftPoint(null);
+        setTipStars(0);
+        setTags([]);
+        setReview("");
+        setAgreed(false);
+        setStepError(null);
+        setSaving(false);
       });
       router.push(backHref);
     } catch (err: unknown) {

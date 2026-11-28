@@ -12,7 +12,6 @@ const MATCHED = new Set<TipCategory>(["HOTEL", "RESTAURANT", "COFFEE_GAP"]);
 export function matchesPlace(category: TipCategory): boolean {
   return MATCHED.has(category);
 }
-const PAUSE_MS = 400;
 const MIN_CHARS = 3;
 
 type VenueRef = {
@@ -175,8 +174,9 @@ export function PlaceNameInput({
   }
 
   const searchToken = useRef(0);
+  const fieldMatched = point.kind === "ready" && point.status === "found";
   const runSearch = useCallback(() => {
-    if (!searchable || !confirmed || declined || placeId || !venueKey) return;
+    if (!searchable || declined || placeId || !venueKey) return;
     const query = value.trim();
     if (query.length < MIN_CHARS) {
       setSuggestions([]);
@@ -201,26 +201,13 @@ export function PlaceNameInput({
       .finally(() => {
         if (searchToken.current === token) setLooking(false);
       });
-  }, [searchable, confirmed, declined, placeId, venueKey, category, value]);
+  }, [searchable, declined, placeId, venueKey, category, value]);
 
-  useEffect(() => {
-    if (!searchable || !confirmed || declined || placeId || !venueKey) {
-      setSuggestions([]);
-      setLooking(false);
-      return;
-    }
-    const query = value.trim();
-    if (query.length < MIN_CHARS) {
-      setSuggestions([]);
-      setLooking(false);
-      setNote(null);
-      return;
-    }
-    const handle = window.setTimeout(() => runSearch(), PAUSE_MS);
-    return () => {
-      window.clearTimeout(handle);
-    };
-  }, [searchable, confirmed, declined, placeId, venueKey, value, runSearch]);
+  function onSearch() {
+    if (!fieldMatched || declined || locked) return;
+    if (!confirmed) setConfirmed(true);
+    runSearch();
+  }
 
   const found = point.kind === "ready" && point.status === "found" && point.formatted_address;
   const showCredit = Boolean(searchable && (found || suggestions.length > 0 || placeId));
@@ -239,7 +226,7 @@ export function PlaceNameInput({
           onKeyDown={(event) => {
             if (event.key !== "Enter" || !searchable) return;
             event.preventDefault();
-            runSearch();
+            onSearch();
           }}
           autoComplete="off"
           data-place-name
@@ -253,8 +240,8 @@ export function PlaceNameInput({
           <button
             type="button"
             data-place-search
-            onClick={() => runSearch()}
-            disabled={!confirmed || declined || locked || !venueKey || looking || value.trim().length < MIN_CHARS}
+            onClick={onSearch}
+            disabled={!fieldMatched || declined || locked || looking || value.trim().length < MIN_CHARS}
             className="mt-1 h-10 shrink-0 rounded-xl bg-gold px-3 text-sm font-medium text-navy disabled:cursor-not-allowed disabled:opacity-50"
           >
             Search
@@ -278,11 +265,16 @@ export function PlaceNameInput({
           {confirmed ? null : declined ? (
             <p className="mt-1 text-xs text-stone-500">The name is saved as you type it.</p>
           ) : (
-            <div className="mt-2 flex flex-wrap gap-2">
-              <button type="button" onClick={() => setConfirmed(true)} className="rounded-full bg-gold px-3 py-1.5 text-sm font-medium text-navy">
-                Search near this field
-              </button>
-              <button type="button" onClick={() => setDeclined(true)} className="rounded-full border border-stone-200 bg-white px-3 py-1.5 text-sm font-medium text-ink">
+            <div className="mt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setDeclined(true);
+                  setSuggestions([]);
+                  setNote(null);
+                }}
+                className="rounded-full border border-stone-200 bg-white px-3 py-1.5 text-sm font-medium text-ink"
+              >
                 Not this field
               </button>
             </div>
@@ -291,7 +283,7 @@ export function PlaceNameInput({
       ) : null}
       {point.kind === "ready" && point.status === "found" && !point.formatted_address ? (
         <p className="mt-2 text-xs text-stone-500" data-field-point="saved">
-          Searching within 25 miles of the saved pin for this field.
+          Search looks within 25 miles of the saved pin for this field.
         </p>
       ) : null}
       {point.kind === "ready" && point.status === "miss" ? (
@@ -309,8 +301,8 @@ export function PlaceNameInput({
           Place search is unavailable. The name is saved as you type it.
         </p>
       ) : null}
-      {confirmed && !placeId && value.trim().length < MIN_CHARS ? (
-        <p className="mt-2 text-xs text-stone-500">Type a hotel, restaurant, or hangout name to see nearby places.</p>
+      {fieldMatched && !declined && !placeId && value.trim().length < MIN_CHARS ? (
+        <p className="mt-2 text-xs text-stone-500">Type at least 3 letters, then use Search.</p>
       ) : null}
       {looking ? <p className="mt-2 text-xs text-stone-500">Looking up places</p> : null}
       {suggestions.length > 0 ? (

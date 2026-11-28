@@ -143,8 +143,10 @@ export function fetchLocations(
 export function fetchLocationDetail(
   venueKey: string,
   home?: { formatted: string; latitude: number | null; longitude: number | null } | null,
+  clubId?: string | null,
 ): Promise<LocationDetail> {
   const params = new URLSearchParams({ venue_key: venueKey });
+  if (clubId) params.set("club", clubId);
   if (home?.formatted) params.set("home", home.formatted);
   if (home?.latitude != null && home.longitude != null) {
     params.set("home_lat", String(home.latitude));
@@ -219,6 +221,7 @@ export type ClubMapPayload = {
   club_id: number | string;
   club_name: string;
   fields: MapFieldPoint[];
+  tips?: MapTipPoint[];
 };
 
 export function fetchFieldMap(venueKey: string): Promise<FieldMapPayload> {

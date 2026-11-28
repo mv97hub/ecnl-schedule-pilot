@@ -4,6 +4,7 @@ import { LoaderCircle } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { CommentBox, TIP_PLACEHOLDER, TermsCheckbox } from "@/components/CommentFields";
 import { EMPTY_ADDRESS, PlaceNameInput, StaticFieldName, formatTipAddress, matchesPlace, tipNoteRequired, type PlaceAddressDraft } from "@/components/PlaceNameInput";
@@ -34,9 +35,14 @@ const TIP_TAGS = [
 const fieldClass = "mt-1 h-10 w-full rounded-xl border border-stone-200 bg-white px-3 text-sm text-navy";
 
 export function AddFamilyTip() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const clubId = (searchParams.get("club") ?? "").trim();
+  const draft = searchParams.get("draft") ?? "start";
+  return <AddFamilyTipScreen key={`${clubId}:${draft}`} clubId={clubId} />;
+}
+
+function AddFamilyTipScreen({ clubId }: { clubId: string }) {
+  const router = useRouter();
   const [clubName, setClubName] = useState("");
   const [fields, setFields] = useState<LocationCard[]>([]);
   const [venueKey, setVenueKey] = useState("");
@@ -125,6 +131,18 @@ export function AddFamilyTip() {
         tags,
         place_id: matchesPlace(category) ? placeId : null,
         formatted_address: matchesPlace(category) && !placeId ? formatTipAddress(address) || null : null,
+      });
+      flushSync(() => {
+        setCategory("HOTEL");
+        setTitle("");
+        setTipStars(0);
+        setTags([]);
+        setReview("");
+        setPlaceId(null);
+        setAddress(EMPTY_ADDRESS);
+        setTipError(null);
+        setAgreed(false);
+        setSaving(false);
       });
       router.push(backHref);
     } catch (err: unknown) {
