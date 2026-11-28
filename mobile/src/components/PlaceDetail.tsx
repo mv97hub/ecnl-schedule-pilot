@@ -384,6 +384,9 @@ export function PlaceDetail({
         </Text>
         {fieldMap.data?.formatted_address ? <Text style={{ color: colors.ink }}>{fieldMap.data.formatted_address}</Text> : null}
       </View>
+      <View style={{ alignItems: "center" }}>
+        <GoldButton label="Add a family tip" onPress={() => beginTip(place)} />
+      </View>
       <OutlineButton
         label="Directions"
         onPress={() => openMaps({ name: place.venue_name, city: place.city, state: place.state })}
@@ -392,19 +395,33 @@ export function PlaceDetail({
       <Card style={{ paddingVertical: 12, gap: 8 }}>
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
           <Text style={{ color: colors.navy, fontSize: 18, fontWeight: "800" }}>Scorecard</Text>
-          <Text style={{ color: colors.secondary, flexShrink: 1, textAlign: "right" }}>
-            {place.overall == null ? "No ratings yet" : `${scoreText(place.overall)} overall`}
-            {place.my_rating?.edited ? " · Edited" : ""}
-          </Text>
+          <View style={{ flexDirection: "row", alignItems: "baseline", gap: 4, flexShrink: 1 }}>
+            {place.overall == null ? (
+              <Text style={{ color: colors.secondary, textAlign: "right" }}>No ratings yet</Text>
+            ) : (
+              <>
+                <Text style={{ color: colors.navy, fontSize: 22, fontWeight: "800" }}>{scoreText(place.overall)}</Text>
+                <Text style={{ color: colors.secondary }}>overall</Text>
+              </>
+            )}
+            {place.my_rating?.edited ? <Text style={{ color: colors.secondary }}> · Edited</Text> : null}
+          </View>
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <View style={{ flex: 1 }} />
+          <Text style={{ width: YOU_COLUMN, textAlign: "center", color: colors.secondary, fontSize: 11, fontWeight: "800", letterSpacing: 0.6 }}>YOU</Text>
+          <Text style={{ width: ALL_COLUMN, textAlign: "right", color: colors.secondary, fontSize: 11, fontWeight: "800", letterSpacing: 0.6 }}>ALL</Text>
         </View>
         <View style={{ gap: 2 }}>
-          {SCORE_ROWS.map(([key, label]) =>
-            signedIn ? (
-              <StarPicker key={key} label={label} average={place[key]} value={scores[key]} onChange={(value) => chooseScore(place, key, value)} />
-            ) : (
-              <StarReadout key={key} label={label} value={place[key]} />
-            ),
-          )}
+          {SCORE_ROWS.map(([key, label]) => (
+            <ScoreStripRow
+              key={key}
+              label={label}
+              average={place[key]}
+              value={signedIn ? scores[key] : 0}
+              onChange={(value) => (signedIn ? chooseScore(place, key, value) : askSignIn(place))}
+            />
+          ))}
         </View>
         {signedIn ? (
           <View style={{ gap: 8 }}>
@@ -428,6 +445,35 @@ export function PlaceDetail({
         </Card>
       ) : null}
 
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <View accessibilityLabel={`${stayTips.length} Stay`} style={tileStyle}>
+          <FontAwesome name="bed" size={22} color={colors.navy} />
+          <Text style={tileCount}>{stayTips.length}</Text>
+          <Text style={tileLabel}>Stay</Text>
+        </View>
+        <View accessibilityLabel={`${eatTips.length} Restaurants`} style={tileStyle}>
+          <FontAwesome name="cutlery" size={22} color={colors.navy} />
+          <Text style={tileCount}>{eatTips.length}</Text>
+          <Text style={tileLabel}>Restaurants</Text>
+        </View>
+        <View accessibilityLabel={`${otherTips.length} Tips`} style={tileStyle}>
+          <FontAwesome name="futbol-o" size={22} color={colors.navy} />
+          <Text style={tileCount}>{otherTips.length}</Text>
+          <Text style={tileLabel}>Tips</Text>
+        </View>
+      </View>
+      {tipError && !tipOpen ? <Text style={{ color: colors.ink }}>{tipError}</Text> : null}
+
+      {mapPoints.length > 0 ? <FieldMap points={mapPoints} focusId={null} onSelect={() => undefined} height={mapHeight} /> : null}
+      {fieldMap.data && fieldMap.data.latitude == null ? <Text style={{ color: colors.secondary }}>No map point for this field yet.</Text> : null}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+        <MapLegend swatch={colors.navy} label="Field" />
+        <MapLegend icon="bed" label="Stay" />
+        <MapLegend icon="cutlery" label="Restaurants" />
+        <MapLegend icon="map-marker" label="Other saved places" />
+      </View>
+      <Text style={{ color: colors.secondary, lineHeight: 18 }}>Pins are saved lookups, not verified locations. Map data © OpenStreetMap.</Text>
+
       <View style={{ gap: 8 }}>
         <Text style={{ color: colors.navy, fontSize: 20, fontWeight: "800" }}>Stay</Text>
         {stayTips.length === 0 ? <Text style={{ color: colors.secondary }}>No hotels yet.</Text> : tipList(stayTips)}
@@ -440,18 +486,6 @@ export function PlaceDetail({
         <Text style={{ color: colors.navy, fontSize: 20, fontWeight: "800" }}>Tips</Text>
         {otherTips.length === 0 ? <Text style={{ color: colors.secondary }}>No other tips yet.</Text> : tipList(otherTips)}
       </View>
-      {tipError && !tipOpen ? <Text style={{ color: colors.ink }}>{tipError}</Text> : null}
-      <GoldButton label="Add a family tip" onPress={() => beginTip(place)} />
-
-      {mapPoints.length > 0 ? <FieldMap points={mapPoints} focusId={null} onSelect={() => undefined} height={mapHeight} /> : null}
-      {fieldMap.data && fieldMap.data.latitude == null ? <Text style={{ color: colors.secondary }}>No map point for this field yet.</Text> : null}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-        <MapLegend swatch={colors.navy} label="Field" />
-        <MapLegend icon="bed" label="Stay" />
-        <MapLegend icon="cutlery" label="Restaurants" />
-        <MapLegend icon="map-marker" label="Other saved places" />
-      </View>
-      <Text style={{ color: colors.secondary, lineHeight: 18 }}>Pins are saved lookups, not verified locations. Map data © OpenStreetMap.</Text>
 
       <GameList title="Upcoming games" games={place.upcoming} />
       <GameList title="Recent games" games={place.recent} />
@@ -768,18 +802,49 @@ function TipSheet({ onClose, children }: { onClose: () => void; children: ReactN
   );
 }
 
-function StarReadout({ label, value }: { label: string; value: number | null }) {
-  const filled = value == null ? 0 : Math.max(0, Math.min(5, Math.round(value)));
+const YOU_COLUMN = 118;
+const ALL_COLUMN = 36;
+
+function ScoreStripRow({
+  label,
+  average,
+  value,
+  onChange,
+}: {
+  label: string;
+  average: number | null;
+  value: number;
+  onChange: (value: number) => void;
+}) {
   return (
-    <View style={{ gap: 4 }}>
-      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-        <Text style={{ color: colors.ink, flex: 1 }}>{label}</Text>
-        <Text style={{ color: colors.secondary, flexShrink: 0 }}>Everyone {scoreText(value)}</Text>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 }}>
+      <Text style={{ color: colors.ink, flex: 1 }}>{label}</Text>
+      <View style={{ width: YOU_COLUMN, flexDirection: "row", justifyContent: "center" }}>
+        {[1, 2, 3, 4, 5].map((score) => (
+          <Hit key={score} label={`${label} ${score} of 5`} onPress={() => onChange(score)} style={{ width: 22, alignItems: "center", minHeight: 36 }}>
+            <FontAwesome name={score <= value ? "star" : "star-o"} size={16} color={score <= value ? colors.gold : colors.line} />
+          </Hit>
+        ))}
       </View>
-      <StarGlyphs value={filled} />
+      <Text style={{ width: ALL_COLUMN, textAlign: "right", color: colors.navy, fontWeight: "800", fontVariant: ["tabular-nums"] }}>{scoreText(average)}</Text>
     </View>
   );
 }
+
+const tileStyle = {
+  flex: 1,
+  backgroundColor: colors.white,
+  borderRadius: 16,
+  borderWidth: 1,
+  borderColor: colors.line,
+  alignItems: "center",
+  paddingVertical: 14,
+  paddingHorizontal: 4,
+  gap: 4,
+} as const;
+
+const tileCount = { color: colors.navy, fontSize: 22, fontWeight: "800" } as const;
+const tileLabel = { color: colors.secondary, fontSize: 12, textAlign: "center" } as const;
 
 function StarPicker({
   label,

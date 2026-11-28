@@ -78,7 +78,6 @@ function UnsignedHome() {
             <Crest uri={club.logo_url} name={club.name} size={64} />
             <View style={{ flex: 1, gap: 4 }}>
               <Text style={{ color: colors.white, fontSize: 28, fontWeight: "800" }}>{club.name}</Text>
-              <Text style={{ color: colors.white, fontSize: 18, fontVariant: ["tabular-nums"], fontWeight: "700" }}>{wdl(club.record)} W-D-L</Text>
               <Text style={{ color: "rgba(255,255,255,0.75)" }}>
                 Last 10 days {last.wins}-{last.draws}-{last.losses}
               </Text>

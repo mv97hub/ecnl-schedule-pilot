@@ -10,9 +10,11 @@ import type { MapPoint } from "@/components/fieldMap";
 import { WindowSlider } from "@/components/WindowSlider";
 import { GameLinks } from "@/components/GameLinks";
 import { Card, Chip, Crest, Hit, Loading, Notice, PreferencesButton } from "@/components/ui";
-import { fetchLocationDetail, fetchWeekend } from "@/lib/api";
+import { fetchLocationDetail, fetchSchedule, fetchWeekend } from "@/lib/api";
 import { loadDeviceWeekend } from "@/lib/deviceWeekend";
-import { homeWindowEnd, sliderRangeEnd } from "@/lib/homeScreen";
+import { placePath } from "@/lib/finishSignIn";
+import { easternDay, homeWindowEnd, sliderRangeEnd } from "@/lib/homeScreen";
+import { lastPlayedChips, type RecentChip } from "@/lib/recentGames";
 import {
   buildOpponents,
   buildPins,
@@ -27,7 +29,7 @@ import {
 } from "@/lib/weekend";
 import { useFavorites } from "@/store/favorites";
 import { useSession } from "@/store/session";
-import { colors } from "@/theme";
+import { colors, resultColor } from "@/theme";
 
 export function SignedInHome({ token }: { token: string | null }) {
   const insets = useSafeAreaInsets();
@@ -100,6 +102,34 @@ export function SignedInHome({ token }: { token: string | null }) {
     })),
   });
   const details = new Map(lookups.map((venue, index) => [venue.id, detailQueries[index]]));
+  const recentTeams = payload?.teams ?? [];
+  const scheduleQueries = useQueries({
+    queries: recentTeams.map((team) => ({
+      queryKey: ["schedule", "recent", team.id],
+      queryFn: () => fetchSchedule(team.id, "all"),
+      staleTime: 60_000,
+    })),
+  });
+  const recentChips = lastPlayedChips(
+    recentTeams.flatMap((team, index) => {
+      const squadLabel = `${team.age_group} ${team.gender === "girls" ? "Girls" : "Boys"}`;
+      return (scheduleQueries[index]?.data?.games ?? []).map((game) => ({
+        id: game.id,
+        startsAt: game.starts_at,
+        status: game.status,
+        side: game.side,
+        homeScore: game.home_score,
+        awayScore: game.away_score,
+        result: game.team_result,
+        venueName: game.venue_name,
+        city: game.city,
+        state: game.state,
+        fieldName: game.field_name,
+        opponentName: game.opponent.name,
+        squadLabel,
+      }));
+    }),
+  );
 
   const points = useMemo<MapPoint[]>(() => {
     const markers: MapPoint[] = pins.map((pin) => ({
@@ -153,7 +183,16 @@ export function SignedInHome({ token }: { token: string | null }) {
         scrollRef.current = node;
       }}
       style={{ flex: 1, backgroundColor: colors.bone }}
-      refreshControl={<RefreshControl refreshing={weekend.isRefetching} tintColor={colors.navy} onRefresh={() => void weekend.refetch()} />}
+      refreshControl={
+        <RefreshControl
+          refreshing={weekend.isRefetching}
+          tintColor={colors.navy}
+          onRefresh={() => {
+            void weekend.refetch();
+            for (const query of scheduleQueries) void query.refetch();
+          }}
+        />
+      }
     >
       <View>
         <View style={{ backgroundColor: colors.navy, paddingTop: insets.top + 16, paddingHorizontal: 20, paddingBottom: 22, gap: 12 }}>
@@ -167,17 +206,35 @@ export function SignedInHome({ token }: { token: string | null }) {
               <Text style={{ color: colors.white, fontSize: 28, fontWeight: "800" }}>
                 {payload?.club_name ?? (weekend.isPending ? "Loading" : "Choose a club or a team")}
               </Text>
-              {payload?.record ? (
-                <Text style={{ color: colors.white, fontSize: 18, fontVariant: ["tabular-nums"], fontWeight: "700" }}>
-                  {payload.record.wins}-{payload.record.draws}-{payload.record.losses} W-D-L
-                </Text>
-              ) : null}
               {payload?.club_games ? <Text style={{ color: colors.gold, fontWeight: "800" }}>Club games</Text> : null}
             </View>
           </View>
           <Hit label="Edit club and teams" onPress={() => router.push("/profile-favorites" as Href)}>
             <Text style={{ color: colors.white, fontWeight: "700", textDecorationLine: "underline" }}>Edit club and teams</Text>
           </Hit>
+          {recentChips.length > 0 ? (
+            <View style={{ gap: 8 }}>
+              <Text style={{ color: colors.gold, fontWeight: "800", letterSpacing: 0.6, fontSize: 12 }}>RECENT GAMES</Text>
+              {recentChips.map((chip) => (
+                <RecentGameChip
+                  key={chip.id}
+                  chip={chip}
+                  onTip={() =>
+                    router.push(
+                      placePath({
+                        venueName: chip.venueName,
+                        city: chip.city,
+                        state: chip.state,
+                        tip: true,
+                        clubName: payload?.club_name,
+                        logoUrl: payload?.club_logo_url,
+                      }) as Href,
+                    )
+                  }
+                />
+              ))}
+            </View>
+          ) : null}
         </View>
 
         <View
@@ -325,6 +382,28 @@ export function SignedInHome({ token }: { token: string | null }) {
         </View>
       </View>
     </ScrollView>
+  );
+}
+
+function RecentGameChip({ chip, onTip }: { chip: RecentChip; onTip: () => void }) {
+  const day = easternDay(new Date(chip.startsAt));
+  return (
+    <View style={{ borderWidth: 1, borderColor: colors.gold, borderRadius: 16, padding: 12, flexDirection: "row", alignItems: "center", gap: 10 }}>
+      <View style={{ width: 56, alignItems: "center", gap: 4 }}>
+        <Text style={{ color: colors.white, fontSize: 20, fontWeight: "800", fontVariant: ["tabular-nums"] }}>{chip.score}</Text>
+        <View style={{ minWidth: 28, minHeight: 28, borderRadius: 8, backgroundColor: resultColor(chip.result), alignItems: "center", justifyContent: "center", paddingHorizontal: 6 }}>
+          <Text style={{ color: colors.white, fontWeight: "800" }}>{chip.result}</Text>
+        </View>
+      </View>
+      <View style={{ flex: 1, gap: 2 }}>
+        {day ? <Text style={{ color: colors.gold, fontWeight: "700", fontSize: 13 }}>{dayLabel(day)}</Text> : null}
+        <Text style={{ color: colors.white, fontWeight: "800" }}>{chip.matchup}</Text>
+        <Text style={{ color: "rgba(255,255,255,0.75)", fontSize: 13 }}>{chip.fieldLine}</Text>
+      </View>
+      <Hit label={`Add a tip at ${chip.venueName}`} onPress={onTip} style={{ backgroundColor: colors.gold, borderRadius: 20, paddingHorizontal: 12, alignItems: "center" }}>
+        <Text style={{ color: colors.navy, fontWeight: "800" }}>Add a tip</Text>
+      </Hit>
+    </View>
   );
 }
 

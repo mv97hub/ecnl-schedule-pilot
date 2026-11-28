@@ -24,12 +24,17 @@ test("places puts the family tip above the map and the club tips last", () => {
 });
 
 test("the field screen stacks the scorecard, tips, and map", () => {
+  const addTip = detail.indexOf('label="Add a family tip"');
+  const directions = detail.indexOf('label="Directions"');
   const scorecard = detail.indexOf(">Scorecard<");
   const stay = detail.indexOf(">Stay<");
   const restaurants = detail.indexOf(">Restaurants<");
   const tips = detail.indexOf(">Tips<");
   const map = detail.indexOf("<FieldMap");
-  assert.ok(scorecard > 0 && stay > scorecard && restaurants > stay && tips > restaurants && map > tips);
+  assert.ok(addTip > 0 && directions > addTip && scorecard > directions);
+  assert.ok(stay > scorecard && restaurants > stay && tips > restaurants && map > tips);
+  assert.match(detail, />YOU</);
+  assert.match(detail, />ALL</);
   assert.match(detail, /setStep\(0\)/);
   assert.match(detail, /accessibilityLabel="Search"/);
   assert.equal(detail.split('accessibilityLabel="Search"').length - 1, 1);
