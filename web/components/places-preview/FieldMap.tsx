@@ -13,13 +13,14 @@ export type MapPin = {
   kind: "field" | "stay" | "eat" | "hangout" | "activity" | "parking" | "tip" | "draft";
 };
 
+/** Family-tip fills stay dark so they read on the beige map. Field stays navy. */
 const COLOR: Record<MapPin["kind"], string> = {
   field: "#14284B",
-  stay: "#C4A35A",
-  eat: "#3F6F54",
-  hangout: "#8B5E3C",
-  activity: "#3D5A80",
-  parking: "#57534E",
+  stay: "#645216",
+  eat: "#1D533A",
+  hangout: "#692E1C",
+  activity: "#1E40AF",
+  parking: "#3F3A36",
   tip: "#78716C",
   draft: "#B45309",
 };
