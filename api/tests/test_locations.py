@@ -314,7 +314,12 @@ class LocationGuideTests(unittest.TestCase):
             )
             self.assertEqual(created.status_code, 200, created.text)
             tip = created.json()
-            self.assertEqual(tip["author_name"], "Tip Family")
+            self.assertEqual(tip["author_name"], "")
+            with Session(engine) as session:
+                stored_tip = session.scalar(select(VenueRecommendation).where(VenueRecommendation.id == tip["id"]))
+            self.assertIsNotNone(stored_tip)
+            assert stored_tip is not None
+            self.assertEqual(stored_tip.author_name, "Tip Family")
             self.assertTrue(tip["created_at"])
             self.assertEqual(tip["upvotes"], 0)
             self.assertEqual(tip["downvotes"], 0)

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { assembleDeviceWeekend, easternDay, homeKind } from "./homeScreen.ts";
+import { assembleDeviceWeekend, easternDay, homeKind, homeWindowEnd, sliderRangeEnd } from "./homeScreen.ts";
 import type { WeekendTeam } from "./types.ts";
 
 const boys: WeekendTeam = { id: 1, name: "Surf", age_group: "U15", gender: "boys", tier: "ECNL" };
@@ -129,7 +129,7 @@ test("a stored field pin is drawn and a schedule coordinate cannot be", () => {
   assert.equal(tbd?.pin_missing, true);
   assert.equal(map.home, null);
   assert.equal(map.window_start, "2026-11-28");
-  assert.equal(map.window_end, "2027-01-08");
+  assert.equal(map.window_end, "2027-02-28");
   assert.equal(map.games.some((game) => game.pin?.latitude === 32.1), false);
 });
 
@@ -180,6 +180,20 @@ test("games before today are left out and the slider range reaches the last game
   assert.deepEqual(map.games.map((game) => game.id), [3]);
   assert.equal(map.range_end, "2027-04-02");
   assert.equal(map.games[0]?.pin_missing, true);
+});
+
+test("the home slider defaults to three months and still reaches a later game", () => {
+  assert.equal(homeWindowEnd("2026-11-28"), "2027-02-28");
+  assert.equal(homeWindowEnd("2026-01-31"), "2026-04-30");
+  assert.equal(homeWindowEnd("2024-11-30"), "2025-02-28");
+  assert.equal(sliderRangeEnd("2026-11-28", "2026-12-15"), "2027-02-28");
+  assert.equal(sliderRangeEnd("2026-11-28", "2027-04-02"), "2027-04-02");
+  const home = readFileSync(new URL("../components/SignedInHome.tsx", import.meta.url), "utf8");
+  const copy = readFileSync(new URL("./fieldFamily.ts", import.meta.url), "utf8");
+  assert.match(home, /three months/);
+  assert.doesNotMatch(home, /six weeks/);
+  assert.match(home, /FieldFamilySummary/);
+  assert.match(copy, /No Family Tips Yet/);
 });
 
 test("an eastern kickoff keeps the New York calendar day", () => {

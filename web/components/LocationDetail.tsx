@@ -522,7 +522,6 @@ function LocationDetailView({ venueKey }: { venueKey: string }) {
                         {tip.edited ? <span className="ml-2 text-[10px] font-medium uppercase tracking-wide text-stone-400">Edited</span> : null}
                       </p>
                       <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-stone-500">
-                        <span>{tip.author_name}</span>
                         <span data-tip-added={tip.created_at}>{formatPosted(tip.created_at)}</span>
                         <TipVotes
                           tip={tip}

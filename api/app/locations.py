@@ -576,7 +576,8 @@ def _recommendation_out(row: VenueRecommendation, my_vote: str | None = None) ->
         rating=row.rating,
         review_text=row.review_text,
         tags=_parse_tags(row.tags),
-        author_name=row.author_name,
+        # Places and field pages stay anonymous. The account name stays on the row for admin.
+        author_name="",
         upvotes=row.upvotes,
         downvotes=row.downvotes,
         my_vote=my_vote if my_vote in ("up", "down") else None,

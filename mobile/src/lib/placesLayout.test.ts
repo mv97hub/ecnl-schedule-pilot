@@ -14,6 +14,7 @@ test("places puts the family tip above the map and the club tips last", () => {
   assert.match(places, /icon: "cutlery"/);
   assert.match(places, /label: "Amenities"/);
   assert.doesNotMatch(places, /["']Amen["']/);
+  assert.doesNotMatch(places, /author_name/);
 });
 
 test("the field screen stacks the scorecard, tips, and map", () => {
@@ -30,4 +31,9 @@ test("the field screen stacks the scorecard, tips, and map", () => {
   assert.match(detail, /icon="bed"/);
   assert.match(detail, /icon="cutlery"/);
   assert.match(detail, /icon="map-marker"/);
+  assert.doesNotMatch(detail, /author_name/);
+  const guide = readFileSync(new URL("../../../web/components/LocationsGuide.tsx", import.meta.url), "utf8");
+  const field = readFileSync(new URL("../../../web/components/LocationDetail.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(guide, /author_name/);
+  assert.doesNotMatch(field, /author_name/);
 });

@@ -1,13 +1,28 @@
 import type { WeekendGame, WeekendMap, WeekendPin, WeekendTeam } from "./types.ts";
 
-const WINDOW_DAYS = 42;
 const EMPTY_NOTE = { surface: null, parking: null, line: null };
 
-function addDays(value: string, count: number): string {
+/** Same calendar day, clamped when the target month is shorter. */
+export function addMonths(value: string, count: number): string {
   const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(Date.UTC(year || 1970, (month || 1) - 1, day || 1));
-  date.setUTCDate(date.getUTCDate() + count);
-  return date.toISOString().slice(0, 10);
+  const cursor = new Date(Date.UTC(year || 1970, (month || 1) - 1, 1));
+  cursor.setUTCMonth(cursor.getUTCMonth() + count);
+  const last = new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, 0)).getUTCDate();
+  cursor.setUTCDate(Math.min(day || 1, last));
+  return cursor.toISOString().slice(0, 10);
+}
+
+/** Default home slider: today through the same calendar day three months later. */
+export function homeWindowEnd(today: string): string {
+  return addMonths(today, 3);
+}
+
+/** The track reaches the default window, and any game day after it. */
+export function sliderRangeEnd(rangeStart: string, rangeEnd: string): string {
+  if (!rangeStart) return rangeEnd;
+  const wanted = homeWindowEnd(rangeStart);
+  if (!rangeEnd || wanted > rangeEnd) return wanted;
+  return rangeEnd;
 }
 
 /**
@@ -34,7 +49,7 @@ export function easternDay(instant: Date): string {
 }
 
 export function emptyWeekend(today: string): WeekendMap {
-  const end = addDays(today, WINDOW_DAYS - 1);
+  const end = homeWindowEnd(today);
   return {
     has_favorites: false,
     club_name: null,
@@ -124,7 +139,7 @@ export function assembleDeviceWeekend(input: {
   fields: StoredField[];
 }): WeekendMap {
   const today = input.today;
-  const windowEnd = addDays(today, WINDOW_DAYS - 1);
+  const windowEnd = homeWindowEnd(today);
   const fields = indexFields(input.fields);
   const games: WeekendGame[] = [];
   let lastDay = windowEnd;

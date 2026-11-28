@@ -889,9 +889,7 @@ function TipCard({
           {tip.edited ? `${tip.review_text.trim() ? " · " : ""}Edited` : ""}
         </Text>
       ) : null}
-      <Text style={{ color: colors.secondary, marginTop: 6 }}>
-        {tip.author_name} · {posted}
-      </Text>
+      <Text style={{ color: colors.secondary, marginTop: 6 }}>{posted}</Text>
       <View style={{ marginTop: 8 }}>
         <TipVotes upvotes={tip.upvotes} downvotes={tip.downvotes} mine={tip.my_vote} pending={pending} onVote={onVote} />
       </View>

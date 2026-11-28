@@ -94,7 +94,7 @@ def is_private_relay(email: str | None) -> bool:
 
 
 def public_display_name(name: str | None) -> str:
-    """The name shown on a tip. An email address is never used."""
+    """Name stored with a tip for admin history. Family tips do not show it. An email address is never used."""
 
     text = " ".join((name or "").split())
     if not text or "@" in text:

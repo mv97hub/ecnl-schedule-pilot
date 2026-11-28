@@ -1,28 +1,30 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { useRouter, type Href } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { RefreshControl, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { FieldFamilySummary } from "@/components/FieldFamilySummary";
 import { FieldMap } from "@/components/FieldMap";
 import type { MapPoint } from "@/components/fieldMap";
 import { WindowSlider } from "@/components/WindowSlider";
 import { GameLinks } from "@/components/GameLinks";
 import { Card, Chip, Crest, Hit, Loading, Notice, PreferencesButton } from "@/components/ui";
-import { fetchWeekend } from "@/lib/api";
+import { fetchLocationDetail, fetchWeekend } from "@/lib/api";
 import { loadDeviceWeekend } from "@/lib/deviceWeekend";
 import { placePath } from "@/lib/finishSignIn";
+import { homeWindowEnd, sliderRangeEnd } from "@/lib/homeScreen";
 import {
   buildOpponents,
   buildPins,
   buildStops,
   dayLabel,
   eachDay,
-  noteLines,
   pinNumbers,
   statusLabel,
   teamChip,
   visibleGames,
+  type Stop,
 } from "@/lib/weekend";
 import { useFavorites } from "@/store/favorites";
 import { useSession } from "@/store/session";
@@ -54,15 +56,18 @@ export function SignedInHome({ token }: { token: string | null }) {
     if (!payload) return;
     if (appliedToken.current === token && start) return;
     appliedToken.current = token;
-    setStart(payload.window_start);
-    setEnd(payload.window_end);
+    const origin = payload.range_start || payload.window_start;
+    setStart(origin);
+    setEnd(homeWindowEnd(origin));
     setEnabledTeams(payload.teams.map((team) => team.id));
     setSelected(null);
   }, [payload, start, token]);
 
-  const rangeDays = useMemo(() => (payload ? eachDay(payload.range_start, payload.range_end) : []), [payload]);
-  const windowStart = start || payload?.window_start || "";
-  const windowEnd = end || payload?.window_end || "";
+  const rangeStart = payload?.range_start || payload?.window_start || "";
+  const rangeEnd = payload ? sliderRangeEnd(rangeStart, payload.range_end) : "";
+  const rangeDays = useMemo(() => (rangeStart && rangeEnd ? eachDay(rangeStart, rangeEnd) : []), [rangeStart, rangeEnd]);
+  const windowStart = start || rangeStart;
+  const windowEnd = end || (rangeStart ? homeWindowEnd(rangeStart) : "");
   const games = useMemo(
     () => (payload ? visibleGames(payload.games, windowStart, windowEnd, enabledTeams) : []),
     [payload, windowStart, windowEnd, enabledTeams],
@@ -74,6 +79,27 @@ export function SignedInHome({ token }: { token: string | null }) {
   const focusId = selected
     ? (pins.find((pin) => pin.id === selected)?.id ?? pins.find((pin) => numbers.get(selected) === pin.number)?.id ?? null)
     : null;
+  const lookups = useMemo(() => fieldLookups(stops), [stops]);
+  const sessionToken = token && token !== "preview" ? token : null;
+  const detailQueries = useQueries({
+    queries: lookups.map((venue) => ({
+      queryKey: ["locations", "detail", "home-tile", venue.id, Boolean(sessionToken)],
+      queryFn: () =>
+        fetchLocationDetail(
+          {
+            venueKey: venue.venueKey || undefined,
+            venueName: venue.venueName,
+            city: venue.city,
+            state: venue.state,
+          },
+          sessionToken,
+        ),
+      retry: false,
+      staleTime: 60_000,
+    })),
+  });
+  const details = new Map(lookups.map((venue, index) => [venue.id, detailQueries[index]]));
+
   const points = useMemo<MapPoint[]>(() => {
     const markers: MapPoint[] = pins.map((pin) => ({
       id: pin.id,
@@ -96,13 +122,13 @@ export function SignedInHome({ token }: { token: string | null }) {
   }, [pins, payload?.home]);
 
   function chooseStart(value: string) {
-    if (!payload || !value || value < payload.range_start || value > payload.range_end) return;
+    if (!payload || !value || value < rangeStart || value > rangeEnd) return;
     setStart(value > windowEnd ? windowEnd : value);
     setSelected(null);
   }
 
   function chooseEnd(value: string) {
-    if (!payload || !value || value < payload.range_start || value > payload.range_end) return;
+    if (!payload || !value || value < rangeStart || value > rangeEnd) return;
     setEnd(value < windowStart ? windowStart : value);
     setSelected(null);
   }
@@ -159,7 +185,7 @@ export function SignedInHome({ token }: { token: string | null }) {
             bodyY.current = event.nativeEvent.layout.y;
           }}
         >
-          {weekend.isPending ? <Loading label="Loading your next six weeks." /> : null}
+          {weekend.isPending ? <Loading label="Loading your next three months." /> : null}
           {weekend.isError && !payload ? (
             <Notice
               title="Schedule unavailable"
@@ -233,9 +259,9 @@ export function SignedInHome({ token }: { token: string | null }) {
                 <Text style={{ color: colors.navy, fontSize: 20, fontWeight: "800" }}>Upcoming locations</Text>
                 {stops.length === 0 ? <Text style={{ color: colors.secondary }}>No games in this window.</Text> : null}
                 {stops.map((stop) => {
-                  const lines = noteLines(stop.note);
                   const number = numbers.get(stop.id);
                   const place = placePath({ venueKey: stop.venueKey, venueName: stop.complex, city: stop.city, state: stop.state }) as Href;
+                  const lookup = details.get(fieldId(stop) ?? "");
                   return (
                     <View
                       key={stop.id}
@@ -278,17 +304,11 @@ export function SignedInHome({ token }: { token: string | null }) {
                             </View>
                           );
                         })}
-                        {lines.length > 0 ? (
-                          <View style={{ marginTop: 8, gap: 2 }}>
-                            {lines.map((line) => (
-                              <Text key={line} style={{ color: colors.ink }}>{line}</Text>
-                            ))}
-                          </View>
-                        ) : (
-                          <Hit label="No family notes yet" onPress={() => router.push(place)}>
-                            <Text style={{ color: colors.secondary, textDecorationLine: "underline" }}>No family notes yet</Text>
-                          </Hit>
-                        )}
+                        <FieldFamilySummary
+                          detail={lookup?.data ?? null}
+                          pending={Boolean(lookup?.isPending)}
+                          onEmpty={() => router.push(place)}
+                        />
                         {!stop.pin && stop.pinMissing ? <Text style={{ color: colors.secondary, marginTop: 8 }}>Map pin not stored</Text> : null}
                       </Card>
                     </View>
@@ -301,4 +321,21 @@ export function SignedInHome({ token }: { token: string | null }) {
       </View>
     </ScrollView>
   );
+}
+
+function fieldId(stop: Stop): string | null {
+  const name = stop.complex.trim();
+  if (!name || name.toLowerCase() === "tbd") return null;
+  if (stop.venueKey.trim()) return `key:${stop.venueKey}`;
+  return `place:${name}|${stop.city}|${stop.state}`;
+}
+
+function fieldLookups(stops: Stop[]): { id: string; venueKey: string; venueName: string; city: string; state: string }[] {
+  const seen = new Map<string, { id: string; venueKey: string; venueName: string; city: string; state: string }>();
+  for (const stop of stops) {
+    const id = fieldId(stop);
+    if (!id || seen.has(id)) continue;
+    seen.set(id, { id, venueKey: stop.venueKey, venueName: stop.complex, city: stop.city, state: stop.state });
+  }
+  return [...seen.values()];
 }
