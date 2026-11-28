@@ -1,12 +1,13 @@
 "use client";
 
-import { Bed, ChevronDown, CircleParking, Coffee, LoaderCircle, Search, Star, Ticket, UtensilsCrossed, type LucideIcon } from "lucide-react";
+import { ChevronDown, LoaderCircle, Search, Star } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 
 import { TermsCheckbox } from "@/components/CommentFields";
 import { ClubMark } from "@/components/ClubMark";
+import { TipCounts, tipCountMap, tipMark } from "@/components/TipMarks";
 import { sortTips } from "@/components/TipVotes";
 import { acceptTerms, fetchClubCatalog, fetchClubLocations, fetchClubMap, fetchFieldMap, fetchLocationDetail, postRating, voteRecommendation } from "@/lib/api";
 import type { MapFieldPoint, MapTipPoint } from "@/lib/api";
@@ -365,14 +366,6 @@ function pinKind(category: string): MapPin["kind"] {
   return "tip";
 }
 
-const TIP_TYPES: { category: TipCategory; label: string; icon: LucideIcon }[] = [
-  { category: "HOTEL", label: "Hotels", icon: Bed },
-  { category: "RESTAURANT", label: "Restaurants", icon: UtensilsCrossed },
-  { category: "COFFEE_GAP", label: "Hangouts", icon: Coffee },
-  { category: "ACTIVITY", label: "Activities", icon: Ticket },
-  { category: "SIDELINE_TIP", label: "Sideline and parking", icon: CircleParking },
-];
-
 const TIP_GROUPS: { title: string; category: TipCategory }[] = [
   { title: "Stay", category: "HOTEL" },
   { title: "Restaurants", category: "RESTAURANT" },
@@ -389,25 +382,12 @@ function overallLine(overall: number | null, count: number): string {
 
 function ClubScores({ scores, tips }: { scores: LocationAggregate; tips: ClubLocationTip[] }) {
   const keys = ["field_quality", "referees", "parent_vibe", "parking_access", "amenities"] as const;
-  const counts = new Map<string, number>();
-  for (const tip of tips) counts.set(tip.category, (counts.get(tip.category) ?? 0) + 1);
   return (
     <section data-aggregate className="mt-4 text-center" aria-label="Club Ratings">
       <h2 className="text-base font-semibold text-navy">Club Ratings</h2>
       <div className="mt-1 flex flex-wrap items-center justify-center gap-x-6 gap-y-2">
         <p className="text-sm text-stone-500">{overallLine(scores.overall, scores.ratings_count)}</p>
-        <ul className="flex flex-wrap items-center justify-center gap-3" aria-label="Family tip counts">
-          {TIP_TYPES.map((item) => {
-            const count = counts.get(item.category) ?? 0;
-            const Icon = item.icon;
-            return (
-              <li key={item.category} className="inline-flex items-center gap-1 text-sm font-medium text-navy" data-tip-count={item.category} aria-label={`${count} ${item.label}`}>
-                <Icon className="size-4 text-navy" aria-hidden="true" />
-                <span className="tabular-nums">{count}</span>
-              </li>
-            );
-          })}
-        </ul>
+        <TipCounts counts={tipCountMap(tips)} className="justify-center" />
       </div>
       <div className="mt-3 flex flex-wrap items-start justify-center gap-x-8 gap-y-4">
         {keys.map((key) => {
@@ -654,9 +634,7 @@ export function MapExplorerDirectory() {
                             : `${scoreText(field.overall)} overall · ${field.ratings_count} ${field.ratings_count === 1 ? "rating" : "ratings"}`}
                         </span>
                         <ScoreLine scores={field} />
-                        <span className="mt-1 block text-xs text-stone-500">
-                          Hotels {summary.hotels} · Food {summary.food} · Hangouts {summary.hangouts} · Parking {summary.parking}
-                        </span>
+                        <TipCounts className="mt-2" spread counts={tipCountMap(summaries.get(field.venue_key) ?? [])} />
                         {summary.lines.map((line, index) => (
                           <span key={`${field.venue_key}-line-${index}`} className="mt-0.5 block truncate text-xs text-ink">
                             {line}
@@ -848,6 +826,7 @@ export function MapExplorerField({ venueKey, clubId = "" }: { venueKey: string; 
               <FieldScorecard detail={detail} account={account} returnHref={returnHref} onDetail={setDetail} />
               <section aria-label="Available tips">
                 <h2 className="text-lg font-semibold text-navy">Available tips</h2>
+                <TipCounts className="mt-2" counts={tipCountMap(detail.recommendations)} />
                 {groups.length === 0 ? (
                   <p className="mt-2 text-sm text-stone-500">No tips for this field yet.</p>
                 ) : (
@@ -856,6 +835,7 @@ export function MapExplorerField({ venueKey, clubId = "" }: { venueKey: string; 
                       <Rail
                         key={group.category}
                         title={group.title}
+                        category={group.category}
                         tips={group.tips}
                         distance={distance}
                         account={account}
@@ -883,6 +863,7 @@ export function MapExplorerField({ venueKey, clubId = "" }: { venueKey: string; 
 
 function Rail({
   title,
+  category,
   tips,
   distance,
   account,
@@ -893,6 +874,7 @@ function Rail({
   empty,
 }: {
   title: string;
+  category: TipCategory;
   tips: LocationTip[];
   distance: Map<number, number | null>;
   account: ReturnType<typeof useAccount>;
@@ -902,9 +884,13 @@ function Rail({
   onHidden: (id: number) => void;
   empty: string;
 }) {
+  const Icon = tipMark(category).icon;
   return (
     <section>
-      <h2 className="text-lg font-semibold text-navy">{title}</h2>
+      <h2 className="flex items-center gap-2 text-lg font-semibold text-navy">
+        <Icon className="size-4 shrink-0" aria-hidden="true" />
+        {title}
+      </h2>
       {tips.length === 0 ? (
         <p className="mt-2 text-sm text-stone-500">{empty}</p>
       ) : (

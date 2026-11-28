@@ -1,14 +1,15 @@
 "use client";
 
-import { ArrowLeftRight, Bed, Building2, CircleParking, Coffee, MapPin, Star, Ticket, UtensilsCrossed, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, Building2, MapPin } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
 import { ClubMark } from "@/components/ClubMark";
 import { HomeFieldMap, type HomePin } from "@/components/HomeFieldMap";
+import { RatingLine, TipCounts } from "@/components/TipMarks";
 import { fetchWeekendMap } from "@/lib/api";
 import { formatKickoff } from "@/lib/format";
-import type { WeekendGame, WeekendMap, WeekendNote, WeekendScores, WeekendTipCounts } from "@/lib/types";
+import type { WeekendGame, WeekendMap, WeekendNote, WeekendTipCounts } from "@/lib/types";
 import { venueGuideHref } from "@/lib/venueKey";
 
 function wdl(record: { wins: number; draws: number; losses: number }): string {
@@ -63,22 +64,6 @@ function teamChip(team: WeekendGame["squad"]): string {
 function inWindow(day: string, start: string, end: string): boolean {
   return day >= start && day <= end;
 }
-
-const RATING_ROWS: { key: keyof WeekendScores; label: string }[] = [
-  { key: "field_quality", label: "Field quality" },
-  { key: "referees", label: "Referees" },
-  { key: "parent_vibe", label: "Parent vibe" },
-  { key: "parking_access", label: "Parking" },
-  { key: "amenities", label: "Amenities" },
-];
-
-const TIP_COUNTS: { key: keyof WeekendTipCounts; label: string; icon: LucideIcon }[] = [
-  { key: "hotels", label: "Hotels", icon: Bed },
-  { key: "restaurants", label: "Restaurants", icon: UtensilsCrossed },
-  { key: "hangouts", label: "Hangouts", icon: Coffee },
-  { key: "activities", label: "Activities", icon: Ticket },
-  { key: "parking", label: "Parking", icon: CircleParking },
-];
 
 function tipTotal(tips: WeekendTipCounts | undefined): number {
   if (!tips) return 0;
@@ -421,7 +406,6 @@ export function FavoritesHome() {
                             );
                           })}
                         </ul>
-                        <FamilyFacts note={stop.note} place={place} />
                         {!stop.pin && stop.pinMissing ? <p className="mt-2 text-sm text-stone-500">Map pin not stored</p> : null}
                         <div className="mt-3 flex flex-col gap-2">
                           {stop.kickoffs.map((kick) => {
@@ -461,6 +445,7 @@ export function FavoritesHome() {
                             );
                           })}
                         </div>
+                        <FamilyFacts note={stop.note} />
                       </article>
                     </li>
                   );
@@ -494,47 +479,31 @@ export function FavoritesHome() {
   );
 }
 
-function FamilyFacts({ note, place }: { note: WeekendNote; place: string }) {
-  const rated = (note.scores?.ratings_count ?? 0) > 0;
+function FamilyFacts({ note }: { note: WeekendNote }) {
+  const scores = note.scores;
   const tips = note.tips;
-  if (!rated && tipTotal(tips) === 0) {
-    return (
-      <p className="mt-2 text-sm text-stone-500">
-        <Link href={place} className="underline underline-offset-4">
-          No Family Tips Yet
-        </Link>
-      </p>
-    );
-  }
   return (
-    <div className="mt-2" data-family-facts>
-      {rated ? (
-        <ul className="flex flex-wrap items-center gap-x-3 gap-y-1" aria-label="Ratings">
-          {RATING_ROWS.map((item) => {
-            const value = note.scores?.[item.key];
-            const shown = typeof value === "number" ? value.toFixed(1) : "—";
-            return (
-              <li key={item.key} className="inline-flex items-center gap-1 whitespace-nowrap text-xs text-stone-600" data-home-rating={item.key}>
-                <span>{item.label}</span>
-                <span className="font-medium tabular-nums text-ink">{shown}</span>
-                <Star className={`size-3 ${typeof value === "number" ? "fill-amber-400 text-amber-500" : "text-stone-300"}`} aria-hidden="true" />
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
-      <ul className={`flex flex-wrap items-center gap-3 ${rated ? "mt-2" : ""}`} aria-label="Family tip counts">
-        {TIP_COUNTS.map((item) => {
-          const Icon = item.icon;
-          const count = tips?.[item.key] ?? 0;
-          return (
-            <li key={item.key} className="inline-flex items-center gap-1 text-sm font-medium text-navy" data-home-tip-count={item.key} aria-label={`${count} ${item.label}`}>
-              <Icon className="size-4" aria-hidden="true" />
-              <span className="tabular-nums">{count}</span>
-            </li>
-          );
-        })}
-      </ul>
+    <div className="mt-3" data-family-facts>
+      <RatingLine
+        scores={{
+          field_quality: scores?.field_quality ?? null,
+          referees: scores?.referees ?? null,
+          parent_vibe: scores?.parent_vibe ?? null,
+          parking_access: scores?.parking_access ?? null,
+          amenities: scores?.amenities ?? null,
+        }}
+      />
+      <TipCounts
+        className="mt-2"
+        spread
+        counts={{
+          HOTEL: tips?.hotels ?? 0,
+          RESTAURANT: tips?.restaurants ?? 0,
+          SIDELINE_TIP: tips?.parking ?? 0,
+          COFFEE_GAP: tips?.hangouts ?? 0,
+          ACTIVITY: tips?.activities ?? 0,
+        }}
+      />
     </div>
   );
 }
