@@ -99,7 +99,7 @@ function CriterionStars({
   );
 }
 
-function ScorecardRow({
+function ScorecardCard({
   scoreKey,
   label,
   average,
@@ -116,23 +116,30 @@ function ScorecardRow({
 }) {
   const width = average == null ? 0 : Math.max(0, Math.min(100, (average / 5) * 100));
   return (
-    <div data-score-key={scoreKey}>
-      <p className="text-sm text-ink">{label}</p>
-      <div className="mt-1 flex items-center gap-3">
-        <div className="flex min-w-16 max-w-xs flex-1 items-center gap-3" data-everyone-score>
-          <div className="h-2 min-w-0 flex-1 rounded-full bg-stone-100" aria-hidden="true">
-            <div className="h-2 rounded-full bg-gold" style={{ width: `${width}%` }} />
-          </div>
-          <span className="w-8 shrink-0 text-right text-sm font-medium tabular-nums text-navy" data-average={average == null ? "" : average.toFixed(1)}>
-            <span className="sr-only">Overall from everyone </span>
-            {scoreText(average)}
-          </span>
+    <article data-score-key={scoreKey} className="min-w-0 rounded-2xl border border-stone-200 bg-white p-3 shadow-sm sm:p-4">
+      <h3 className="text-sm font-semibold leading-snug text-navy">{label}</h3>
+      <p className="mt-3 text-xs text-stone-500" data-score-header="everyone">
+        Overall from everyone
+      </p>
+      <div className="mt-1 flex items-center gap-2" data-everyone-score>
+        <div className="h-1.5 min-w-0 flex-1 rounded-full bg-stone-200" aria-hidden="true">
+          <div className="h-1.5 rounded-full bg-gold" style={{ width: `${width}%` }} />
         </div>
-        <div className="flex w-[7.75rem] shrink-0 justify-center" data-your-rating>
-          <CriterionStars label={label} value={mine} disabled={disabled} onChange={onChange} />
-        </div>
+        <span
+          className={`w-8 shrink-0 text-right text-sm tabular-nums ${average == null ? "text-stone-400" : "font-medium text-navy"}`}
+          data-average={average == null ? "" : average.toFixed(1)}
+        >
+          <span className="sr-only">Overall from everyone </span>
+          {scoreText(average)}
+        </span>
       </div>
-    </div>
+      <p className="mt-3 text-xs text-stone-500" data-score-header="yours">
+        Your rating
+      </p>
+      <div className="mt-1" data-your-rating>
+        <CriterionStars label={label} value={mine} disabled={disabled} onChange={onChange} />
+      </div>
+    </article>
   );
 }
 
@@ -256,25 +263,18 @@ function FieldScorecard({
   }
 
   return (
-    <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm" aria-label="Scorecard">
-      <h2 className="text-lg font-semibold text-navy">Scorecard</h2>
-      <p className="mt-1 text-sm text-stone-500">
-        {detail.overall == null || detail.ratings_count === 0
-          ? "No family ratings yet"
-          : `${detail.overall.toFixed(1)} overall · ${detail.ratings_count} ${detail.ratings_count === 1 ? "rating" : "ratings"}`}
-      </p>
-      <div className="mt-4">
-        <div className="flex items-end gap-3 text-xs font-semibold leading-tight text-stone-500">
-          <p className="min-w-16 max-w-xs flex-1" data-score-header="everyone">
-            Overall from everyone
-          </p>
-          <p className="w-[7.75rem] shrink-0 text-center" data-score-header="yours">
-            Your rating
-          </p>
-        </div>
-        <div className="mt-2 space-y-3">
+    <section aria-label="Scorecard">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 className="text-lg font-semibold text-navy">Scorecard</h2>
+        <p className="ml-auto text-sm text-stone-500">
+          {detail.overall == null || detail.ratings_count === 0
+            ? "No family ratings yet"
+            : `${detail.overall.toFixed(1)} overall · ${detail.ratings_count} ${detail.ratings_count === 1 ? "rating" : "ratings"}`}
+        </p>
+      </div>
+      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
         {SCORE_CRITERIA.map((item) => (
-          <ScorecardRow
+          <ScorecardCard
             key={item.key}
             scoreKey={item.key}
             label={item.label}
@@ -284,7 +284,6 @@ function FieldScorecard({
             onChange={(score) => rate(item.key, score)}
           />
         ))}
-        </div>
       </div>
       {needsTerms ? <TermsCheckbox id="map-rating-terms" checked={agreed} onChange={agree} /> : null}
       {ratingError || saving || ratingMessage || (signedIn && partial) ? (
@@ -296,7 +295,7 @@ function FieldScorecard({
           ) : ratingMessage ? (
             <span className="text-navy">{ratingMessage}</span>
           ) : (
-            <span className="text-stone-500">Choose 1 to 5 on each row to save.</span>
+            <span className="text-stone-500">Choose 1 to 5 on each card to save.</span>
           )}
         </p>
       ) : null}
@@ -784,24 +783,27 @@ export function MapExplorerField({ venueKey, clubId = "" }: { venueKey: string; 
         {error ? <p className="mt-4 text-sm text-ink">{error}</p> : null}
         {detail ? (
           <>
-            {detail.club ? (
-              <div className="mt-3 flex items-center gap-3" data-field-club={String(detail.club.id)}>
-                <ClubMark name={detail.club.name} src={detail.club.logo_url} />
-                <div>
-                  <p className="text-[10px] font-medium uppercase tracking-wide text-stone-400">Club</p>
-                  <Link href={`/locations?club=${encodeURIComponent(String(detail.club.id))}`} className="text-sm font-semibold text-navy underline-offset-4 hover:underline">
-                    {detail.club.name}
-                  </Link>
+            <div className="mt-4 flex flex-wrap items-start justify-between gap-3">
+              <div className="flex min-w-0 items-start gap-3">
+                {detail.club ? <ClubMark name={detail.club.name} src={detail.club.logo_url} /> : null}
+                <div className="min-w-0">
+                  {detail.club ? (
+                    <p className="text-[10px] font-medium uppercase tracking-wide text-stone-400" data-field-club={String(detail.club.id)}>
+                      Club ·{" "}
+                      <Link
+                        href={`/locations?club=${encodeURIComponent(String(detail.club.id))}`}
+                        className="text-navy underline-offset-4 hover:underline"
+                      >
+                        {detail.club.name}
+                      </Link>
+                    </p>
+                  ) : null}
+                  <h1 className="text-3xl font-semibold tracking-tight text-navy">{detail.venue_name}</h1>
+                  <p className="mt-1 text-sm text-stone-500">
+                    {detail.city}, {detail.state}
+                    {fieldPoint?.formatted_address ? ` · ${fieldPoint.formatted_address}` : ""}
+                  </p>
                 </div>
-              </div>
-            ) : null}
-            <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h1 className="text-3xl font-semibold tracking-tight text-navy">{detail.venue_name}</h1>
-                <p className="mt-1 text-sm text-stone-500">
-                  {detail.city}, {detail.state}
-                  {fieldPoint?.formatted_address ? ` · ${fieldPoint.formatted_address}` : ""}
-                </p>
               </div>
               <div className="flex flex-wrap gap-2">
                 <a href={detail.links.directions} target="_blank" rel="noopener noreferrer" className="rounded-full border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium text-ink">
@@ -822,15 +824,19 @@ export function MapExplorerField({ venueKey, clubId = "" }: { venueKey: string; 
                 </Link>
               </div>
             </div>
-            <div className="mt-4 grid items-start gap-4 lg:grid-cols-2">
+            <div className="mt-6">
               <FieldScorecard detail={detail} account={account} returnHref={returnHref} onDetail={setDetail} />
+            </div>
+            <div className="mt-6 grid items-start gap-4 lg:grid-cols-[minmax(18rem,24rem)_minmax(0,1fr)]">
               <section aria-label="Available tips">
                 <h2 className="text-lg font-semibold text-navy">Available tips</h2>
-                <TipCounts className="mt-2" counts={tipCountMap(detail.recommendations)} />
+                <div className="mt-3 rounded-2xl border border-stone-200 bg-white px-4 py-2.5 shadow-sm">
+                  <TipCounts spread counts={tipCountMap(detail.recommendations)} />
+                </div>
                 {groups.length === 0 ? (
-                  <p className="mt-2 text-sm text-stone-500">No tips for this field yet.</p>
+                  <p className="mt-3 text-sm text-stone-500">No tips for this field yet.</p>
                 ) : (
-                  <div className="mt-3 space-y-5">
+                  <div className="mt-4 space-y-5">
                     {groups.map((group) => (
                       <Rail
                         key={group.category}
@@ -849,10 +855,14 @@ export function MapExplorerField({ venueKey, clubId = "" }: { venueKey: string; 
                   </div>
                 )}
               </section>
-            </div>
-            <div className="mt-4">
-              {pins.length > 0 ? <FieldMap pins={pins} focusId="field" className="h-96" /> : <p className="rounded-2xl border border-stone-200 bg-white p-4 text-sm text-stone-500">No map point for this field yet.</p>}
-              <MapLegend />
+              <div className="min-w-0">
+                {pins.length > 0 ? (
+                  <FieldMap pins={pins} focusId={pins.length > 1 ? undefined : "field"} boundsPadding={56} className="h-80 lg:h-[32rem]" />
+                ) : (
+                  <p className="rounded-2xl border border-stone-200 bg-white p-4 text-sm text-stone-500">No map point for this field yet.</p>
+                )}
+                <MapLegend />
+              </div>
             </div>
           </>
         ) : null}
