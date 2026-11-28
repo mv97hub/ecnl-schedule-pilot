@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 
 import { PlaceAddress, tipDisplayName } from "@/components/PlaceCredit";
 import { ReportTip } from "@/components/ReportTip";
+import { tipMark } from "@/components/TipMarks";
 import { TipVotes } from "@/components/TipVotes";
 import { easternStamp } from "@/lib/format";
 import type { LocationTip, TipCategory, TipVote } from "@/lib/types";
@@ -20,6 +21,17 @@ export const TIP_LABEL: Record<TipCategory, string> = {
 
 export function scoreText(value: number | null): string {
   return value == null ? "—" : value.toFixed(1);
+}
+
+function TipKind({ category }: { category: TipCategory }) {
+  const mark = tipMark(category);
+  const Icon = mark.icon;
+  return (
+    <span className="inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-wide text-stone-400">
+      <Icon className="size-3 shrink-0" aria-hidden="true" />
+      {TIP_LABEL[category]}
+    </span>
+  );
 }
 
 export function StarRow({ value }: { value: number }) {
@@ -59,7 +71,7 @@ export function TipCard({
           <h3 className="text-base font-semibold text-navy">{tipDisplayName(tip)}</h3>
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <StarRow value={tip.rating} />
-            <span className="text-[10px] font-medium uppercase tracking-wide text-stone-400">{TIP_LABEL[tip.category]}</span>
+            <TipKind category={tip.category} />
             {distance != null ? <span className="text-xs font-medium text-navy">{distance.toFixed(1)} mi</span> : null}
           </div>
           <PlaceAddress tip={tip} />
