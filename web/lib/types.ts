@@ -545,10 +545,29 @@ export type WeekendRecord = {
   losses: number;
 };
 
+export type WeekendScores = {
+  field_quality: number | null;
+  referees: number | null;
+  parent_vibe: number | null;
+  parking_access: number | null;
+  amenities: number | null;
+  ratings_count: number;
+};
+
+export type WeekendTipCounts = {
+  hotels: number;
+  restaurants: number;
+  hangouts: number;
+  activities: number;
+  parking: number;
+};
+
 export type WeekendNote = {
   surface: string | null;
   parking: number | null;
   line: string | null;
+  scores: WeekendScores;
+  tips: WeekendTipCounts;
 };
 
 export type WeekendGame = {

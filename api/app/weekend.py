@@ -23,9 +23,15 @@ from app.models import Club, ScheduleGame, ScheduleTeam, UserHomeAddress, VenueF
 from app.places import PlacesUnavailable, geocode_street_address
 
 EASTERN = ZoneInfo("America/New_York")
-WINDOW_DAYS = 42
 SURFACE_LABEL = {"GRASS": "Grass", "TURF": "Turf", "MIXED": "Mixed"}
 BRING_TAGS = ("Bring Shade", "Paid Parking")
+TIP_BUCKETS = {
+    "HOTEL": "hotels",
+    "RESTAURANT": "restaurants",
+    "COFFEE_GAP": "hangouts",
+    "ACTIVITY": "activities",
+    "SIDELINE_TIP": "parking",
+}
 
 
 class WeekendRecordOut(BaseModel):
@@ -39,10 +45,29 @@ class WeekendPinOut(BaseModel):
     longitude: float
 
 
+class WeekendScoresOut(BaseModel):
+    field_quality: float | None = None
+    referees: float | None = None
+    parent_vibe: float | None = None
+    parking_access: float | None = None
+    amenities: float | None = None
+    ratings_count: int = 0
+
+
+class WeekendTipCountsOut(BaseModel):
+    hotels: int = 0
+    restaurants: int = 0
+    hangouts: int = 0
+    activities: int = 0
+    parking: int = 0
+
+
 class WeekendNoteOut(BaseModel):
     surface: str | None = None
     parking: float | None = None
     line: str | None = None
+    scores: WeekendScoresOut = Field(default_factory=WeekendScoresOut)
+    tips: WeekendTipCountsOut = Field(default_factory=WeekendTipCountsOut)
 
 
 class WeekendSquadOut(BaseModel):
@@ -92,16 +117,30 @@ class WeekendMapOut(BaseModel):
     games: list[WeekendGameOut]
 
 
-def default_window(today: date) -> tuple[date, date]:
-    """The next six weeks, including today, in America/New_York. This is the selected window, not the slider limit."""
+def add_months(day: date, months: int) -> date:
+    """The same day-of-month, months ahead. A shorter month uses its last day."""
 
-    return today, today + timedelta(days=WINDOW_DAYS - 1)
+    index = day.month - 1 + months
+    year = day.year + index // 12
+    month = index % 12 + 1
+    if month == 12:
+        following = date(year + 1, 1, 1)
+    else:
+        following = date(year, month + 1, 1)
+    last = (following - timedelta(days=1)).day
+    return date(year, month, min(day.day, last))
+
+
+def default_window(today: date) -> tuple[date, date]:
+    """The next three months, including today, in America/New_York. This is the selected window, not the slider limit."""
+
+    return today, add_months(today, 3)
 
 
 def season_end(today: date, last_game: date | None) -> date:
     """The later of the default window and the family's last published game."""
 
-    window_end = today + timedelta(days=WINDOW_DAYS - 1)
+    window_end = default_window(today)[1]
     if last_game is None or last_game < window_end:
         return window_end
     return last_game
@@ -156,6 +195,34 @@ def _best_tip(tips: list[VenueRecommendation]) -> VenueRecommendation | None:
     if not tips:
         return None
     return max(tips, key=lambda tip: (tip.upvotes - tip.downvotes, tip.rating, tip.created_at, tip.id))
+
+
+def _score_value(summary: dict[str, float | int | str | None], name: str) -> float | None:
+    value = summary.get(name)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _scores(summary: dict[str, float | int | str | None]) -> WeekendScoresOut:
+    count = summary.get("ratings_count")
+    return WeekendScoresOut(
+        field_quality=_score_value(summary, "field_quality"),
+        referees=_score_value(summary, "referees"),
+        parent_vibe=_score_value(summary, "parent_vibe"),
+        parking_access=_score_value(summary, "parking_access"),
+        amenities=_score_value(summary, "amenities"),
+        ratings_count=count if isinstance(count, int) else 0,
+    )
+
+
+def _tip_counts(rows: list[VenueRecommendation]) -> WeekendTipCountsOut:
+    counts = {name: 0 for name in TIP_BUCKETS.values()}
+    for row in rows:
+        bucket = TIP_BUCKETS.get(row.category)
+        if bucket is not None:
+            counts[bucket] += 1
+    return WeekendTipCountsOut(**counts)
 
 
 def _surface_label(code: str | None) -> str | None:
@@ -270,7 +337,6 @@ def weekend_map(session: Session, user_id: int, today: date | None = None) -> We
         for row in session.scalars(
             select(VenueRecommendation).where(
                 VenueRecommendation.venue_key.in_(unique_keys),
-                VenueRecommendation.category == "SIDELINE_TIP",
                 VenueRecommendation.hidden_at.is_(None),
             )
         ).all():
@@ -290,7 +356,15 @@ def weekend_map(session: Session, user_id: int, today: date | None = None) -> We
         if surface is None:
             surface = _surface_label(_listed_surface(listed.get(key, [])))
         parking = summary["parking_access"] if isinstance(summary["parking_access"], float) else None
-        notes[key] = WeekendNoteOut(surface=surface, parking=parking, line=_note_line(_best_tip(tips.get(key, []))))
+        rows = tips.get(key, [])
+        sideline = [tip for tip in rows if tip.category == "SIDELINE_TIP"]
+        notes[key] = WeekendNoteOut(
+            surface=surface,
+            parking=parking,
+            line=_note_line(_best_tip(sideline)),
+            scores=_scores(summary),
+            tips=_tip_counts(rows),
+        )
 
     opponent_teams = []
     for game in games:
