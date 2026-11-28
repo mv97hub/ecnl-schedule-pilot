@@ -10,9 +10,15 @@ test("places puts the family tip above the map and the club tips last", () => {
   const map = places.indexOf("<FieldMap");
   const tips = places.indexOf("Family tips");
   assert.ok(add > 0 && map > add && tips > map);
-  assert.match(places, /icon: "bed"/);
-  assert.match(places, /icon: "cutlery"/);
+  assert.match(places, /<TipCounts/);
   assert.match(places, /label: "Amenities"/);
+  const icons = readFileSync(new URL("./tipCounts.ts", import.meta.url), "utf8");
+  assert.match(icons, /icon: "bed"/);
+  assert.match(icons, /icon: "silverware-fork"/);
+  assert.match(icons, /icon: "car"/);
+  assert.match(icons, /icon: "ticket"/);
+  assert.match(icons, /icon: "soccer"/);
+  assert.doesNotMatch(icons, /cutlery|coffee/);
   assert.doesNotMatch(places, /["']Amen["']/);
   assert.doesNotMatch(places, /author_name/);
 });

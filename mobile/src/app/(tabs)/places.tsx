@@ -1,12 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import FontAwesome from "@expo/vector-icons/FontAwesome";
 import { useLocalSearchParams, useRouter, type Href } from "expo-router";
-import { useEffect, useRef, useState, type ComponentProps } from "react";
+import { useEffect, useRef, useState } from "react";
 import { RefreshControl, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { FieldMap } from "@/components/FieldMap";
 import type { MapPoint } from "@/components/fieldMap";
+import { TipCounts } from "@/components/TipCounts";
 import { TipVotes } from "@/components/TipVotes";
 import { Card, Chip, Crest, GoldButton, Hit, Loading, Notice, PreferencesButton } from "@/components/ui";
 import { ApiError, fetchClubLocations, fetchClubMap, fetchClubs, postVote } from "@/lib/api";
@@ -14,18 +15,11 @@ import { placePath, signInPath } from "@/lib/finishSignIn";
 import { formatKickoff } from "@/lib/format";
 import { openMaps } from "@/lib/maps";
 import { categoryLabel, countLabel, scoreText, sortTips } from "@/lib/placeCopy";
+import { tipCounts } from "@/lib/tipCounts";
 import { useAccount } from "@/store/account";
 import { useFavorites } from "@/store/favorites";
 import { colors } from "@/theme";
 import type { ClubLocationTip, ClubLocations, LocationAggregate, TipCategory, TipVote } from "@/lib/types";
-
-const TIP_COUNTS: { category: TipCategory; label: string; icon: ComponentProps<typeof FontAwesome>["name"] }[] = [
-  { category: "HOTEL", label: "Hotels", icon: "bed" },
-  { category: "RESTAURANT", label: "Restaurants", icon: "cutlery" },
-  { category: "COFFEE_GAP", label: "Hangouts", icon: "coffee" },
-  { category: "ACTIVITY", label: "Activities", icon: "ticket" },
-  { category: "SIDELINE_TIP", label: "Parking", icon: "car" },
-];
 
 const TIP_FILTERS: { id: "all" | TipCategory; label: string }[] = [
   { id: "all", label: "All" },
@@ -195,7 +189,7 @@ export default function PlacesScreen() {
                       {field.overall == null ? "No ratings yet" : `${scoreText(field.overall)} overall`}
                       {` · ${countLabel(field.ratings_count, "rating", "ratings")}`}
                     </Text>
-                    <Text style={{ color: colors.secondary, marginTop: 2 }}>{tipCountLine(locations.data.tips, field.venue_key)}</Text>
+                    <TipCounts tips={tipCounts(locations.data.tips.filter((tip) => tip.venue_key === field.venue_key))} />
                     {tipLines(locations.data.tips, field.venue_key).map((line) => (
                       <Text key={line} style={{ color: colors.ink, marginTop: 4 }} numberOfLines={1}>{line}</Text>
                     ))}
@@ -222,12 +216,6 @@ export default function PlacesScreen() {
       </View>
     </ScrollView>
   );
-}
-
-function tipCountLine(tips: ClubLocationTip[], venueKey: string): string {
-  const rows = tips.filter((tip) => tip.venue_key === venueKey);
-  const count = (category: TipCategory) => rows.filter((tip) => tip.category === category).length;
-  return `Hotels ${count("HOTEL")} · Food ${count("RESTAURANT")} · Hangouts ${count("COFFEE_GAP")} · Parking ${count("SIDELINE_TIP")}`;
 }
 
 function tipLines(tips: ClubLocationTip[], venueKey: string): string[] {
@@ -302,19 +290,8 @@ function ClubRatings({ scores, tips }: { scores: LocationAggregate; tips: ClubLo
             </View>
           );
         })}
-        {TIP_COUNTS.map((item) => {
-          const count = tips.filter((tip) => tip.category === item.category).length;
-          return (
-            <View key={item.category} accessibilityLabel={`${count} ${item.label}`} style={{ minWidth: 72, flexShrink: 0, alignItems: "center" }}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                <FontAwesome name={item.icon} size={16} color={colors.navy} />
-                <Text style={{ color: colors.navy, fontSize: 22, fontWeight: "800" }}>{count}</Text>
-              </View>
-              <Text style={{ color: colors.ink, marginTop: 2, textAlign: "center" }}>{item.label}</Text>
-            </View>
-          );
-        })}
       </View>
+      <TipCounts tips={tipCounts(tips)} size={18} countSize={22} />
     </View>
   );
 }
