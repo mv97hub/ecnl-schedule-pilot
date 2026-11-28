@@ -79,10 +79,12 @@ export function FieldMap({
   pins,
   focusId,
   className = "h-80",
+  boundsPadding = 28,
 }: {
   pins: MapPin[];
   focusId?: string;
   className?: string;
+  boundsPadding?: number;
 }) {
   const nodeRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LeafletMap | null>(null);
@@ -118,8 +120,12 @@ export function FieldMap({
   useEffect(() => {
     const map = mapRef.current;
     const layer = layerRef.current;
-    if (!ready || !map || !layer) return;
+    const node = nodeRef.current;
+    if (!ready || !map || !layer || !node) return;
+    let cancelled = false;
+    let observer: ResizeObserver | null = null;
     void import("leaflet").then((leaflet) => {
+      if (cancelled) return;
       const L = leaflet.default;
       layer.clearLayers();
       for (const pin of pins) {
@@ -135,20 +141,38 @@ export function FieldMap({
         marker.bindTooltip(pin.label, { direction: "top" });
         marker.addTo(layer);
       }
-      const focus = pins.find((pin) => pin.id === focusId);
-      if (focus) {
-        map.setView([focus.latitude, focus.longitude], 13);
-      } else if (pins.length === 1) {
-        map.setView([pins[0].latitude, pins[0].longitude], 13);
-      } else if (pins.length > 1) {
-        map.fitBounds(
-          pins.map((pin) => [pin.latitude, pin.longitude] as [number, number]),
-          { padding: [28, 28], maxZoom: 13 },
-        );
-      }
-      map.invalidateSize();
+      const frame = () => {
+        map.invalidateSize({ animate: false });
+        const focus = pins.find((pin) => pin.id === focusId);
+        if (focus) {
+          map.setView([focus.latitude, focus.longitude], 13, { animate: false });
+        } else if (pins.length === 1) {
+          map.setView([pins[0].latitude, pins[0].longitude], 13, { animate: false });
+        } else if (pins.length > 1) {
+          map.fitBounds(
+            pins.map((pin) => [pin.latitude, pin.longitude] as [number, number]),
+            { padding: [boundsPadding, boundsPadding], maxZoom: 13, animate: false },
+          );
+        }
+      };
+      frame();
+      let width = node.clientWidth;
+      let height = node.clientHeight;
+      observer = new ResizeObserver(() => {
+        const nextWidth = node.clientWidth;
+        const nextHeight = node.clientHeight;
+        if (nextWidth === width && nextHeight === height) return;
+        width = nextWidth;
+        height = nextHeight;
+        frame();
+      });
+      observer.observe(node);
     });
-  }, [pins, focusId, ready]);
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+    };
+  }, [boundsPadding, pins, focusId, ready]);
 
   return (
     <div className={`places-map relative z-0 overflow-hidden rounded-2xl border border-stone-200 bg-stone-100 ${className} [&_.leaflet-bottom]:!z-[2] [&_.leaflet-pane]:!z-[1] [&_.leaflet-top]:!z-[2]`}>
