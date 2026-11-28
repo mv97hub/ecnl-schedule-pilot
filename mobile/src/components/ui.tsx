@@ -119,15 +119,19 @@ export function Segmented<T extends string>({ value, options, onChange }: { valu
   );
 }
 
-export function Chip({ label, selected, onPress }: { label: string; selected?: boolean; onPress: () => void }) {
+export function Chip({ label, selected, onPress, style }: { label: string; selected?: boolean; onPress: () => void; style?: StyleProp<ViewStyle> }) {
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={label}
       accessibilityState={{ selected: !!selected }}
       onPress={onPress}
-      style={{ minHeight: 44, paddingHorizontal: 14, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: selected ? colors.navy : colors.white, borderWidth: 1, borderColor: selected ? colors.navy : colors.line }}
+      style={[
+        { minHeight: 44, paddingHorizontal: 14, borderRadius: 22, alignItems: "center", justifyContent: "center", flexDirection: "row", backgroundColor: selected ? colors.navy : colors.white, borderWidth: 1, borderColor: selected ? colors.navy : colors.line },
+        style,
+      ]}
     >
-      <Text style={{ color: selected ? colors.white : colors.ink, fontWeight: "700" }}>{label}</Text>
+      <Text numberOfLines={1} style={{ color: selected ? colors.white : colors.ink, fontWeight: "700", flexShrink: 1 }}>{label}</Text>
     </Pressable>
   );
 }

@@ -196,6 +196,13 @@ test("the home slider defaults to three months and still reaches a later game", 
   assert.match(copy, /No Family Tips Yet/);
 });
 
+test("home team buttons are capped so two fit on one row", () => {
+  const home = readFileSync(new URL("../components/SignedInHome.tsx", import.meta.url), "utf8");
+  assert.match(home, /teamChip\(team, payload\.teams\)/);
+  assert.match(home, /maxWidth: teamButtonWidth/);
+  assert.match(home, /flexWrap: "wrap"/);
+});
+
 test("an eastern kickoff keeps the New York calendar day", () => {
   assert.equal(easternDay(new Date("2026-11-28T04:30:00Z")), "2026-11-27");
   assert.equal(easternDay(new Date("2026-11-28T16:00:00Z")), "2026-11-28");

@@ -51,9 +51,14 @@ export function squadLabel(game: Pick<WeekendGame, "squad">): string {
   return `${game.squad.age_group} ${side}`;
 }
 
-export function teamChip(team: WeekendTeam): string {
+/** Home pill. Age and side only, unless two squads share both, in which case the club name stays. */
+export function teamChip(team: WeekendTeam, teams: readonly WeekendTeam[] = []): string {
   const side = team.gender === "girls" ? "Girls" : "Boys";
-  return `${team.age_group} ${side} · ${team.name}`;
+  const base = `${team.age_group} ${side}`;
+  const sharesAgeAndSide = teams.some(
+    (other) => other.id !== team.id && other.age_group === team.age_group && other.gender === team.gender,
+  );
+  return sharesAgeAndSide ? `${base} · ${team.name}` : base;
 }
 
 export function inWindow(day: string, start: string, end: string): boolean {

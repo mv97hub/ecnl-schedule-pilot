@@ -33,7 +33,9 @@ import { colors } from "@/theme";
 export function SignedInHome({ token }: { token: string | null }) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const height = useWindowDimensions().height;
+  const screen = useWindowDimensions();
+  const height = screen.height;
+  const teamButtonWidth = Math.floor((screen.width - 40 - 8) / 2);
   const teamIds = useFavorites((state) => state.favoriteTeamIds);
   const clubId = useFavorites((state) => state.favoriteClubId);
   const setMatchup = useSession((state) => state.setMatchup);
@@ -210,7 +212,13 @@ export function SignedInHome({ token }: { token: string | null }) {
                   <Text style={{ color: colors.navy, fontSize: 20, fontWeight: "800" }}>Teams</Text>
                   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                     {payload.teams.map((team) => (
-                      <Chip key={team.id} label={teamChip(team)} selected={enabledTeams.includes(team.id)} onPress={() => toggleTeam(team.id)} />
+                      <Chip
+                        key={team.id}
+                        label={teamChip(team, payload.teams)}
+                        selected={enabledTeams.includes(team.id)}
+                        onPress={() => toggleTeam(team.id)}
+                        style={{ maxWidth: teamButtonWidth }}
+                      />
                     ))}
                   </View>
                 </View>

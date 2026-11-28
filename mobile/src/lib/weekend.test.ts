@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { WeekendGame } from "./types.ts";
-import { buildPins, buildStops, pinNumbers, visibleGames } from "./weekend.ts";
+import { buildPins, buildStops, pinNumbers, teamChip, visibleGames } from "./weekend.ts";
 
 const note = { surface: null, parking: null, line: null };
 
@@ -72,6 +72,18 @@ test("games without a venue key stay in separate rows", () => {
     game({ id: 2, day: "2026-11-28", squad: girls, venue_key: "", complex_name: "Two", city: "Savannah", state: "GA" }),
   ]);
   assert.equal(stops.length, 2);
+});
+
+test("home team pills name the age and side, and keep the club only when those match", () => {
+  const younger = { id: 1, name: "Sporting SA JAX", age_group: "U13", gender: "boys" as const, tier: "ECNL" };
+  const older = { id: 2, name: "Sporting SA JAX", age_group: "U16", gender: "boys" as const, tier: "ECNL" };
+  assert.equal(teamChip(younger, [younger, older]), "U13 Boys");
+  assert.equal(teamChip(older, [younger, older]), "U16 Boys");
+  const girls = { id: 3, name: "Sporting SA JAX", age_group: "U13", gender: "girls" as const, tier: "ECNL" };
+  assert.equal(teamChip(girls, [younger, girls]), "U13 Girls");
+  const other = { id: 4, name: "Florida Premier", age_group: "U13", gender: "boys" as const, tier: "ECNL" };
+  assert.equal(teamChip(younger, [younger, other]), "U13 Boys · Sporting SA JAX");
+  assert.equal(teamChip(other, [younger, other]), "U13 Boys · Florida Premier");
 });
 
 test("games at the same complex on the same day share one row", () => {
