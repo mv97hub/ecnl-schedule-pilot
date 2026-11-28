@@ -1,16 +1,8 @@
-import { Text, View } from "react-native";
+import { View } from "react-native";
 
 import { mapRegion, type MapPoint } from "@/components/fieldMap";
+import { MapPinFace } from "@/components/MapPinFace";
 import { Hit } from "@/components/ui";
-import { colors } from "@/theme";
-
-const KIND_COLOR = {
-  field: colors.navy,
-  star: colors.gold,
-  stay: colors.win,
-  eat: colors.loss,
-  do: colors.draw,
-} as const;
 
 /** Web stand-in. The device build uses the native map in FieldMap.tsx. */
 export function FieldMap({
@@ -49,23 +41,7 @@ export function FieldMap({
                   justifyContent: "center",
                 }}
               >
-                <View
-                  style={{
-                    minWidth: 28,
-                    height: 28,
-                    paddingHorizontal: 6,
-                    borderRadius: 14,
-                    backgroundColor: focused ? colors.gold : KIND_COLOR[point.kind],
-                    borderWidth: 2,
-                    borderColor: focused ? colors.navy : "transparent",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <Text style={{ color: point.kind === "star" || focused ? colors.navy : colors.white, fontWeight: "800" }}>
-                    {point.kind === "star" ? "★" : point.number ?? ""}
-                  </Text>
-                </View>
+                <MapPinFace point={point} focused={focused} />
               </Hit>
             );
           })

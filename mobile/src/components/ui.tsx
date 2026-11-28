@@ -59,17 +59,20 @@ export function Hit({
   children,
   style,
   disabled,
+  pressed,
 }: {
   label: string;
   onPress: () => void;
   children: ReactNode;
   style?: StyleProp<ViewStyle>;
   disabled?: boolean;
+  pressed?: boolean;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={{ disabled: !!disabled, selected: !!pressed }}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [{ minHeight: 44, justifyContent: "center", opacity: disabled ? 0.4 : pressed ? 0.7 : 1 }, style]}

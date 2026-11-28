@@ -1,22 +1,31 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import FontAwesome from "@expo/vector-icons/FontAwesome";
 import { useLocalSearchParams, useRouter, type Href } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { RefreshControl, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { FieldMap } from "@/components/FieldMap";
 import type { MapPoint } from "@/components/fieldMap";
+import { TipVotes } from "@/components/TipVotes";
 import { Card, Chip, Crest, GoldButton, Hit, Loading, Notice, PreferencesButton } from "@/components/ui";
-import { fetchClubLocations, fetchClubMap, fetchClubs } from "@/lib/api";
-import { placePath } from "@/lib/finishSignIn";
+import { ApiError, fetchClubLocations, fetchClubMap, fetchClubs, postVote } from "@/lib/api";
+import { placePath, signInPath } from "@/lib/finishSignIn";
 import { formatKickoff } from "@/lib/format";
 import { openMaps } from "@/lib/maps";
-import { categoryLabel, countLabel, scoreText } from "@/lib/placeCopy";
+import { categoryLabel, countLabel, scoreText, sortTips } from "@/lib/placeCopy";
 import { useAccount } from "@/store/account";
 import { useFavorites } from "@/store/favorites";
 import { colors } from "@/theme";
-import type { ClubLocationTip, LocationAggregate, TipCategory } from "@/lib/types";
+import type { ClubLocationTip, ClubLocations, LocationAggregate, TipCategory, TipVote } from "@/lib/types";
+
+const TIP_COUNTS: { category: TipCategory; label: string; icon: ComponentProps<typeof FontAwesome>["name"] }[] = [
+  { category: "HOTEL", label: "Hotels", icon: "bed" },
+  { category: "RESTAURANT", label: "Restaurants", icon: "cutlery" },
+  { category: "COFFEE_GAP", label: "Hangouts", icon: "coffee" },
+  { category: "ACTIVITY", label: "Activities", icon: "ticket" },
+  { category: "SIDELINE_TIP", label: "Parking", icon: "car" },
+];
 
 const TIP_FILTERS: { id: "all" | TipCategory; label: string }[] = [
   { id: "all", label: "All" },
@@ -65,6 +74,8 @@ export default function PlacesScreen() {
     enabled: Boolean(clubId),
   });
   const [addingTip, setAddingTip] = useState(false);
+  const tipSerial = useRef(0);
+  const client = useQueryClient();
   const mapHeight = Math.max(240, Math.round(useWindowDimensions().height * 0.4));
   const pins: MapPoint[] = (clubMap.data?.fields ?? [])
     .filter((field) => field.latitude != null && field.longitude != null)
@@ -127,17 +138,19 @@ export default function PlacesScreen() {
               <Crest uri={locations.data.logo_url} name={locations.data.club_name} size={36} />
               <Text style={{ color: colors.ink, fontSize: 20, fontWeight: "800", flex: 1 }}>{locations.data.club_name}</Text>
             </View>
-            <ClubRatings scores={locations.data.aggregate} />
-            <GoldButton
-              label="Add a family tip"
-              onPress={() => {
-                if (!token) {
-                  router.push("/sign-in?from=profile" as Href);
-                  return;
-                }
-                setAddingTip((current) => !current);
-              }}
-            />
+            <ClubRatings scores={locations.data.aggregate} tips={locations.data.tips} />
+            <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
+              <GoldButton
+                label="Add a Family Tip"
+                onPress={() => {
+                  if (!token) {
+                    router.push(signInPath(`/places?club=${encodeURIComponent(clubId!)}`) as Href);
+                    return;
+                  }
+                  setAddingTip((current) => !current);
+                }}
+              />
+            </View>
             {addingTip && token ? (
               <View style={{ gap: 6 }}>
                 <Text style={{ color: colors.secondary }}>Choose a field for the tip.</Text>
@@ -147,7 +160,8 @@ export default function PlacesScreen() {
                     label={`Add a tip at ${field.venue_name}`}
                     onPress={() => {
                       setAddingTip(false);
-                      router.push(placePath({ venueKey: field.venue_key, venueName: field.venue_name, city: field.city, state: field.state, tip: true }) as Href);
+                      tipSerial.current += 1;
+                      router.push(fieldPath(locations.data!, field, { tip: true, draft: tipSerial.current }) as Href);
                     }}
                   >
                     <Text style={{ color: colors.navy, fontWeight: "700" }}>{field.venue_name}</Text>
@@ -160,8 +174,8 @@ export default function PlacesScreen() {
               focusId={null}
               onSelect={(id) => {
                 const field = locations.data?.fields.find((item) => item.venue_key === id);
-                if (!field) return;
-                router.push(placePath({ venueKey: field.venue_key, venueName: field.venue_name, city: field.city, state: field.state }) as Href);
+                if (!field || !locations.data) return;
+                router.push(fieldPath(locations.data, field) as Href);
               }}
               height={mapHeight}
             />
@@ -172,7 +186,7 @@ export default function PlacesScreen() {
                 <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
                   <Hit
                     label={field.venue_name}
-                    onPress={() => router.push(placePath({ venueKey: field.venue_key, venueName: field.venue_name, city: field.city, state: field.state }) as Href)}
+                    onPress={() => router.push(fieldPath(locations.data!, field) as Href)}
                     style={{ flex: 1 }}
                   >
                     <Text style={{ color: colors.navy, fontSize: 18, fontWeight: "800" }}>{field.venue_name}</Text>
@@ -199,7 +213,8 @@ export default function PlacesScreen() {
               <ClubThings
                 key={String(clubId)}
                 tips={locations.data.tips}
-                onOpenField={(tip) => router.push(placePath({ venueKey: tip.venue_key, venueName: tip.venue_name, city: "", state: "" }) as Href)}
+                onOpenField={(tip) => router.push(fieldPath(locations.data!, { venue_key: tip.venue_key, venue_name: tip.venue_name, city: "", state: "" }) as Href)}
+                onVote={(tip, choice) => voteTip(client, token, clubId, locations.data, tip, choice, router)}
               />
             ) : null}
           </View>
@@ -216,10 +231,56 @@ function tipCountLine(tips: ClubLocationTip[], venueKey: string): string {
 }
 
 function tipLines(tips: ClubLocationTip[], venueKey: string): string[] {
-  return tips.filter((tip) => tip.venue_key === venueKey).slice(0, 2).map((tip) => tip.title);
+  return sortTips(tips.filter((tip) => tip.venue_key === venueKey)).slice(0, 2).map((tip) => tip.title);
 }
 
-function ClubRatings({ scores }: { scores: LocationAggregate }) {
+function fieldPath(
+  directory: ClubLocations,
+  field: { venue_key: string; venue_name: string; city: string; state: string },
+  extra?: { tip?: boolean; draft?: number },
+): string {
+  return placePath({
+    venueKey: field.venue_key,
+    venueName: field.venue_name,
+    city: field.city,
+    state: field.state,
+    tip: extra?.tip,
+    draft: extra?.draft,
+    clubName: directory.club_name,
+    logoUrl: directory.logo_url,
+  });
+}
+
+async function voteTip(
+  client: ReturnType<typeof useQueryClient>,
+  token: string | null,
+  clubId: string | null,
+  directory: ClubLocations | undefined,
+  tip: ClubLocationTip,
+  choice: TipVote,
+  router: ReturnType<typeof useRouter>,
+): Promise<string | null> {
+  if (!token || token === "preview" || !clubId) {
+    router.push(signInPath(`/places?club=${encodeURIComponent(clubId ?? "")}`) as Href);
+    return null;
+  }
+  try {
+    const updated = await postVote(token, tip.id, choice);
+    client.setQueryData<ClubLocations>(["locations", "club", clubId, true], (current) => {
+      const source = current ?? directory;
+      if (!source) return current;
+      return {
+        ...source,
+        tips: source.tips.map((item) => (item.id === tip.id ? { ...item, ...updated, venue_name: item.venue_name } : item)),
+      };
+    });
+    return null;
+  } catch (error) {
+    return error instanceof ApiError ? error.message : "Could not save that vote.";
+  }
+}
+
+function ClubRatings({ scores, tips }: { scores: LocationAggregate; tips: ClubLocationTip[] }) {
   const line = scores.ratings_count === 0 || scores.overall == null
     ? "No ratings yet"
     : `${scoreText(scores.overall)} overall · ${countLabel(scores.ratings_count, "rating", "ratings")}`;
@@ -227,15 +288,27 @@ function ClubRatings({ scores }: { scores: LocationAggregate }) {
     <View accessibilityLabel="Club Ratings" style={{ alignItems: "center", gap: 8, paddingVertical: 4 }}>
       <Text style={{ color: colors.navy, fontSize: 16, fontWeight: "800" }}>Club Ratings</Text>
       <Text style={{ color: colors.secondary }}>{line}</Text>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 16 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", alignItems: "flex-start", gap: 16 }}>
         {CLUB_SCORES.map((item) => {
           const value = scores[item.key];
           const rated = typeof value === "number";
           return (
-            <View key={item.key} style={{ minWidth: 88, alignItems: "center" }}>
+            <View key={item.key} style={{ minWidth: 104, flexShrink: 0, alignItems: "center" }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                 <Text style={{ color: colors.navy, fontSize: 22, fontWeight: "800" }}>{scoreText(rated ? value : null)}</Text>
                 <FontAwesome name="star" size={14} color={rated ? colors.gold : colors.line} />
+              </View>
+              <Text style={{ color: colors.ink, marginTop: 2, textAlign: "center" }}>{item.label}</Text>
+            </View>
+          );
+        })}
+        {TIP_COUNTS.map((item) => {
+          const count = tips.filter((tip) => tip.category === item.category).length;
+          return (
+            <View key={item.category} accessibilityLabel={`${count} ${item.label}`} style={{ minWidth: 72, flexShrink: 0, alignItems: "center" }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                <FontAwesome name={item.icon} size={16} color={colors.navy} />
+                <Text style={{ color: colors.navy, fontSize: 22, fontWeight: "800" }}>{count}</Text>
               </View>
               <Text style={{ color: colors.ink, marginTop: 2, textAlign: "center" }}>{item.label}</Text>
             </View>
@@ -246,33 +319,68 @@ function ClubRatings({ scores }: { scores: LocationAggregate }) {
   );
 }
 
-function ClubThings({ tips, onOpenField }: { tips: ClubLocationTip[]; onOpenField: (tip: ClubLocationTip) => void }) {
+function ClubThings({
+  tips,
+  onOpenField,
+  onVote,
+}: {
+  tips: ClubLocationTip[];
+  onOpenField: (tip: ClubLocationTip) => void;
+  onVote: (tip: ClubLocationTip, choice: TipVote) => Promise<string | null>;
+}) {
   const [filter, setFilter] = useState<(typeof TIP_FILTERS)[number]["id"]>("all");
+  const [pending, setPending] = useState<number | null>(null);
+  const [voteError, setVoteError] = useState<string | null>(null);
   const rows = sortTips(filter === "all" ? tips : tips.filter((tip) => tip.category === filter));
   const filterLabel = TIP_FILTERS.find((item) => item.id === filter)?.label ?? "All";
   return (
-    <View accessibilityLabel="Things to do" style={{ gap: 10, marginTop: 8 }}>
-      <Text style={{ color: colors.navy, fontSize: 18, fontWeight: "800" }}>Things to do</Text>
+    <View accessibilityLabel="Family tips" style={{ gap: 10, marginTop: 8 }}>
+      <Text style={{ color: colors.navy, fontSize: 18, fontWeight: "800" }}>Family tips</Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {TIP_FILTERS.map((item) => (
           <Chip key={item.id} label={item.label} selected={filter === item.id} onPress={() => setFilter(item.id)} />
         ))}
       </View>
       <Text style={{ color: colors.secondary, lineHeight: 20 }}>
-        Tips from all of these fields, since the fields are near each other. Add a rating or a tip on the field page.
+        Tips from all of these fields, since the fields are near each other. Highest score first.
       </Text>
       {rows.length === 0 ? (
         <Text style={{ color: colors.secondary }}>
-          {filter === "all" ? "No things to do for these fields yet." : `No ${filterLabel.toLowerCase()} things to do for these fields yet.`}
+          {filter === "all" ? "No family tips for these fields yet." : `No ${filterLabel.toLowerCase()} tips for these fields yet.`}
         </Text>
       ) : (
-        rows.map((tip) => <ClubTip key={tip.id} tip={tip} onOpen={() => onOpenField(tip)} />)
+        rows.map((tip) => (
+          <ClubTip
+            key={tip.id}
+            tip={tip}
+            pending={pending === tip.id}
+            onOpen={() => onOpenField(tip)}
+            onVote={async (choice) => {
+              setVoteError(null);
+              setPending(tip.id);
+              const message = await onVote(tip, choice);
+              setPending((current) => (current === tip.id ? null : current));
+              if (message) setVoteError(message);
+            }}
+          />
+        ))
       )}
+      {voteError ? <Text style={{ color: colors.ink }}>{voteError}</Text> : null}
     </View>
   );
 }
 
-function ClubTip({ tip, onOpen }: { tip: ClubLocationTip; onOpen: () => void }) {
+function ClubTip({
+  tip,
+  pending,
+  onOpen,
+  onVote,
+}: {
+  tip: ClubLocationTip;
+  pending: boolean;
+  onOpen: () => void;
+  onVote: (choice: TipVote) => void;
+}) {
   const posted = formatKickoff(tip.created_at).day;
   return (
     <Card>
@@ -294,8 +402,11 @@ function ClubTip({ tip, onOpen }: { tip: ClubLocationTip; onOpen: () => void }) 
         </Text>
       ) : null}
       <Text style={{ color: colors.secondary, marginTop: 8 }}>
-        {tip.author_name} · {posted} · Up {tip.upvotes} · Down {tip.downvotes}
+        {tip.author_name} · {posted}
       </Text>
+      <View style={{ marginTop: 8 }}>
+        <TipVotes upvotes={tip.upvotes} downvotes={tip.downvotes} mine={tip.my_vote} pending={pending} onVote={onVote} />
+      </View>
     </Card>
   );
 }
@@ -308,8 +419,4 @@ function Stars({ value }: { value: number }) {
       ))}
     </View>
   );
-}
-
-function sortTips(tips: ClubLocationTip[]): ClubLocationTip[] {
-  return [...tips].sort((a, b) => b.upvotes - b.downvotes - (a.upvotes - a.downvotes) || b.created_at.localeCompare(a.created_at) || b.id - a.id);
 }

@@ -1,22 +1,24 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import FontAwesome from "@expo/vector-icons/FontAwesome";
 import { useRouter, type Href } from "expo-router";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Modal, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { CommentGuidance, TIP_PLACEHOLDER, TermsAgreement } from "@/components/CommentNotice";
 import { FieldMap } from "@/components/FieldMap";
 import type { MapPoint } from "@/components/fieldMap";
-import { Card, Chip, GoldButton, Hit, Loading, Notice, OutlineButton } from "@/components/ui";
-import { ApiError, acceptTerms, fetchAuthMe, fetchFieldMap, fetchLocationDetail, fetchPlaceSuggestions, flagRecommendation, postRating, postRecommendation, postVote } from "@/lib/api";
+import { TipVotes } from "@/components/TipVotes";
+import { Card, Chip, Crest, GoldButton, Hit, Loading, Notice, OutlineButton } from "@/components/ui";
+import { ApiError, acceptTerms, fetchAuthMe, fetchClubLocations, fetchFieldMap, fetchLocationDetail, fetchPlaceSuggestions, flagRecommendation, postRating, postRecommendation, postVote } from "@/lib/api";
 import { formatKickoff } from "@/lib/format";
 import { placePath, signInPath } from "@/lib/finishSignIn";
 import { openMaps } from "@/lib/maps";
-import { SCORE_ROWS, TIP_CATEGORIES, TIP_TABS, TIP_TAGS, categoryLabel, countLabel, scoreText, tipNoteOptional, type ScoreKey } from "@/lib/placeCopy";
+import { SCORE_ROWS, TIP_CATEGORIES, TIP_TAGS, categoryLabel, countLabel, scoreText, sortTips, tipNoteOptional, type ScoreKey } from "@/lib/placeCopy";
 import { useAccount } from "@/store/account";
+import { useFavorites } from "@/store/favorites";
 import { colors } from "@/theme";
-import type { LocationDetail, LocationGame, LocationTip, PlaceSuggestion, TipCategory } from "@/lib/types";
+import type { LocationDetail, LocationGame, LocationTip, PlaceSuggestion, TipCategory, TipVote } from "@/lib/types";
 
 const SEARCHABLE = new Set<TipCategory>(["HOTEL", "RESTAURANT", "COFFEE_GAP"]);
 
@@ -40,12 +42,18 @@ export function PlaceDetail({
   city,
   state,
   startTip = false,
+  tipDraft,
+  clubName,
+  logoUrl,
 }: {
   venueKey?: string;
   venueName?: string;
   city?: string;
   state?: string;
   startTip?: boolean;
+  tipDraft?: string;
+  clubName?: string;
+  logoUrl?: string;
 }) {
   const token = useAccount((state) => state.token);
   const signedIn = Boolean(token);
@@ -62,21 +70,15 @@ export function PlaceDetail({
   const [ratingError, setRatingError] = useState<string | null>(null);
   const [ratingMessage, setRatingMessage] = useState<string | null>(null);
   const [savingRating, setSavingRating] = useState(false);
-  const [category, setCategory] = useState<TipCategory>("HOTEL");
-  const [title, setTitle] = useState("");
-  const [stars, setStars] = useState(0);
-  const [tags, setTags] = useState<string[]>([]);
-  const [review, setReview] = useState("");
   const [tipError, setTipError] = useState<string | null>(null);
   const [savingTip, setSavingTip] = useState(false);
   const [tipOpen, setTipOpen] = useState(false);
-  const [tab, setTab] = useState("all");
+  const [draftId, setDraftId] = useState(0);
   const [agreed, setAgreed] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState<boolean | null>(null);
-  const [picked, setPicked] = useState<PlaceSuggestion | null>(null);
-  const [address, setAddress] = useState("");
-  const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
-  const offeredTip = useRef<string | null>(null);
+  const [pendingVote, setPendingVote] = useState<number | null>(null);
+  const seenRouteDraft = useRef<string | null>(null);
+  const favoriteClubId = useFavorites((state) => state.favoriteClubId);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingSave = useRef(false);
   const scoresRef = useRef(scores);
@@ -116,28 +118,11 @@ export function PlaceDetail({
 
   const termsReady = !signedIn || termsAccepted !== null;
   const needsTerms = signedIn && termsAccepted === false;
-  const searchable = SEARCHABLE.has(category);
-
-  useEffect(() => {
-    if (!searchable || !sessionToken || !placeKey || needsTerms || picked || title.trim().length < 3) {
-      setSuggestions([]);
-      return;
-    }
-    let active = true;
-    const handle = setTimeout(() => {
-      fetchPlaceSuggestions(sessionToken, placeKey, category, title.trim())
-        .then((rows) => {
-          if (active) setSuggestions(rows);
-        })
-        .catch(() => {
-          if (active) setSuggestions([]);
-        });
-    }, 300);
-    return () => {
-      active = false;
-      clearTimeout(handle);
-    };
-  }, [searchable, sessionToken, placeKey, needsTerms, picked, title, category]);
+  const ownedClub = useQuery({
+    queryKey: ["locations", "club", favoriteClubId, "field-owner"],
+    queryFn: () => fetchClubLocations(favoriteClubId!, null),
+    enabled: !clubName && Boolean(favoriteClubId),
+  });
 
   const savedRating = detail.data?.my_rating;
   const loadedRatingKey = detail.data
@@ -165,27 +150,28 @@ export function PlaceDetail({
       : EMPTY;
     scoresRef.current = next;
     setScores(next);
-    const venueName = detail.data.venue_name;
-    setTitle((current) => current || venueName);
     // loadedRatingKey already includes the venue and the saved stars, so a later refetch does not wipe a tap.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadedRatingKey]);
 
   useEffect(() => {
     if (!startTip || !signedIn || !detail.data) return;
-    const key = placeKey || detail.data.venue_name;
-    if (offeredTip.current === key) return;
-    offeredTip.current = key;
+    const routeDraft = tipDraft ?? "open";
+    if (seenRouteDraft.current === routeDraft) return;
+    seenRouteDraft.current = routeDraft;
+    setDraftId((current) => current + 1);
     setTipOpen(true);
-  }, [startTip, signedIn, placeKey, detail.data]);
+  }, [startTip, signedIn, detail.data, tipDraft]);
 
-  const visibleTips = useMemo(() => {
-    const tips = detail.data?.recommendations ?? [];
-    const chosen = TIP_TABS.find((item) => item.id === tab);
-    if (!chosen?.categories) return tips;
-    const allowed = new Set(chosen.categories);
-    return tips.filter((tip) => allowed.has(tip.category));
-  }, [detail.data, tab]);
+  function beginTip(place: LocationDetail) {
+    if (!signedIn) {
+      askSignIn(place);
+      return;
+    }
+    setTipError(null);
+    setDraftId((current) => current + 1);
+    setTipOpen(true);
+  }
 
   function askSignIn(place: LocationDetail) {
     const next = placePath({ venueKey: place.venue_key, venueName: place.venue_name, city: place.city, state: place.state, tip: tipOpen || startTip });
@@ -261,19 +247,18 @@ export function PlaceDetail({
     setTipError(null);
   }
 
-  async function saveTip(place: LocationDetail) {
-    if (!token) return askSignIn(place);
-    const placeName = title.trim();
-    const noteText = review.trim();
-    const noteOptional = tipNoteOptional(category) && placeName.length > 0;
-    if (!placeName || stars < 1 || (!noteOptional && !noteText)) {
-      setTipError(tipNoteOptional(category) ? "Add a place name and stars." : "Add a place name, stars, and a note.");
-      return;
+  async function saveTip(place: LocationDetail, draft: TipDraft): Promise<string | null> {
+    if (!token) {
+      askSignIn(place);
+      return "Sign in to add a tip.";
     }
-    if (needsTerms && !agreed) {
-      setTipError("Agree to the Terms of Use.");
-      return;
+    const placeName = draft.title.trim();
+    const noteText = draft.review.trim();
+    const noteOptional = tipNoteOptional(draft.category) && placeName.length > 0;
+    if (!placeName || draft.stars < 1 || (!noteOptional && !noteText)) {
+      return tipNoteOptional(draft.category) ? "Add a place name and stars." : "Add a place name, stars, and a note.";
     }
+    if (needsTerms && !agreed) return "Agree to the Terms of Use.";
     setSavingTip(true);
     setTipError(null);
     try {
@@ -281,30 +266,24 @@ export function PlaceDetail({
         await acceptTerms(token);
         setTermsAccepted(true);
       }
-      const manualAddress = address.trim();
+      const manualAddress = draft.address.trim();
       await postRecommendation(token, {
         venue_name: place.venue_name,
         city: place.city,
         state: place.state,
-        category,
-        title: title.trim(),
-        rating: stars,
+        category: draft.category,
+        title: placeName,
+        rating: draft.stars,
         review_text: noteText,
-        tags,
-        place_id: picked?.place_id ?? null,
-        formatted_address: picked?.formatted_address ?? (SEARCHABLE.has(category) && manualAddress ? manualAddress : null),
+        tags: draft.tags,
+        place_id: draft.picked?.place_id ?? null,
+        formatted_address: draft.picked?.formatted_address ?? (SEARCHABLE.has(draft.category) && manualAddress ? manualAddress : null),
       });
-      setTitle("");
-      setStars(0);
-      setTags([]);
-      setReview("");
-      setPicked(null);
-      setAddress("");
-      setSuggestions([]);
       setTipOpen(false);
       await detail.refetch();
+      return null;
     } catch (error) {
-      setTipError(error instanceof ApiError ? error.message : "Could not add that tip.");
+      return error instanceof ApiError ? error.message : "Could not add that tip.";
     } finally {
       setSavingTip(false);
     }
@@ -317,9 +296,10 @@ export function PlaceDetail({
     });
   }
 
-  async function vote(place: LocationDetail, tip: LocationTip, choice: "up" | "down") {
-    if (!token) return askSignIn(place);
+  async function vote(place: LocationDetail, tip: LocationTip, choice: TipVote) {
+    if (!token || token === "preview") return askSignIn(place);
     setTipError(null);
+    setPendingVote(tip.id);
     try {
       const updated = await postVote(token, tip.id, choice);
       client.setQueryData<LocationDetail>(queryKey, (current) => {
@@ -331,6 +311,8 @@ export function PlaceDetail({
       });
     } catch (error) {
       setTipError(error instanceof ApiError ? error.message : "Could not save that vote.");
+    } finally {
+      setPendingVote((current) => (current === tip.id ? null : current));
     }
   }
 
@@ -343,6 +325,13 @@ export function PlaceDetail({
   }
 
   const place = detail.data;
+  const rankedTips = sortTips(place.recommendations);
+  const stayTips = rankedTips.filter((tip) => tip.category === "HOTEL");
+  const eatTips = rankedTips.filter((tip) => tip.category === "RESTAURANT");
+  const otherTips = rankedTips.filter((tip) => tip.category !== "HOTEL" && tip.category !== "RESTAURANT");
+  const ownsField = ownedClub.data?.fields.some((field) => field.venue_key === place.venue_key) ?? false;
+  const headerClub = clubName || (ownsField ? ownedClub.data?.club_name : undefined);
+  const headerLogo = clubName ? logoUrl : ownsField ? ownedClub.data?.logo_url ?? undefined : undefined;
   const distances = new Map((fieldMap.data?.tips ?? []).map((tip) => [tip.id, tip.distance_miles]));
   const mapPoints: MapPoint[] = [];
   if (fieldMap.data?.latitude != null && fieldMap.data.longitude != null) {
@@ -365,8 +354,28 @@ export function PlaceDetail({
     });
   }
 
+  const tipList = (tips: LocationTip[]) =>
+    tips.map((tip) => (
+      <TipCard
+        key={tip.id}
+        tip={tip}
+        signedIn={signedIn}
+        token={sessionToken}
+        pending={pendingVote === tip.id}
+        distance={distances.get(tip.id) ?? null}
+        onVote={(choice) => void vote(place, tip, choice)}
+        onHidden={() => dropTip(tip.id)}
+      />
+    ));
+
   return (
     <View style={{ gap: 12 }}>
+      {headerClub ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+          <Crest uri={headerLogo} name={headerClub} size={40} />
+          <Text style={{ color: colors.navy, fontSize: 18, fontWeight: "800", flex: 1 }}>{headerClub}</Text>
+        </View>
+      ) : null}
       <View style={{ gap: 2 }}>
         <Text style={{ color: colors.navy, fontSize: 26, fontWeight: "800" }}>{place.venue_name}</Text>
         <Text style={{ color: colors.secondary }}>
@@ -382,7 +391,7 @@ export function PlaceDetail({
 
       <Card style={{ paddingVertical: 12, gap: 8 }}>
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
-          <Text style={{ color: colors.navy, fontSize: 18, fontWeight: "800" }}>Ratings</Text>
+          <Text style={{ color: colors.navy, fontSize: 18, fontWeight: "800" }}>Scorecard</Text>
           <Text style={{ color: colors.secondary, flexShrink: 1, textAlign: "right" }}>
             {place.overall == null ? "No ratings yet" : `${scoreText(place.overall)} overall`}
             {place.my_rating?.edited ? " · Edited" : ""}
@@ -391,7 +400,7 @@ export function PlaceDetail({
         <View style={{ gap: 2 }}>
           {SCORE_ROWS.map(([key, label]) =>
             signedIn ? (
-              <StarPicker key={key} label={label} value={scores[key]} onChange={(value) => chooseScore(place, key, value)} />
+              <StarPicker key={key} label={label} average={place[key]} value={scores[key]} onChange={(value) => chooseScore(place, key, value)} />
             ) : (
               <StarReadout key={key} label={label} value={place[key]} />
             ),
@@ -419,67 +428,235 @@ export function PlaceDetail({
         </Card>
       ) : null}
 
+      <View style={{ gap: 8 }}>
+        <Text style={{ color: colors.navy, fontSize: 20, fontWeight: "800" }}>Stay</Text>
+        {stayTips.length === 0 ? <Text style={{ color: colors.secondary }}>No hotels yet.</Text> : tipList(stayTips)}
+      </View>
+      <View style={{ gap: 8 }}>
+        <Text style={{ color: colors.navy, fontSize: 20, fontWeight: "800" }}>Restaurants</Text>
+        {eatTips.length === 0 ? <Text style={{ color: colors.secondary }}>No restaurants yet.</Text> : tipList(eatTips)}
+      </View>
+      <View style={{ gap: 8 }}>
+        <Text style={{ color: colors.navy, fontSize: 20, fontWeight: "800" }}>Tips</Text>
+        {otherTips.length === 0 ? <Text style={{ color: colors.secondary }}>No other tips yet.</Text> : tipList(otherTips)}
+      </View>
+      {tipError && !tipOpen ? <Text style={{ color: colors.ink }}>{tipError}</Text> : null}
+      <GoldButton label="Add a family tip" onPress={() => beginTip(place)} />
+
       {mapPoints.length > 0 ? <FieldMap points={mapPoints} focusId={null} onSelect={() => undefined} height={mapHeight} /> : null}
       {fieldMap.data && fieldMap.data.latitude == null ? <Text style={{ color: colors.secondary }}>No map point for this field yet.</Text> : null}
-      <Text style={{ color: colors.secondary, lineHeight: 18 }}>Pins are saved lookups, not verified locations. Map data © OpenStreetMap.</Text>
-
-      <View style={{ gap: 8 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <Text style={{ color: colors.navy, fontSize: 20, fontWeight: "800" }}>Things to do</Text>
-          <Text style={{ color: colors.secondary }}>{countLabel(place.recommendations.length, "tip", "tips")}</Text>
-        </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-          {TIP_TABS.map((item) => (
-            <Chip key={item.id} label={item.label} selected={tab === item.id} onPress={() => setTab(item.id)} />
-          ))}
-        </ScrollView>
-        {visibleTips.length === 0 ? <Text style={{ color: colors.secondary }}>No tips in this tab yet.</Text> : null}
-        {visibleTips.map((tip) => (
-          <TipCard
-            key={tip.id}
-            tip={tip}
-            signedIn={signedIn}
-            token={sessionToken}
-            distance={distances.get(tip.id) ?? null}
-            onVote={(choice) => void vote(place, tip, choice)}
-            onHidden={() => dropTip(tip.id)}
-          />
-        ))}
-        {tipError && !tipOpen ? <Text style={{ color: colors.ink }}>{tipError}</Text> : null}
-        <GoldButton
-          label="Add a field tip"
-          onPress={() => {
-            if (!signedIn) {
-              askSignIn(place);
-              return;
-            }
-            setTipError(null);
-            setTipOpen(true);
-          }}
-        />
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+        <MapLegend swatch={colors.navy} label="Field" />
+        <MapLegend icon="bed" label="Stay" />
+        <MapLegend icon="cutlery" label="Restaurants" />
+        <MapLegend icon="map-marker" label="Other saved places" />
       </View>
+      <Text style={{ color: colors.secondary, lineHeight: 18 }}>Pins are saved lookups, not verified locations. Map data © OpenStreetMap.</Text>
 
       <GameList title="Upcoming games" games={place.upcoming} />
       <GameList title="Recent games" games={place.recent} />
 
       <Modal visible={tipOpen} animationType="slide" onRequestClose={closeTip}>
         <TipSheet onClose={closeTip}>
+          <TipComposer
+            key={draftId}
+            draftId={draftId}
+            placeKey={placeKey}
+            token={sessionToken}
+            needsTerms={needsTerms}
+            agreed={agreed}
+            onAgree={setAgreed}
+            termsReady={termsReady}
+            saving={savingTip}
+            onAcceptTerms={async () => {
+              if (!token || token === "preview") return;
+              await acceptTerms(token);
+              setTermsAccepted(true);
+            }}
+            onSave={(draft) => saveTip(place, draft)}
+          />
+        </TipSheet>
+      </Modal>
+    </View>
+  );
+}
+
+type TipDraft = {
+  category: TipCategory;
+  title: string;
+  stars: number;
+  tags: string[];
+  review: string;
+  picked: PlaceSuggestion | null;
+  address: string;
+};
+
+function TipComposer({
+  draftId,
+  placeKey,
+  token,
+  needsTerms,
+  agreed,
+  onAgree,
+  termsReady,
+  saving,
+  onAcceptTerms,
+  onSave,
+}: {
+  draftId: number;
+  placeKey: string;
+  token: string | null;
+  needsTerms: boolean;
+  agreed: boolean;
+  onAgree: (next: boolean) => void;
+  termsReady: boolean;
+  saving: boolean;
+  onAcceptTerms: () => Promise<void>;
+  onSave: (draft: TipDraft) => Promise<string | null>;
+}) {
+  const [step, setStep] = useState(0);
+  const [category, setCategory] = useState<TipCategory>("HOTEL");
+  const [title, setTitle] = useState("");
+  const [stars, setStars] = useState(0);
+  const [tags, setTags] = useState<string[]>([]);
+  const [review, setReview] = useState("");
+  const [picked, setPicked] = useState<PlaceSuggestion | null>(null);
+  const [address, setAddress] = useState("");
+  const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
+  const [looking, setLooking] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const searchable = SEARCHABLE.has(category);
+
+  useEffect(() => {
+    setStep(0);
+    setCategory("HOTEL");
+    setTitle("");
+    setStars(0);
+    setTags([]);
+    setReview("");
+    setPicked(null);
+    setAddress("");
+    setSuggestions([]);
+    setLooking(false);
+    setNote(null);
+    setError(null);
+  }, [draftId]);
+
+  async function searchPlaces() {
+    if (!searchable) return;
+    const query = title.trim();
+    if (!token) {
+      setNote("Sign in to search places.");
+      return;
+    }
+    if (query.length < 3) {
+      setSuggestions([]);
+      setNote("Type at least 3 letters, then search.");
+      return;
+    }
+    if (needsTerms && !agreed) {
+      setNote("Agree to the Terms of Use.");
+      return;
+    }
+    setLooking(true);
+    setNote(null);
+    try {
+      if (needsTerms) await onAcceptTerms();
+      const rows = await fetchPlaceSuggestions(token, placeKey, category, query);
+      setSuggestions(rows);
+      setNote(rows.length === 0 ? "No matching places. The name is saved as you type it." : null);
+    } catch (err) {
+      setSuggestions([]);
+      setNote(err instanceof ApiError ? err.message : "Place search is unavailable. The name is saved as you type it.");
+    } finally {
+      setLooking(false);
+    }
+  }
+
+  function goNext() {
+    if (step === 0 && !title.trim()) {
+      setError("Add the place name.");
+      return;
+    }
+    const noteOptional = tipNoteOptional(category) && title.trim().length > 0;
+    if (step === 1 && (stars < 1 || (!noteOptional && !review.trim()))) {
+      setError(noteOptional ? "Add stars." : "Add stars and a note.");
+      return;
+    }
+    setError(null);
+    setStep((current) => Math.min(2, current + 1));
+  }
+
+  async function finish() {
+    const message = await onSave({ category, title, stars, tags, review, picked, address });
+    setError(message);
+  }
+
+  return (
+    <View style={{ gap: 10 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        {["Place", "Your tip", "Review"].map((label, index) => (
+          <Text
+            key={label}
+            style={{
+              overflow: "hidden",
+              borderRadius: 14,
+              paddingHorizontal: 12,
+              paddingVertical: 6,
+              backgroundColor: index === step ? colors.gold : colors.white,
+              color: colors.navy,
+              fontWeight: "700",
+            }}
+          >
+            {index + 1}. {label}
+          </Text>
+        ))}
+      </View>
+      {step === 0 ? (
+        <View style={{ gap: 10 }}>
           <Text style={{ color: colors.secondary, fontWeight: "700" }}>Category</Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             {TIP_CATEGORIES.map((item) => (
-              <Chip key={item.id} label={item.label} selected={category === item.id} onPress={() => setCategory(item.id)} />
+              <Chip
+                key={item.id}
+                label={item.label}
+                selected={category === item.id}
+                onPress={() => {
+                  setCategory(item.id);
+                  setPicked(null);
+                  setAddress("");
+                  setSuggestions([]);
+                  setNote(null);
+                }}
+              />
             ))}
           </View>
-          <TextInput
-            value={title}
-            onChangeText={(value) => {
-              setTitle(value);
-              if (picked && value.trim() !== picked.name) setPicked(null);
-            }}
-            placeholder="Place name"
-            placeholderTextColor={colors.secondary}
-            style={inputStyle}
-          />
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <TextInput
+              value={title}
+              onChangeText={(value) => {
+                setTitle(value);
+                if (picked && value.trim() !== picked.name) setPicked(null);
+              }}
+              placeholder="Place name"
+              placeholderTextColor={colors.secondary}
+              style={[inputStyle, { flex: 1, minWidth: 0 }]}
+            />
+            {searchable ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Search"
+                disabled={looking}
+                onPress={() => void searchPlaces()}
+                style={{ minHeight: 44, paddingHorizontal: 14, borderRadius: 12, backgroundColor: colors.gold, alignItems: "center", justifyContent: "center", flexShrink: 0 }}
+              >
+                <Text style={{ color: colors.navy, fontWeight: "800" }}>{looking ? "Searching" : "Search"}</Text>
+              </Pressable>
+            ) : null}
+          </View>
+          {needsTerms && searchable ? <TermsAgreement checked={agreed} onChange={onAgree} /> : null}
+          {note ? <Text style={{ color: colors.secondary }}>{note}</Text> : null}
           {suggestions.length > 0 ? (
             <View style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 12, backgroundColor: colors.white }}>
               {suggestions.map((item) => (
@@ -511,7 +688,12 @@ export function PlaceDetail({
               style={inputStyle}
             />
           ) : null}
-          <StarPicker label="Stars" value={stars} onChange={setStars} />
+        </View>
+      ) : null}
+      {step === 1 ? (
+        <View style={{ gap: 10 }}>
+          <Text style={{ color: colors.navy, fontWeight: "800" }}>{title}</Text>
+          <StarPicker label="Stars" average={null} value={stars} onChange={setStars} />
           <Text style={{ color: colors.secondary, fontWeight: "700" }}>Tags</Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             {TIP_TAGS.map((tag) => (
@@ -524,15 +706,47 @@ export function PlaceDetail({
             ))}
           </View>
           <CommentGuidance />
-          {tipNoteOptional(category) ? (
-            <Text style={{ color: colors.secondary }}>A note is optional once the place name is filled in.</Text>
-          ) : null}
+          {tipNoteOptional(category) ? <Text style={{ color: colors.secondary }}>A note is optional once the place name is filled in.</Text> : null}
           <TextInput value={review} onChangeText={setReview} multiline placeholder={TIP_PLACEHOLDER} placeholderTextColor="#A8A29E" style={[inputStyle, { minHeight: 88 }]} />
-          {needsTerms ? <TermsAgreement checked={agreed} onChange={setAgreed} /> : null}
-          {tipError ? <Text style={{ color: colors.ink }}>{tipError}</Text> : null}
-          <GoldButton label={savingTip ? "Saving" : "Add tip"} disabled={savingTip || !termsReady || (needsTerms && !agreed)} onPress={() => void saveTip(place)} />
-        </TipSheet>
-      </Modal>
+        </View>
+      ) : null}
+      {step === 2 ? (
+        <View style={{ gap: 8 }}>
+          <Text style={{ color: colors.navy, fontSize: 18, fontWeight: "800" }}>Review</Text>
+          <Text style={{ color: colors.secondary, fontWeight: "700" }}>{categoryLabel(category)}</Text>
+          <Text style={{ color: colors.navy, fontSize: 17, fontWeight: "800" }}>{title.trim()}</Text>
+          <StarGlyphs value={stars} />
+          {address.trim() ? <Text style={{ color: colors.secondary }}>{address.trim()}</Text> : null}
+          {tags.length > 0 ? <Text style={{ color: colors.secondary }}>{tags.join(" · ")}</Text> : null}
+          {review.trim() ? <Text style={{ color: colors.ink, lineHeight: 20 }}>{review.trim()}</Text> : null}
+          {needsTerms ? <TermsAgreement checked={agreed} onChange={onAgree} /> : null}
+        </View>
+      ) : null}
+      {error ? <Text style={{ color: colors.ink }}>{error}</Text> : null}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        {step > 0 ? (
+          <View style={{ flexGrow: 1 }}>
+            <OutlineButton label="Back" onPress={() => { setError(null); setStep((current) => current - 1); }} />
+          </View>
+        ) : null}
+        <View style={{ flexGrow: 1 }}>
+          {step < 2 ? (
+            <GoldButton label="Continue" onPress={goNext} />
+          ) : (
+            <GoldButton label={saving ? "Saving" : "Add tip"} disabled={saving || !termsReady || (needsTerms && !agreed)} onPress={() => void finish()} />
+          )}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function MapLegend({ label, icon, swatch }: { label: string; icon?: ComponentProps<typeof FontAwesome>["name"]; swatch?: string }) {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 28 }}>
+      {swatch ? <View style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: swatch }} /> : null}
+      {icon ? <FontAwesome name={icon} size={14} color={colors.navy} /> : null}
+      <Text style={{ color: colors.secondary }}>{label}</Text>
     </View>
   );
 }
@@ -542,7 +756,7 @@ function TipSheet({ onClose, children }: { onClose: () => void; children: ReactN
   return (
     <View style={{ flex: 1, backgroundColor: colors.bone, paddingTop: insets.top + 8 }}>
       <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, gap: 8 }}>
-        <Text style={{ color: colors.navy, fontSize: 22, fontWeight: "800", flex: 1 }}>Add a field tip</Text>
+        <Text style={{ color: colors.navy, fontSize: 22, fontWeight: "800", flex: 1 }}>Add a family tip</Text>
         <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={{ minHeight: 44, minWidth: 44, alignItems: "center", justifyContent: "center" }}>
           <FontAwesome name="times" size={20} color={colors.navy} />
         </Pressable>
@@ -557,25 +771,41 @@ function TipSheet({ onClose, children }: { onClose: () => void; children: ReactN
 function StarReadout({ label, value }: { label: string; value: number | null }) {
   const filled = value == null ? 0 : Math.max(0, Math.min(5, Math.round(value)));
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, minHeight: 36 }}>
-      <Text style={{ color: colors.ink, flex: 1 }}>{label}</Text>
+    <View style={{ gap: 4 }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+        <Text style={{ color: colors.ink, flex: 1 }}>{label}</Text>
+        <Text style={{ color: colors.secondary, flexShrink: 0 }}>Everyone {scoreText(value)}</Text>
+      </View>
       <StarGlyphs value={filled} />
-      <Text style={{ color: colors.navy, fontWeight: "700", width: 28, textAlign: "right" }}>{scoreText(value)}</Text>
     </View>
   );
 }
 
-function StarPicker({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
+function StarPicker({
+  label,
+  average,
+  value,
+  onChange,
+}: {
+  label: string;
+  average: number | null;
+  value: number;
+  onChange: (value: number) => void;
+}) {
+  const showAverage = label !== "Stars";
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-      <Text style={{ color: colors.ink, flex: 1 }}>{label}</Text>
-      <View style={{ flexDirection: "row" }}>
+    <View style={{ gap: 4 }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+        <Text style={{ color: colors.ink, flex: 1 }}>{label}</Text>
+        {showAverage ? <Text style={{ color: colors.secondary, flexShrink: 0 }}>Everyone {scoreText(average)}</Text> : null}
+      </View>
+      <View style={{ flexDirection: "row", flexShrink: 0 }}>
         {[1, 2, 3, 4, 5].map((score) => (
           <Hit
             key={score}
             label={`${label} ${score} of 5`}
             onPress={() => onChange(score)}
-            style={{ width: 34, alignItems: "center" }}
+            style={{ width: 36, alignItems: "center" }}
           >
             <FontAwesome name={score <= value ? "star" : "star-o"} size={20} color={colors.gold} />
           </Hit>
@@ -599,6 +829,7 @@ function TipCard({
   tip,
   signedIn,
   token,
+  pending,
   distance,
   onVote,
   onHidden,
@@ -606,8 +837,9 @@ function TipCard({
   tip: LocationTip;
   signedIn: boolean;
   token: string | null;
+  pending: boolean;
   distance: number | null;
-  onVote: (choice: "up" | "down") => void;
+  onVote: (choice: TipVote) => void;
   onHidden: () => void;
 }) {
   const posted = formatKickoff(tip.created_at).day;
@@ -660,18 +892,9 @@ function TipCard({
       <Text style={{ color: colors.secondary, marginTop: 6 }}>
         {tip.author_name} · {posted}
       </Text>
-      {signedIn ? (
-        <View style={{ flexDirection: "row", gap: 8, marginTop: 6 }}>
-          <View style={{ flex: 1 }}>
-            <OutlineButton label={`Up ${tip.upvotes}`} onPress={() => onVote("up")} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <OutlineButton label={`Down ${tip.downvotes}`} onPress={() => onVote("down")} />
-          </View>
-        </View>
-      ) : (
-        <Text style={{ color: colors.secondary, marginTop: 6 }}>Up {tip.upvotes} · Down {tip.downvotes}</Text>
-      )}
+      <View style={{ marginTop: 8 }}>
+        <TipVotes upvotes={tip.upvotes} downvotes={tip.downvotes} mine={tip.my_vote} pending={pending} onVote={onVote} />
+      </View>
       {signedIn ? (
         <View style={{ marginTop: 4 }}>
           <Hit label="Report" disabled={reporting || !token} onPress={() => void report()}>

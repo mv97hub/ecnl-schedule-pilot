@@ -28,6 +28,31 @@ test("the android map draws openstreetmap tiles and does not call google", () =>
   assert.equal(mapSelection(JSON.stringify({ id: "  " })), null);
 });
 
+test("stays, restaurants, and other saved places use different map icons", () => {
+  const html = osmMapHtml(
+    [
+      field,
+      { id: "stay-1", latitude: 30.21, longitude: -81.61, label: "Hotel", kind: "stay" },
+      { id: "eat-1", latitude: 30.22, longitude: -81.62, label: "Cafe", kind: "eat" },
+      { id: "do-1", latitude: 30.23, longitude: -81.63, label: "Park", kind: "do" },
+    ],
+    null,
+  );
+  const stay = html.match(/data-icon="stay"[^]*?d="([^"]+)"/);
+  const eat = html.match(/data-icon="eat"[^]*?d="([^"]+)"/);
+  const other = html.match(/data-icon="do"[^]*?d="([^"]+)"/);
+  assert.ok(stay?.[1]);
+  assert.ok(eat?.[1]);
+  assert.ok(other?.[1]);
+  assert.notEqual(stay?.[1], eat?.[1]);
+  assert.notEqual(eat?.[1], other?.[1]);
+  assert.notEqual(stay?.[1], other?.[1]);
+  assert.match(html, /data-kind/);
+  assert.match(html, /"kind":"stay"/);
+  assert.match(html, /"kind":"eat"/);
+  assert.match(html, /"kind":"do"/);
+});
+
 test("one field is drawn close and two distant fields zoom out", () => {
   const context = { Math, one: 0, two: 0 };
   vm.createContext(context);

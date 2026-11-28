@@ -54,3 +54,12 @@ export function scoreText(value: number | null): string {
 export function countLabel(count: number, singular: string, plural: string): string {
   return `${count} ${count === 1 ? singular : plural}`;
 }
+
+export function tipScore(tip: { upvotes: number; downvotes: number }): number {
+  return tip.upvotes - tip.downvotes;
+}
+
+/** Highest net score first. A newer tip wins a tie, then the higher id. */
+export function sortTips<T extends { upvotes: number; downvotes: number; created_at: string; id: number }>(tips: T[]): T[] {
+  return [...tips].sort((a, b) => tipScore(b) - tipScore(a) || b.created_at.localeCompare(a.created_at) || b.id - a.id);
+}

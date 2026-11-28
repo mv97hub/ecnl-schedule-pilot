@@ -83,6 +83,11 @@ export function osmMapHtml(points: OsmPoint[], focusId: string | null): string {
     position: absolute; min-width: 28px; height: 28px; padding: 0 6px; border-radius: 14px;
     border: 0; color: #fff; font-weight: 800; transform: translate(-50%, -50%);
   }
+  button.pin.icon {
+    width: 32px; height: 32px; min-width: 32px; padding: 0;
+    display: flex; align-items: center; justify-content: center;
+  }
+  button.pin.icon svg { display: block; }
   button.pin.star, button.pin.on { color: #14284B; }
   button.zoom {
     position: absolute; right: 8px; width: 44px; height: 44px; border-radius: 8px;
@@ -104,6 +109,11 @@ export function osmMapHtml(points: OsmPoint[], focusId: string | null): string {
 <script>
 ${OSM_MAP_SCRIPT}
 const payload = ${payload};
+const ICONS = {
+  stay: '<svg data-icon="stay" width="16" height="16" viewBox="0 0 24 24"><path fill="#fff" d="M3 7h3v11H3zm4 5h14v6H7zm1-4h6v4H8z"/></svg>',
+  eat: '<svg data-icon="eat" width="16" height="16" viewBox="0 0 24 24"><path fill="#fff" d="M6 2h2v7h1V2h2v8a3 3 0 0 1-2 2.8V22H8v-9.2A3 3 0 0 1 6 10V2zm9 0h2l1 8v12h-2V10l-1-8z"/></svg>',
+  do: '<svg data-icon="do" width="16" height="16" viewBox="0 0 24 24"><path fill="#fff" d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg>'
+};
 const map = document.getElementById("map");
 const state = {
   zoom: 12,
@@ -141,8 +151,14 @@ function render() {
   payload.points.forEach((point) => {
     const pin = document.createElement("button");
     pin.type = "button";
-    pin.className = "pin" + (point.kind === "star" ? " star" : "") + (point.id === state.focusId ? " on" : "");
-    pin.textContent = point.kind === "star" ? "★" : (point.number == null ? "" : String(point.number));
+    const icon = ICONS[point.kind];
+    pin.className = "pin" + (point.kind === "star" ? " star" : "") + (icon ? " icon" : "") + (point.id === state.focusId ? " on" : "");
+    if (icon) {
+      pin.innerHTML = icon;
+      pin.setAttribute("data-kind", point.kind);
+    } else {
+      pin.textContent = point.kind === "star" ? "★" : (point.number == null ? "" : String(point.number));
+    }
     pin.setAttribute("aria-label", point.label);
     pin.style.left = (lngToX(point.longitude, zoom) * 256 - left) + "px";
     pin.style.top = (latToY(point.latitude, zoom) * 256 - top) + "px";

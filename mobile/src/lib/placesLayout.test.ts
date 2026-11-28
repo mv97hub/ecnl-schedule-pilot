@@ -1,0 +1,33 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const places = readFileSync(new URL("../app/(tabs)/places.tsx", import.meta.url), "utf8");
+const detail = readFileSync(new URL("../components/PlaceDetail.tsx", import.meta.url), "utf8");
+
+test("places puts the family tip above the map and the club tips last", () => {
+  const add = places.indexOf("Add a Family Tip");
+  const map = places.indexOf("<FieldMap");
+  const tips = places.indexOf("Family tips");
+  assert.ok(add > 0 && map > add && tips > map);
+  assert.match(places, /icon: "bed"/);
+  assert.match(places, /icon: "cutlery"/);
+  assert.match(places, /label: "Amenities"/);
+  assert.doesNotMatch(places, /["']Amen["']/);
+});
+
+test("the field screen stacks the scorecard, tips, and map", () => {
+  const scorecard = detail.indexOf(">Scorecard<");
+  const stay = detail.indexOf(">Stay<");
+  const restaurants = detail.indexOf(">Restaurants<");
+  const tips = detail.indexOf(">Tips<");
+  const map = detail.indexOf("<FieldMap");
+  assert.ok(scorecard > 0 && stay > scorecard && restaurants > stay && tips > restaurants && map > tips);
+  assert.match(detail, /setStep\(0\)/);
+  assert.match(detail, /accessibilityLabel="Search"/);
+  assert.equal(detail.split('accessibilityLabel="Search"').length - 1, 1);
+  assert.doesNotMatch(detail, /numberOfLines/);
+  assert.match(detail, /icon="bed"/);
+  assert.match(detail, /icon="cutlery"/);
+  assert.match(detail, /icon="map-marker"/);
+});

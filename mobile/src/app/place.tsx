@@ -11,7 +11,16 @@ function one(value: string | string[] | undefined): string | undefined {
 }
 
 export default function PlaceScreen() {
-  const params = useLocalSearchParams<{ venue_key?: string; venue_name?: string; city?: string; state?: string; tip?: string }>();
+  const params = useLocalSearchParams<{
+    venue_key?: string;
+    venue_name?: string;
+    city?: string;
+    state?: string;
+    tip?: string;
+    draft?: string;
+    club_name?: string;
+    logo_url?: string;
+  }>();
   return (
     <>
       <Stack.Screen options={{ title: "Field", headerBackTitle: "Back" }} />
@@ -22,6 +31,9 @@ export default function PlaceScreen() {
           city={one(params.city)}
           state={one(params.state)}
           startTip={one(params.tip) === "1"}
+          tipDraft={one(params.draft)}
+          clubName={one(params.club_name)}
+          logoUrl={one(params.logo_url)}
         />
       </ScrollView>
     </>
