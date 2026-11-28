@@ -570,6 +570,23 @@ export type WeekendNote = {
   tips: WeekendTipCounts;
 };
 
+export type WeekendRecent = {
+  id: number;
+  day: string;
+  side: "home" | "away";
+  goals_for: number;
+  goals_against: number;
+  result: "W" | "D" | "L";
+  complex_name: string;
+  field_name: string | null;
+  city: string;
+  state: string;
+  venue_key: string;
+  squad: WeekendGame["squad"];
+  opponent_name: string;
+  opponent_club_name: string | null;
+};
+
 export type WeekendGame = {
   id: number;
   starts_at: string;
@@ -612,5 +629,6 @@ export type WeekendMap = {
   window_end: string;
   home: { latitude: number; longitude: number } | null;
   teams: WeekendGame["squad"][];
+  recent: WeekendRecent[];
   games: WeekendGame[];
 };
