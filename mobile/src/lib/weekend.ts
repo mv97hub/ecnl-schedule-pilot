@@ -104,10 +104,15 @@ export function stopDomId(day: string, venueKey: string): string {
   return `${day}-${venueKey}`.replace(/[^a-zA-Z0-9_-]+/g, "-");
 }
 
+function stopKey(game: WeekendGame): string {
+  if (game.venue_key) return stopDomId(game.day, game.venue_key);
+  return stopDomId(game.day, `${game.complex_name}|${game.city}|${game.state}`);
+}
+
 export function buildStops(games: WeekendGame[]): Stop[] {
   const groups = new Map<string, Stop>();
   for (const game of games) {
-    const key = stopDomId(game.day, game.venue_key);
+    const key = stopKey(game);
     const kickoff: Kickoff = {
       gameId: game.id,
       clock: kickoffClock(game.starts_at, game.timezone),

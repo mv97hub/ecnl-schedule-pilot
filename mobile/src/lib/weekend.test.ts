@@ -66,6 +66,14 @@ test("the window and team switches filter the games already returned", () => {
   assert.deepEqual(shown.map((item) => item.id), [1]);
 });
 
+test("games without a venue key stay in separate rows", () => {
+  const stops = buildStops([
+    game({ id: 1, day: "2026-11-28", squad: boys, venue_key: "", complex_name: "One", city: "Atlantic Beach", state: "FL" }),
+    game({ id: 2, day: "2026-11-28", squad: girls, venue_key: "", complex_name: "Two", city: "Savannah", state: "GA" }),
+  ]);
+  assert.equal(stops.length, 2);
+});
+
 test("games at the same complex on the same day share one row", () => {
   const stops = buildStops([
     game({ id: 1, day: "2026-11-28", squad: boys }),

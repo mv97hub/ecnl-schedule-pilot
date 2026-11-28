@@ -10,6 +10,7 @@ import { WindowSlider } from "@/components/WindowSlider";
 import { GameLinks } from "@/components/GameLinks";
 import { Card, Chip, Crest, Hit, Loading, Notice, PreferencesButton } from "@/components/ui";
 import { fetchWeekend } from "@/lib/api";
+import { loadDeviceWeekend } from "@/lib/deviceWeekend";
 import { placePath } from "@/lib/finishSignIn";
 import {
   buildOpponents,
@@ -23,21 +24,25 @@ import {
   teamChip,
   visibleGames,
 } from "@/lib/weekend";
+import { useFavorites } from "@/store/favorites";
 import { useSession } from "@/store/session";
 import { colors } from "@/theme";
 
-export function SignedInHome({ token }: { token: string }) {
+export function SignedInHome({ token }: { token: string | null }) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const height = useWindowDimensions().height;
+  const teamIds = useFavorites((state) => state.favoriteTeamIds);
+  const clubId = useFavorites((state) => state.favoriteClubId);
   const setMatchup = useSession((state) => state.setMatchup);
   const scrollRef = useRef<{ scrollTo: (options: { y: number; animated?: boolean }) => void } | null>(null);
   const rowY = useRef<Record<string, number>>({});
   const bodyY = useRef(0);
   const listY = useRef(0);
+  const appliedToken = useRef<string | null | undefined>(undefined);
   const weekend = useQuery({
-    queryKey: ["weekend", token],
-    queryFn: () => fetchWeekend(token),
+    queryKey: token ? ["weekend", token] : ["weekend", "device", clubId, teamIds],
+    queryFn: () => (token ? fetchWeekend(token) : loadDeviceWeekend(clubId, teamIds)),
   });
   const payload = weekend.data ?? null;
   const [start, setStart] = useState("");
@@ -46,11 +51,14 @@ export function SignedInHome({ token }: { token: string }) {
   const [selected, setSelected] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!payload || start) return;
+    if (!payload) return;
+    if (appliedToken.current === token && start) return;
+    appliedToken.current = token;
     setStart(payload.window_start);
     setEnd(payload.window_end);
     setEnabledTeams(payload.teams.map((team) => team.id));
-  }, [payload, start]);
+    setSelected(null);
+  }, [payload, start, token]);
 
   const rangeDays = useMemo(() => (payload ? eachDay(payload.range_start, payload.range_end) : []), [payload]);
   const windowStart = start || payload?.window_start || "";
@@ -153,7 +161,12 @@ export function SignedInHome({ token }: { token: string }) {
         >
           {weekend.isPending ? <Loading label="Loading your next six weeks." /> : null}
           {weekend.isError && !payload ? (
-            <Notice title="Schedule unavailable" body="Pull to refresh. The home screen reads GET /me/weekend." action="Try again" onAction={() => void weekend.refetch()} />
+            <Notice
+              title="Schedule unavailable"
+              body={token ? "Pull to refresh. The home screen reads GET /me/weekend." : "Pull to refresh. The home screen reads the club and teams saved on this phone."}
+              action="Try again"
+              onAction={() => void weekend.refetch()}
+            />
           ) : null}
           {payload && !payload.has_favorites ? (
             <Notice

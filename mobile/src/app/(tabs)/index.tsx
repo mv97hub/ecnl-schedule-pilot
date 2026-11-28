@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { FlatList, RefreshControl, ScrollView, Text, useWindowDimensions, View } from "react-native";
+import { FlatList, Platform, RefreshControl, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SignedInHome } from "@/components/SignedInHome";
@@ -9,6 +9,7 @@ import { VenueLine } from "@/components/VenueLine";
 import { GameLinks } from "@/components/GameLinks";
 import { Card, Crest, Hit, Loading, Notice, PreferencesButton, ResultBadge, SavedDataNote } from "@/components/ui";
 import { fetchDashboard } from "@/lib/api";
+import { homeKind } from "@/lib/homeScreen";
 import { formatKickoff } from "@/lib/format";
 import { countdown, ppg, squadBadge, teamScoreline, wdl } from "@/lib/present";
 import { useAccount } from "@/store/account";
@@ -26,7 +27,7 @@ export default function HomeScreen() {
       </View>
     );
   }
-  if (token) return <SignedInHome token={token} />;
+  if (homeKind(Platform.OS, token) === "weekend") return <SignedInHome token={token} />;
   return <UnsignedHome />;
 }
 
