@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlmodel import SQLModel
 
 from app.database import (
+    SessionLocal,
     engine,
     ensure_account_columns,
     ensure_capture_columns,
@@ -13,6 +14,7 @@ from app.database import (
     ensure_result_columns,
     ensure_source_columns,
 )
+from app.locations import backfill_typed_tip_coordinates
 from app.locations import router as locations_router
 from app.models import Base
 from app.routers.auth import router as auth_router
@@ -38,6 +40,12 @@ async def lifespan(_app: FastAPI):
     ensure_capture_columns()
     ensure_location_columns()
     ensure_account_columns()
+    try:
+        with SessionLocal() as session:
+            backfill_typed_tip_coordinates(session)
+    except Exception:
+        # A geocode or database miss must not stop the API. The tip stays saved without a pin.
+        pass
     yield
 
 

@@ -6,7 +6,9 @@ schedule already uses, then the cleaned name, lowercase city, and state form
 that still use a browser `author_key` stay readable and are not rewritten.
 
 A hotel or restaurant tip can store a Geoapify match. The key stays on the
-server. Hangout, activity, and sideline tips stay free text.
+server. A hand-typed hotel, restaurant, or hangout address is geocoded with
+that same key, and the pin is stored when a point comes back. Hangout,
+activity, and sideline tips stay free text when no address is saved.
 """
 
 from __future__ import annotations
@@ -71,6 +73,7 @@ from app.places import (
     PIN_RULE_MISS,
     FieldLookup,
     geocode_complex,
+    geocode_typed_tip,
     lookup_field_pin,
     miles_between,
     retrieve_place,
@@ -1028,6 +1031,9 @@ def _tip_values(row: VenueRecommendation) -> dict[str, object]:
         values["longitude"] = row.longitude
     elif row.formatted_address:
         values["formatted_address"] = row.formatted_address
+        if row.latitude is not None and row.longitude is not None:
+            values["latitude"] = row.latitude
+            values["longitude"] = row.longitude
     return values
 
 
@@ -1287,6 +1293,96 @@ def _matched_place(
     if miles_between(latitude, longitude, hit.latitude, hit.longitude) > NEAR_MILES:
         raise HTTPException(status_code=400, detail=PLACE_NOT_NEAR)
     return hit
+
+
+def _field_bias(session: Session, venue_key: str) -> tuple[float, float] | None:
+    """Saved field pin, when one exists. The read is rolled back before any Geoapify call."""
+
+    point = session.get(VenueFieldPoint, venue_key)
+    if point is None or point.status != "found" or point.latitude is None or point.longitude is None:
+        session.rollback()
+        return None
+    bias = (float(point.latitude), float(point.longitude))
+    session.rollback()
+    return bias
+
+
+def _typed_coordinates(
+    account_id: int | None,
+    address: str,
+    title: str,
+    city: str,
+    state: str,
+    bias: tuple[float, float] | None,
+) -> tuple[float, float] | None:
+    """Geocode a hand-typed address. None when the lookup misses or Geoapify cannot be called.
+
+    A signed-in save counts toward that account's place allowance. The backfill
+    passes no account, so it is not limited by that window.
+    """
+
+    if account_id is not None:
+        try:
+            claim_place_slot(account_id)
+        except PlacesBusy:
+            return None
+    try:
+        return geocode_typed_tip(address, title, city, state, bias)
+    except PlacesUnavailable:
+        return None
+
+
+def _store_typed_point(row: VenueRecommendation, point: tuple[float, float] | None) -> None:
+    if point is None:
+        return
+    row.latitude, row.longitude = point
+    row.place_fetched_at = datetime.now(UTC)
+
+
+def backfill_typed_tip_coordinates(session: Session) -> int:
+    """Store a point on each tip that already has an address and no coordinates.
+
+    A miss or a provider failure leaves that tip without a pin. The typed
+    address is not rewritten, and no place id is stored.
+    """
+
+    pending = list(
+        session.execute(
+            select(
+                VenueRecommendation.id,
+                VenueRecommendation.formatted_address,
+                VenueRecommendation.title,
+                VenueRecommendation.city,
+                VenueRecommendation.state,
+                VenueRecommendation.venue_key,
+            ).where(
+                VenueRecommendation.formatted_address.is_not(None),
+                VenueRecommendation.latitude.is_(None),
+                VenueRecommendation.longitude.is_(None),
+            )
+        ).all()
+    )
+    session.rollback()
+    updated = 0
+    for tip_id, address, title, city, state, venue_key in pending:
+        text = (address or "").strip()
+        if not text:
+            continue
+        bias = _field_bias(session, venue_key)
+        point = _typed_coordinates(None, text, title or "", city or "", state or "", bias)
+        if point is None:
+            continue
+        row = session.get(VenueRecommendation, tip_id)
+        if row is None or row.latitude is not None or row.longitude is not None:
+            session.rollback()
+            continue
+        if not (row.formatted_address or "").strip():
+            session.rollback()
+            continue
+        _store_typed_point(row, point)
+        session.commit()
+        updated += 1
+    return updated
 
 
 def _manual_address(value: str | None) -> str | None:
@@ -2034,6 +2130,9 @@ def add_recommendation(
     if place_id and payload.category in MATCH_CATEGORIES:
         match = _matched_place(session, account_id, payload.category, place_id, venue_key)
     manual = _manual_address(payload.formatted_address) if payload.category in MATCH_CATEGORIES and match is None else None
+    typed_point = None
+    if manual:
+        typed_point = _typed_coordinates(account_id, manual, title, city, state, _field_bias(session, venue_key))
     row = VenueRecommendation(
         venue_key=venue_key,
         venue_name=venue_name,
@@ -2055,6 +2154,7 @@ def add_recommendation(
         _apply_match(row, match)
     elif manual:
         row.formatted_address = manual
+        _store_typed_point(row, typed_point)
     session.add(row)
     session.flush()
     _record_write(
