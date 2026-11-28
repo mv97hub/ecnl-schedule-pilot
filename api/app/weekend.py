@@ -78,6 +78,25 @@ class WeekendSquadOut(BaseModel):
     tier: str
 
 
+class WeekendRecentOut(BaseModel):
+    """One completed game for a followed squad, scored from that squad's side."""
+
+    id: int
+    day: str
+    side: Literal["home", "away"]
+    goals_for: int
+    goals_against: int
+    result: Literal["W", "D", "L"]
+    complex_name: str
+    field_name: str | None
+    city: str
+    state: str
+    venue_key: str
+    squad: WeekendSquadOut
+    opponent_name: str
+    opponent_club_name: str | None = None
+
+
 class WeekendGameOut(BaseModel):
     id: int
     starts_at: datetime
@@ -114,6 +133,7 @@ class WeekendMapOut(BaseModel):
     window_end: date
     home: WeekendPinOut | None = None
     teams: list[WeekendSquadOut] = Field(default_factory=list)
+    recent: list[WeekendRecentOut] = Field(default_factory=list)
     games: list[WeekendGameOut]
 
 
@@ -242,6 +262,91 @@ def _squad(team: ScheduleTeam) -> WeekendSquadOut:
     )
 
 
+RECENT_PLAYED = 3
+
+
+def _result_mark(goals_for: int, goals_against: int) -> Literal["W", "D", "L"]:
+    if goals_for > goals_against:
+        return "W"
+    if goals_for < goals_against:
+        return "L"
+    return "D"
+
+
+def _recent_played(session: Session, scope: list[int], now: datetime) -> list[WeekendRecentOut]:
+    """The last completed games for these squads, newest first.
+
+    A played game is one row with a final score, however long ago it was.
+    There is no ten-day window. A postponed or cancelled game is not played.
+    When both sides are followed, the chip uses the squad earlier in `scope`.
+    """
+
+    if not scope:
+        return []
+    scope_set = set(scope)
+    order = {team_id: index for index, team_id in enumerate(scope)}
+    rows = list(
+        session.scalars(
+            select(ScheduleGame)
+            .options(selectinload(ScheduleGame.home_team), selectinload(ScheduleGame.away_team))
+            .where(
+                or_(ScheduleGame.home_team_id.in_(scope), ScheduleGame.away_team_id.in_(scope)),
+                ScheduleGame.status == "COMPLETED",
+                ScheduleGame.home_score.is_not(None),
+                ScheduleGame.away_score.is_not(None),
+                ScheduleGame.starts_at <= now,
+            )
+            .order_by(ScheduleGame.starts_at.desc(), ScheduleGame.id.desc())
+            .limit(RECENT_PLAYED)
+        ).all()
+    )
+    chosen: list[tuple[ScheduleGame, ScheduleTeam, ScheduleTeam, bool]] = []
+    for game in rows:
+        home_followed = game.home_team_id in scope_set
+        away_followed = game.away_team_id in scope_set
+        if home_followed and away_followed:
+            home_side = order.get(int(game.home_team_id), 0) <= order.get(int(game.away_team_id), 0)
+        else:
+            home_side = home_followed
+        ours = game.home_team if home_side else game.away_team
+        opponent = game.away_team if home_side else game.home_team
+        if ours is None or opponent is None:
+            continue
+        if game.home_score is None or game.away_score is None:
+            continue
+        chosen.append((game, ours, opponent, home_side))
+
+    club_ids = {team.club_id for _, _, team, _ in chosen if team.club_id is not None}
+    clubs = {club.id: club for club in session.scalars(select(Club).where(Club.id.in_(club_ids))).all()} if club_ids else {}
+    packed: list[WeekendRecentOut] = []
+    for game, ours, opponent, home_side in chosen:
+        assert game.home_score is not None and game.away_score is not None
+        goals_for = game.home_score if home_side else game.away_score
+        goals_against = game.away_score if home_side else game.home_score
+        tbd = _is_tbd(game.venue_name)
+        key = make_venue_key(game.venue_name, game.city, game.state)
+        rival = clubs.get(opponent.club_id) if opponent.club_id is not None else None
+        packed.append(
+            WeekendRecentOut(
+                id=int(game.id),
+                day=_eastern_day(game.starts_at).isoformat(),
+                side="home" if home_side else "away",
+                goals_for=int(goals_for),
+                goals_against=int(goals_against),
+                result=_result_mark(int(goals_for), int(goals_against)),
+                complex_name=clean_venue_for_geocoding(game.venue_name) or game.venue_name,
+                field_name=None if tbd else ((game.field_name or "").strip() or None),
+                city=" ".join((game.city or "").split()),
+                state=" ".join((game.state or "").split()).upper(),
+                venue_key=key,
+                squad=_squad(ours),
+                opponent_name=opponent.name,
+                opponent_club_name=rival.name if rival is not None else None,
+            )
+        )
+    return packed
+
+
 def _followed_teams(session: Session, scope: list[int]) -> list[WeekendSquadOut]:
     """Saved teams, or the club's squads when no teams are saved, in that order."""
 
@@ -270,6 +375,9 @@ def weekend_map(session: Session, user_id: int, today: date | None = None) -> We
     Pins come from venue_field_point rows that already have a point. A miss,
     a failed lookup, a TBD venue, and a postponed or cancelled game do not
     produce a marker. The only write is a home-address map point that was empty.
+
+    `recent` is the last three completed games for the same squads, newest
+    first, with no ten-day cutoff. Upcoming `games` stay from today forward.
     """
 
     day = today or _eastern_today()
@@ -445,6 +553,7 @@ def weekend_map(session: Session, user_id: int, today: date | None = None) -> We
         window_end=window_end,
         home=_home_point(session, user_id),
         teams=_followed_teams(session, scope),
+        recent=_recent_played(session, scope, datetime.now(UTC)),
         games=packed,
     )
 

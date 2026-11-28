@@ -303,6 +303,7 @@ class WeekendMapTests(unittest.TestCase):
         self.assertIn((today + timedelta(days=20)).isoformat(), days)
         self.assertIn((today + timedelta(days=70)).isoformat(), days)
         self.assertNotIn((today - timedelta(days=1)).isoformat(), days)
+        self.assertEqual(payload["recent"], [])
         self.assertTrue(all(game["squad"]["id"] == ours_id for game in payload["games"]))
         self.assertEqual([team["id"] for team in payload["teams"]], [ours_id])
         self.assertNotIn(other_id, [game["squad"]["id"] for game in payload["games"]])
@@ -376,6 +377,136 @@ class WeekendMapTests(unittest.TestCase):
             chosen = body.json()
             self.assertEqual([team["id"] for team in chosen["teams"]], [other_id, ours_id])
             self.assertEqual({game["squad"]["id"] for game in chosen["games"]}, {ours_id, other_id})
+
+    def test_recent_is_the_last_three_played_games(self) -> None:
+        today = datetime.now(EASTERN).date()
+        with Session(engine) as session:
+            session.add_all(
+                (
+                    Club(id=CLUB_ID, name="Probe Weekend FC", logo_url=None),
+                    Club(id=RIVAL_ID, name="Probe Weekend Rival", logo_url=None),
+                )
+            )
+            session.flush()
+
+            def add_team(name: str, age: str, club_id: int) -> ScheduleTeam:
+                team = ScheduleTeam(
+                    name=name,
+                    age_group=age,
+                    tier="ECNL",
+                    conference="Probe Weekend Conference",
+                    city="Probeville",
+                    state="FL",
+                    gender="boys",
+                    club_id=club_id,
+                )
+                session.add(team)
+                session.flush()
+                return team
+
+            ours = add_team("Probe Weekend FC", "U15", CLUB_ID)
+            other = add_team("Probe Weekend FC", "U16", CLUB_ID)
+            rival = add_team("Probe Weekend Rival", "U15", RIVAL_ID)
+            ours_id = int(ours.id)
+            other_id = int(other.id)
+
+            def add_game(
+                home: ScheduleTeam,
+                away: ScheduleTeam,
+                day_offset: int,
+                venue: str,
+                field: str | None,
+                status: str,
+                home_score: int | None,
+                away_score: int | None,
+            ) -> None:
+                session.add(
+                    ScheduleGame(
+                        home_team_id=int(home.id),
+                        away_team_id=int(away.id),
+                        starts_at=_noon(day_offset),
+                        venue_name=venue,
+                        city="Probeville",
+                        state="FL",
+                        timezone="America/New_York",
+                        status=status,
+                        is_conference_game=True,
+                        field_name=field,
+                        home_score=home_score,
+                        away_score=away_score,
+                    )
+                )
+
+            add_game(ours, rival, -1, "Probe Weekend Recent North", "Field 1", "COMPLETED", 2, 1)
+            add_game(rival, ours, -6, "Probe Weekend Recent South", None, "COMPLETED", 1, 1)
+            add_game(ours, rival, -15, "Probe Weekend Recent West", "Field 3", "COMPLETED", 0, 3)
+            add_game(ours, rival, -40, "Probe Weekend Recent Old", "Field 9", "COMPLETED", 5, 0)
+            add_game(ours, rival, -2, "Probe Weekend Recent Skip", None, "SCHEDULED", None, None)
+            add_game(ours, rival, -3, "Probe Weekend Recent Hold", "Field 2", "POSTPONED", 1, 0)
+            add_game(other, rival, -2, "Probe Weekend Recent Other", "Field 4", "COMPLETED", 4, 0)
+            session.commit()
+
+        with TestClient(app) as client:
+            headers = _sign_in(client, "probe-weekend-recent")
+            saved = client.put(
+                "/me/favorites",
+                json={"club_id": str(CLUB_ID), "team_ids": [ours_id]},
+                headers=headers,
+            )
+            self.assertEqual(saved.status_code, 200, saved.text)
+            body = client.get("/me/weekend", headers=headers)
+            self.assertEqual(body.status_code, 200, body.text)
+            recent = body.json()["recent"]
+            self.assertEqual(len(recent), 3)
+            self.assertEqual([game["day"] for game in recent], [
+                (today - timedelta(days=1)).isoformat(),
+                (today - timedelta(days=6)).isoformat(),
+                (today - timedelta(days=15)).isoformat(),
+            ])
+            self.assertEqual(recent[0]["result"], "W")
+            self.assertEqual(recent[0]["goals_for"], 2)
+            self.assertEqual(recent[0]["goals_against"], 1)
+            self.assertEqual(recent[0]["side"], "home")
+            self.assertEqual(recent[0]["squad"]["id"], ours_id)
+            self.assertEqual(recent[0]["complex_name"], "Probe Weekend Recent North")
+            self.assertEqual(recent[0]["field_name"], "Field 1")
+            self.assertEqual(recent[0]["opponent_club_name"], "Probe Weekend Rival")
+            self.assertEqual(
+                recent[0]["venue_key"],
+                make_venue_key("Probe Weekend Recent North", "Probeville", "FL"),
+            )
+            self.assertEqual(recent[1]["result"], "D")
+            self.assertEqual(recent[1]["side"], "away")
+            self.assertEqual(recent[1]["goals_for"], 1)
+            self.assertEqual(recent[1]["goals_against"], 1)
+            self.assertIsNone(recent[1]["field_name"])
+            self.assertEqual(recent[2]["result"], "L")
+            self.assertEqual(recent[2]["goals_for"], 0)
+            self.assertEqual(recent[2]["goals_against"], 3)
+            self.assertEqual(recent[2]["field_name"], "Field 3")
+            upcoming_days = {game["day"] for game in body.json()["games"]}
+            self.assertNotIn((today - timedelta(days=1)).isoformat(), upcoming_days)
+            self.assertNotIn((today - timedelta(days=15)).isoformat(), upcoming_days)
+
+            club_headers = _sign_in(client, "probe-weekend-recent-club")
+            club_only = client.put(
+                "/me/favorites",
+                json={"club_id": str(CLUB_ID), "team_ids": []},
+                headers=club_headers,
+            )
+            self.assertEqual(club_only.status_code, 200, club_only.text)
+            club_body = client.get("/me/weekend", headers=club_headers)
+            self.assertEqual(club_body.status_code, 200, club_body.text)
+            club_recent = club_body.json()["recent"]
+            self.assertEqual([game["day"] for game in club_recent], [
+                (today - timedelta(days=1)).isoformat(),
+                (today - timedelta(days=2)).isoformat(),
+                (today - timedelta(days=6)).isoformat(),
+            ])
+            self.assertEqual(club_recent[1]["squad"]["id"], other_id)
+            self.assertEqual(club_recent[1]["goals_for"], 4)
+            self.assertNotIn((today - timedelta(days=15)).isoformat(), [game["day"] for game in club_recent])
+            self.assertNotIn((today - timedelta(days=40)).isoformat(), [game["day"] for game in club_recent])
 
     def test_home_star_is_geocoded_once_and_field_pins_stay_put(self) -> None:
         complex_key = make_venue_key("Probe Weekend Complex", "Probeville", "FL")

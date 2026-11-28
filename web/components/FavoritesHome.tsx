@@ -9,12 +9,8 @@ import { HomeFieldMap, type HomePin } from "@/components/HomeFieldMap";
 import { RatingLine, TipCounts } from "@/components/TipMarks";
 import { fetchWeekendMap } from "@/lib/api";
 import { formatKickoff } from "@/lib/format";
-import type { WeekendGame, WeekendMap, WeekendNote, WeekendTipCounts } from "@/lib/types";
+import type { WeekendGame, WeekendMap, WeekendNote, WeekendRecent, WeekendTipCounts } from "@/lib/types";
 import { venueGuideHref } from "@/lib/venueKey";
-
-function wdl(record: { wins: number; draws: number; losses: number }): string {
-  return `${record.wins}-${record.draws}-${record.losses}`;
-}
 
 function parseDay(value: string): Date {
   const [year, month, day] = value.split("-").map(Number);
@@ -51,7 +47,7 @@ function dayLabel(day: string): string {
   }).format(new Date(`${day}T16:00:00Z`));
 }
 
-function squadLabel(game: WeekendGame): string {
+function squadLabel(game: { squad: { gender: "boys" | "girls"; age_group: string } }): string {
   const side = game.squad.gender === "girls" ? "Girls" : "Boys";
   return `${game.squad.age_group} ${side}`;
 }
@@ -173,6 +169,85 @@ function buildOpponents(games: WeekendGame[]): OpponentRow[] {
   return [...groups.values()];
 }
 
+const RESULT_STYLE = {
+  W: "bg-win text-white",
+  D: "bg-stone-400 text-white",
+  L: "bg-red-600 text-white",
+} as const;
+
+const RESULT_WORD = {
+  W: "Win",
+  D: "Draw",
+  L: "Loss",
+} as const;
+
+function scoreLine(game: WeekendRecent): string {
+  return `${game.goals_for}\u2013${game.goals_against}`;
+}
+
+function matchupLine(game: WeekendRecent): string {
+  const opponent = game.opponent_club_name || game.opponent_name;
+  return `${squadLabel(game)} ${game.side === "home" ? "vs" : "at"} ${opponent}`;
+}
+
+function venueLine(game: WeekendRecent): string {
+  return game.field_name ? `${game.complex_name} · ${game.field_name}` : game.complex_name;
+}
+
+function tipHref(venueKey: string): string {
+  return `/locations/${encodeURIComponent(venueKey)}/tip`;
+}
+
+function RecentGames({ games }: { games: WeekendRecent[] }) {
+  return (
+    <section className="mt-3" aria-label="Last 3 games" data-recent-count={games.length}>
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-gold">Last 3 games</p>
+      {games.length === 0 ? <p className="mt-2 text-sm text-bone/70" data-recent-empty>No played games yet.</p> : null}
+      {games.length > 0 ? (
+        <ul className="mt-2 grid gap-2 lg:grid-cols-3">
+          {games.map((game) => {
+            const score = scoreLine(game);
+            const matchup = matchupLine(game);
+            const venue = venueLine(game);
+            return (
+              <li key={game.id}>
+                <article
+                  className="flex items-center gap-3 rounded-2xl border border-gold/80 bg-white/[0.06] px-3 py-2"
+                  data-recent-game={game.id}
+                  data-result={game.result}
+                  aria-label={`${RESULT_WORD[game.result]}, ${score}, ${matchup}`}
+                >
+                  <div className="flex w-14 shrink-0 flex-col items-center gap-1">
+                    <p className="text-xl font-bold leading-none tabular-nums text-white">{score}</p>
+                    <span
+                      className={`inline-flex size-5 items-center justify-center rounded-full text-[11px] font-semibold ${RESULT_STYLE[game.result]}`}
+                      aria-label={RESULT_WORD[game.result]}
+                    >
+                      {game.result}
+                    </span>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs text-bone/70">{dayLabel(game.day)}</p>
+                    <p className="text-sm font-semibold leading-snug text-white">{matchup}</p>
+                    <p className="text-xs leading-snug text-bone/70">{venue}</p>
+                  </div>
+                  <Link
+                    href={tipHref(game.venue_key)}
+                    className="shrink-0 rounded-full bg-gold px-3 py-1.5 text-sm font-semibold text-navy"
+                    aria-label={`Add a tip for ${venue}`}
+                  >
+                    Add a tip
+                  </Link>
+                </article>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
 function statusLabel(status: WeekendGame["status"]): string | null {
   if (status === "POSTPONED") return "Postponed";
   if (status === "CANCELLED") return "Cancelled";
@@ -289,18 +364,20 @@ export function FavoritesHome() {
   return (
     <div className="min-h-full bg-bone">
       <section className="bg-navy text-bone">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-6">
-          {payload?.club_name ? <ClubMark name={payload.club_name} src={payload.club_logo_url} size="sm" /> : null}
-          <h1 className="min-w-0 truncate text-xl font-semibold tracking-tight text-white">
-            {payload?.club_name ?? (loading ? "Loading" : "Choose a club or a team")}
-          </h1>
-          {payload?.record ? <p className="text-sm font-semibold text-white">{wdl(payload.record)} W-D-L</p> : null}
-          {payload?.club_games ? <p className="text-sm font-semibold text-gold">Club games</p> : null}
-          <div className="ml-auto flex flex-wrap gap-x-4 gap-y-1 text-sm font-medium">
-            <Link href="/profile/favorites" className="text-white underline underline-offset-4">
-              Edit club and teams
-            </Link>
+        <div className="mx-auto max-w-6xl px-4 py-3 sm:px-6">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            {payload?.club_name ? <ClubMark name={payload.club_name} src={payload.club_logo_url} size="sm" /> : null}
+            <h1 className="min-w-0 truncate text-xl font-semibold tracking-tight text-white">
+              {payload?.club_name ?? (loading ? "Loading" : "Choose a club or a team")}
+            </h1>
+            {payload?.club_games ? <p className="text-sm font-semibold text-gold">Club games</p> : null}
+            <div className="ml-auto flex flex-wrap gap-x-4 gap-y-1 text-sm font-medium">
+              <Link href="/profile/favorites" className="text-white underline underline-offset-4">
+                Edit club and teams
+              </Link>
+            </div>
           </div>
+          {payload?.has_favorites ? <RecentGames games={payload.recent ?? []} /> : null}
         </div>
       </section>
 
