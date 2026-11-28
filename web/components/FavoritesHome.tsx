@@ -1,5 +1,6 @@
 "use client";
 
+import { ArrowLeftRight, Building2, MapPin } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
@@ -82,6 +83,7 @@ type Kickoff = {
   status: WeekendGame["status"];
   teamId: number;
   opponentId: number;
+  clubKey: string | null;
 };
 
 type Stop = {
@@ -117,6 +119,7 @@ function buildStops(games: WeekendGame[]): Stop[] {
       status: game.status,
       teamId: game.squad.id,
       opponentId: game.opponent_id,
+      clubKey: game.opponent_club_key,
     };
     const current = groups.get(key);
     if (current) {
@@ -384,22 +387,56 @@ export function FavoritesHome() {
                             <p className="text-sm text-stone-500">{stop.city}, {stop.state}</p>
                           </div>
                           <p className="mt-1 font-semibold text-ink">{stop.complex}</p>
-                          <ul className="mt-2 space-y-1">
-                            {stop.kickoffs.map((kick) => {
-                              const label = statusLabel(kick.status);
-                              return (
-                                <li key={`${kick.gameId}-${kick.teamId}`} className="flex items-center gap-2 text-sm text-ink">
+                        </button>
+                        <ul className="mt-2 space-y-2">
+                          {stop.kickoffs.map((kick) => {
+                            const label = statusLabel(kick.status);
+                            const matchup = `/head-to-head?teamA=${kick.teamId}&teamB=${kick.opponentId}`;
+                            return (
+                              <li key={`${kick.gameId}-${kick.teamId}`} className="text-sm text-ink">
+                                <button type="button" className="flex w-full items-center gap-2 text-left" onClick={() => setSelected(stop.id)}>
                                   <ClubMark name={kick.opponent} src={kick.logo} size="sm" />
                                   <span>
                                     <span className="font-semibold text-navy">{kick.clock}</span>
                                     {kick.field ? ` · ${kick.field}` : ""} · {kick.squad} · {kick.side === "home" ? "vs" : "at"} {kick.opponent}
                                     {label ? <span className="ml-2 font-semibold text-stone-500">{label}</span> : null}
                                   </span>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        </button>
+                                </button>
+                                <span className="mt-1 flex flex-wrap items-center gap-1 pl-8">
+                                  <Link
+                                    href={place}
+                                    aria-label={`Places, ${stop.complex}`}
+                                    data-game-link="places"
+                                    className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-2 py-1 text-xs font-medium text-navy hover:border-gold"
+                                  >
+                                    <MapPin className="size-3.5" aria-hidden="true" />
+                                    Places
+                                  </Link>
+                                  <Link
+                                    href={matchup}
+                                    aria-label={`Match-up, ${kick.squad} versus ${kick.opponent}`}
+                                    data-game-link="matchup"
+                                    className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-2 py-1 text-xs font-medium text-navy hover:border-gold"
+                                  >
+                                    <ArrowLeftRight className="size-3.5" aria-hidden="true" />
+                                    Match-up
+                                  </Link>
+                                  {kick.clubKey ? (
+                                    <Link
+                                      href={`/clubs/${encodeURIComponent(kick.clubKey)}`}
+                                      aria-label={`Club, ${kick.opponent}`}
+                                      data-game-link="club"
+                                      className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-2 py-1 text-xs font-medium text-navy hover:border-gold"
+                                    >
+                                      <Building2 className="size-3.5" aria-hidden="true" />
+                                      Club
+                                    </Link>
+                                  ) : null}
+                                </span>
+                              </li>
+                            );
+                          })}
+                        </ul>
                         {lines.length > 0 ? (
                           <div className="mt-2 text-sm text-ink">
                             {lines.map((line) => (
