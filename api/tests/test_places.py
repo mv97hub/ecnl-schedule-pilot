@@ -18,7 +18,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.database import engine, ensure_location_columns
-from app.locations import make_venue_key
+from app.locations import backfill_typed_tip_coordinates, make_venue_key
 from app.main import app
 from app.models import Base, LocationWriteEvent, VenueFieldPoint, VenueRecommendation
 from app.places import (
@@ -104,6 +104,21 @@ class _Response:
 
     def json(self) -> dict:
         return self._payload
+
+
+def _street_payload(lat: float, lon: float) -> dict:
+    return {
+        "results": [
+            {
+                "lat": lat,
+                "lon": lon,
+                "formatted": "12 Oak St, Probeplace, FL 32000, United States",
+                "place_id": HOTEL_ID,
+                "state_code": "fl",
+                "result_type": "building",
+            }
+        ]
+    }
 
 
 def _geo_payload(lat: float = FIELD_LAT, lon: float = FIELD_LON, formatted: str = FIELD_ADDRESS) -> dict:
@@ -262,6 +277,10 @@ class PlaceLookupTests(unittest.TestCase):
                 )
             if connection.execute(text("SELECT to_regclass('public.venue_field_point')")).scalar() is not None:
                 connection.execute(text("DELETE FROM venue_field_point WHERE city = :city"), {"city": CITY})
+                connection.execute(
+                    text("DELETE FROM venue_field_point WHERE venue_key = :key"),
+                    {"key": make_venue_key("JetBlue Park", "Fort Myers", "FL")},
+                )
             if connection.execute(text("SELECT to_regclass('public.auth_identity')")).scalar() is not None:
                 connection.execute(
                     text(
@@ -277,7 +296,13 @@ class PlaceLookupTests(unittest.TestCase):
         self.calls.append({"url": url, "params": query, "timeout": timeout})
         if "geocode/search" in url:
             text_value = str(query.get("text") or "")
-            if text_value.startswith("Missing Park"):
+            if text_value.startswith("Missing Park") or "Unmapped Road" in text_value or text_value.startswith("Nowhere Inn"):
+                return _Response({"results": []})
+            if "Oak St" in text_value or "Side St" in text_value:
+                return _Response(_street_payload(HOTEL_LAT, HOTEL_LON))
+            if text_value.startswith("Drury"):
+                return _Response(_street_payload(26.49152, -81.79057))
+            if "Fort Meyers" in text_value:
                 return _Response({"results": []})
             return _Response(_geo_payload())
         if "place-details" in url:
@@ -765,7 +790,7 @@ class PlaceLookupTests(unittest.TestCase):
         )
 
     def test_a_hand_typed_address_is_saved_for_a_hotel_only(self) -> None:
-        with TestClient(app) as client:
+        with TestClient(app) as client, patch("app.places.httpx.get", side_effect=self._fake_get):
             headers = _sign_in(client, "probe-place-manual")
             saved = client.post(
                 "/locations/recommendations",
@@ -798,7 +823,12 @@ class PlaceLookupTests(unittest.TestCase):
             )
             self.assertEqual(sideline.status_code, 200, sideline.text)
             self.assertIsNone(sideline.json()["formatted_address"])
-            self.assertEqual(self.calls, [])
+            geocodes = [call for call in self.calls if "geocode/search" in str(call["url"])]
+            self.assertEqual(len(geocodes), 1)
+            params = geocodes[0]["params"]
+            self.assertIsInstance(params, dict)
+            self.assertIn("Oak St", str(params["text"]))
+            self.assertNotIn("apiKey", str(geocodes[0]["url"]))
 
         with Session(engine) as session:
             row = session.scalar(select(VenueRecommendation).where(VenueRecommendation.title == "Typed Inn"))
@@ -807,17 +837,116 @@ class PlaceLookupTests(unittest.TestCase):
             self.assertEqual(row.formatted_address, "12 Oak St, Probeplace, FL 32000")
             self.assertIsNone(row.place_provider)
             self.assertIsNone(row.place_id)
-            self.assertIsNone(row.latitude)
-            self.assertIsNone(row.longitude)
+            self.assertEqual(row.latitude, HOTEL_LAT)
+            self.assertEqual(row.longitude, HOTEL_LON)
             history = session.scalar(select(LocationWriteEvent).where(LocationWriteEvent.tip_id == row.id))
             self.assertIsNotNone(history)
             assert history is not None
             self.assertEqual(history.new_values["formatted_address"], "12 Oak St, Probeplace, FL 32000")
+            self.assertEqual(history.new_values["latitude"], HOTEL_LAT)
+            self.assertEqual(history.new_values["longitude"], HOTEL_LON)
             self.assertNotIn("place_id", history.new_values)
+            self.assertNotIn("place_provider", history.new_values)
             parked = session.scalar(select(VenueRecommendation).where(VenueRecommendation.title == "Bench"))
             self.assertIsNotNone(parked)
             assert parked is not None
             self.assertIsNone(parked.formatted_address)
+
+    def test_a_typed_address_still_saves_when_geocoding_fails(self) -> None:
+        def explode(url: str, params: dict | None = None, timeout: float | None = None) -> _Response:
+            raise httpx.ConnectError("down")
+
+        with TestClient(app) as client, patch("app.places.httpx.get", side_effect=explode):
+            headers = _sign_in(client, "probe-place-geocode-down")
+            saved = client.post(
+                "/locations/recommendations",
+                json=_tip("Typed Inn", formatted_address="12 Oak St, Probeplace, FL 32000"),
+                headers=headers,
+            )
+            self.assertEqual(saved.status_code, 200, saved.text)
+            self.assertEqual(saved.json()["formatted_address"], "12 Oak St, Probeplace, FL 32000")
+            self.assertIsNone(saved.json()["place_provider"])
+            self._assert_key_stays_out(saved.text)
+
+        with Session(engine) as session:
+            row = session.scalar(
+                select(VenueRecommendation).where(
+                    VenueRecommendation.title == "Typed Inn",
+                    VenueRecommendation.city == CITY,
+                )
+            )
+            self.assertIsNotNone(row)
+            assert row is not None
+            self.assertEqual(row.formatted_address, "12 Oak St, Probeplace, FL 32000")
+            self.assertIsNone(row.latitude)
+            self.assertIsNone(row.longitude)
+
+    def test_a_misspelled_address_uses_the_place_name_and_backfill_stores_the_pin(self) -> None:
+        key = make_venue_key("JetBlue Park", "Fort Myers", "FL")
+        with Session(engine) as session:
+            session.add(
+                VenueFieldPoint(
+                    venue_key=key,
+                    venue_name="JetBlue Park",
+                    city="Fort Myers",
+                    state="FL",
+                    status="found",
+                    latitude=26.5,
+                    longitude=-81.75,
+                    pin_rule=PIN_RULE_MATCH,
+                    fetched_at=datetime.now(UTC),
+                )
+            )
+            session.add(
+                VenueRecommendation(
+                    venue_key=key,
+                    venue_name="JetBlue Park",
+                    city="Fort Myers",
+                    state="FL",
+                    category="HOTEL",
+                    title="Drury Inn & Suites Fort Myers Airport FGCU",
+                    rating=4,
+                    review_text="",
+                    author_name="Probe Place",
+                    author_key="probe-place-drury",
+                    formatted_address="9950 University Plaza Dr, Fort Meyers, FL 33913",
+                )
+            )
+            session.commit()
+
+        with patch("app.places.httpx.get", side_effect=self._fake_get):
+            with Session(engine) as session:
+                stored = backfill_typed_tip_coordinates(session)
+                self.assertEqual(stored, 1)
+            with Session(engine) as session:
+                again = backfill_typed_tip_coordinates(session)
+                self.assertEqual(again, 0)
+                row = session.scalar(select(VenueRecommendation).where(VenueRecommendation.author_key == "probe-place-drury"))
+                self.assertIsNotNone(row)
+                assert row is not None
+                self.assertEqual(row.formatted_address, "9950 University Plaza Dr, Fort Meyers, FL 33913")
+                self.assertIsNone(row.place_provider)
+                self.assertIsNone(row.place_id)
+                self.assertAlmostEqual(row.latitude, 26.49152)
+                self.assertAlmostEqual(row.longitude, -81.79057)
+
+        address_calls = [call for call in self.calls if "Fort Meyers" in str(call["params"])]
+        name_calls = [call for call in self.calls if str(call["params"].get("text", "")).startswith("Drury")]
+        self.assertEqual(len(address_calls), 1)
+        self.assertEqual(len(name_calls), 1)
+        self.assertEqual(name_calls[0]["params"]["bias"], "proximity:-81.750000,26.500000")
+        self._assert_key_stays_out("")
+
+        with TestClient(app) as client:
+            mapped = client.get("/locations/map/field", params={"venue_key": key})
+            self.assertEqual(mapped.status_code, 200, mapped.text)
+            body = mapped.json()
+            tip = next(item for item in body["tips"] if item["title"].startswith("Drury"))
+            self.assertEqual(tip["category"], "HOTEL")
+            self.assertAlmostEqual(tip["latitude"], 26.49152)
+            self.assertAlmostEqual(tip["longitude"], -81.79057)
+            self.assertNotIn("author_name", tip)
+            self._assert_key_stays_out(mapped.text)
 
     def test_a_hotel_or_restaurant_can_omit_the_note_when_the_place_is_set(self) -> None:
         with TestClient(app) as client, patch("app.places.httpx.get", side_effect=self._fake_get):

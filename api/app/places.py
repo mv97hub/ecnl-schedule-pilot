@@ -574,19 +574,82 @@ class FieldLookup:
     outcome: str
 
 
-def _geocode_rows(text: str, limit: str) -> list:
-    payload = _get(
-        GEOCODE_URL,
-        {
-            "text": text,
-            "format": "json",
-            "limit": limit,
-            "filter": "countrycode:us",
-            "lang": "en",
-        },
-    )
+def _geocode_rows(text: str, limit: str, bias: tuple[float, float] | None = None) -> list:
+    params = {
+        "text": text,
+        "format": "json",
+        "limit": limit,
+        "filter": "countrycode:us",
+        "lang": "en",
+    }
+    if bias is not None:
+        params["bias"] = f"proximity:{bias[1]:.6f},{bias[0]:.6f}"
+    payload = _get(GEOCODE_URL, params)
     results = payload.get("results")
     return results if isinstance(results, list) else []
+
+
+def _pick_typed_point(
+    rows: list,
+    state: str | None,
+    bias: tuple[float, float] | None,
+    *,
+    skip_centroid: bool = False,
+) -> tuple[float, float] | None:
+    """Prefer a street or building in the venue's state, nearest the field when we have a pin."""
+
+    ranked: list[tuple[int, float, float, float]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        hit = _geocode_hit(row)
+        if hit is None:
+            continue
+        if state:
+            found = result_state(row)
+            if found and found != state:
+                continue
+        centroid = 1 if is_centroid(row) else 0
+        if skip_centroid and centroid:
+            continue
+        distance = miles_between(bias[0], bias[1], hit.latitude, hit.longitude) if bias else 0.0
+        ranked.append((centroid, distance, hit.latitude, hit.longitude))
+    if not ranked:
+        return None
+    ranked.sort(key=lambda item: (item[0], item[1]))
+    centroid, distance, latitude, longitude = ranked[0]
+    if bias is not None and centroid and distance > NEAR_MILES:
+        return None
+    return latitude, longitude
+
+
+def geocode_typed_tip(
+    address: str,
+    title: str,
+    city: str,
+    state: str,
+    bias: tuple[float, float] | None = None,
+) -> tuple[float, float] | None:
+    """Geocode the typed address, then the tip name at the field's city when that misses.
+
+    A misspelled city can still land on the business when the name and the venue
+    city resolve. None when both lookups miss. A provider failure still raises.
+    """
+
+    text = " ".join(address.split())
+    if not text:
+        return None
+    wanted = state.strip().upper() if state and state.strip() else None
+    address_rows = _geocode_rows(text, "5", bias)
+    point = _pick_typed_point(address_rows, wanted, bias, skip_centroid=True)
+    if point is not None:
+        return point
+    fallback = ", ".join(part for part in (" ".join(title.split()), city.strip(), state.strip()) if part)
+    if fallback and fallback.casefold() != text.casefold():
+        named = _pick_typed_point(_geocode_rows(fallback, "5", bias), wanted, bias, skip_centroid=True)
+        if named is not None:
+            return named
+    return _pick_typed_point(address_rows, wanted, bias)
 
 
 def geocode_city_point(city: str, state: str) -> tuple[float, float] | None:
