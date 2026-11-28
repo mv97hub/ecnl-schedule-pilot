@@ -14,7 +14,7 @@ export function ProfileAccount() {
   }
 
   async function deleteAccount() {
-    if (!window.confirm("Delete this account, including its ratings, tips, votes, home address, and calendar links?")) return;
+    if (!window.confirm("Your profile, favorites, and home address are removed. Your Google or Apple account is not deleted.")) return;
     const response = await fetch("/api/auth/account", { method: "DELETE" });
     if (!response.ok) {
       const body = (await response.json().catch(() => ({}))) as { detail?: unknown };

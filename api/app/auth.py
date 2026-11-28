@@ -268,24 +268,19 @@ def logout(db: Session, raw: str) -> None:
 
 
 def delete_account(db: Session, user: AppUser) -> None:
-    """Remove the person, their sign-ins, sessions, favorites, home address, calendar links, ratings, tips, and votes.
+    """Remove the person, their sign-ins, sessions, favorites, home address, calendar links, ratings, and votes.
 
+    Family tips that person created stay, including votes other people left on them.
+    This person's votes are removed, and the public counts move with those votes.
     Location history rows stay. They already hold the email and display name from the write.
     Calendar links are not copied into that history.
     """
 
     user_id = str(user.id)
     author_key = f"user:{user.id}"
-    own_tip_ids = set(
-        db.scalars(
-            select(VenueRecommendation.id).where(
-                or_(VenueRecommendation.user_id == user_id, VenueRecommendation.author_key == author_key)
-            )
-        ).all()
-    )
     votes = list(db.scalars(select(VenueTipVote).where(VenueTipVote.author_key == author_key)).all())
     for vote in votes:
-        if vote.recommendation_id in own_tip_ids or vote.hidden_at is not None:
+        if vote.hidden_at is not None:
             continue
         tip = db.get(VenueRecommendation, vote.recommendation_id)
         if tip is None:
@@ -294,9 +289,6 @@ def delete_account(db: Session, user: AppUser) -> None:
             tip.upvotes = max(0, int(tip.upvotes or 0) - 1)
         elif vote.choice == "down":
             tip.downvotes = max(0, int(tip.downvotes or 0) - 1)
-    if own_tip_ids:
-        db.execute(delete(VenueTipVote).where(VenueTipVote.recommendation_id.in_(own_tip_ids)))
-        db.execute(delete(VenueRecommendation).where(VenueRecommendation.id.in_(own_tip_ids)))
     db.execute(delete(VenueTipVote).where(VenueTipVote.author_key == author_key))
     db.execute(delete(VenueRating).where(or_(VenueRating.user_id == user_id, VenueRating.author_key == author_key)))
     db.execute(delete(UserCalendar).where(UserCalendar.user_id == user.id))

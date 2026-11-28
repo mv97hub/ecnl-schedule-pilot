@@ -5,8 +5,11 @@ import { test } from "node:test";
 import { DELETE_ACCOUNT_CONFIRM } from "./deleteAccountCopy.ts";
 
 test("delete account tells the person what is removed and what stays", () => {
-  assert.match(DELETE_ACCOUNT_CONFIRM, /profile, favorites, and saved places are removed/i);
-  assert.match(DELETE_ACCOUNT_CONFIRM, /Google or Apple account is not deleted/);
+  assert.equal(
+    DELETE_ACCOUNT_CONFIRM,
+    "Your profile, favorites, and home address are removed. Your Google or Apple account is not deleted.",
+  );
+  assert.doesNotMatch(DELETE_ACCOUNT_CONFIRM, /family tip/i);
   assert.doesNotMatch(DELETE_ACCOUNT_CONFIRM, /type your email/i);
 });
 

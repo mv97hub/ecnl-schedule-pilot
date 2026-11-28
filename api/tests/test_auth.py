@@ -241,6 +241,13 @@ class AccountTests(unittest.TestCase):
             )
             self.assertEqual(voted.status_code, 200, voted.text)
             self.assertEqual(voted.json()["upvotes"], 1)
+            kept_vote = client.post(
+                f"/locations/recommendations/{tip.json()['id']}/vote",
+                json={"choice": "up"},
+                headers=other_headers,
+            )
+            self.assertEqual(kept_vote.status_code, 200, kept_vote.text)
+            self.assertEqual(kept_vote.json()["upvotes"], 1)
 
             with Session(engine) as session:
                 session.add(
@@ -269,9 +276,7 @@ class AccountTests(unittest.TestCase):
             with Session(engine) as session:
                 anonymous = session.scalar(select(VenueRating).where(VenueRating.author_key == "probe-auth-browser"))
                 owner_ratings = session.scalars(select(VenueRating).where(VenueRating.author_key.like("user:%"))).all()
-                owner_tips = session.scalars(
-                    select(VenueRecommendation).where(VenueRecommendation.title == "Owner Inn")
-                ).all()
+                owner_tip = session.scalar(select(VenueRecommendation).where(VenueRecommendation.title == "Owner Inn"))
                 other = session.scalar(select(VenueRecommendation).where(VenueRecommendation.title == "Other Grill"))
                 users = session.scalars(select(AppUser).where(AppUser.email == "owner@probe-auth.test")).all()
                 identities = session.scalars(
@@ -281,12 +286,22 @@ class AccountTests(unittest.TestCase):
                 leftover_votes = session.scalars(
                     select(VenueTipVote).where(VenueTipVote.recommendation_id == other_tip.json()["id"])
                 ).all()
+                kept_tip_votes = []
+                if owner_tip is not None:
+                    kept_tip_votes = list(
+                        session.scalars(
+                            select(VenueTipVote).where(VenueTipVote.recommendation_id == owner_tip.id)
+                        ).all()
+                    )
                 self.assertIsNotNone(anonymous)
                 assert anonymous is not None
                 anonymous_name = anonymous.author_name
                 anonymous_user = anonymous.user_id
                 owner_rating_count = len(list(owner_ratings))
-                owner_tip_count = len(list(owner_tips))
+                owner_tip_title = None if owner_tip is None else owner_tip.title
+                owner_tip_text = None if owner_tip is None else owner_tip.review_text
+                owner_tip_votes = None if owner_tip is None else owner_tip.upvotes
+                kept_vote_count = len(kept_tip_votes)
                 other_upvotes = None if other is None else other.upvotes
                 kept = kept_user is not None
                 user_count = len(list(users))
@@ -295,7 +310,10 @@ class AccountTests(unittest.TestCase):
             self.assertEqual(anonymous_name, "Browser Family")
             self.assertIsNone(anonymous_user)
             self.assertEqual(owner_rating_count, 0)
-            self.assertEqual(owner_tip_count, 0)
+            self.assertEqual(owner_tip_title, "Owner Inn")
+            self.assertEqual(owner_tip_text, "Close to the fields.")
+            self.assertEqual(owner_tip_votes, 1)
+            self.assertEqual(kept_vote_count, 1)
             self.assertEqual(other_upvotes, 0)
             self.assertEqual(vote_count, 0)
             self.assertEqual(user_count, 0)
