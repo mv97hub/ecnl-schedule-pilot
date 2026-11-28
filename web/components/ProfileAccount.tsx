@@ -57,7 +57,7 @@ export function ProfileAccount() {
             Delete account
           </h3>
           <p className="mt-2 text-sm text-ink">
-            Your profile, favorites, and saved places are removed. Your Google or Apple account is not deleted.
+            Your profile, favorites, and home address are removed. Your Google or Apple account is not deleted.
           </p>
           {error ? (
             <p className="mt-2 text-sm text-ink" role="alert">

@@ -84,7 +84,7 @@ The club page Venue Guide link goes to `/locations?club=` for that club. The fie
 | PUT | `/me/calendars` | Requires `Authorization: Bearer`. Body `team_id`, `source` (`playmetrics` or `teamsnap`), and `url`. An `https` link is stored. A `webcal` link is rewritten to `https` before it is stored. Anything else is 400. The team must already be a favorite. A later save for the same team replaces that one row. The feed is not fetched. |
 | DELETE | `/me/calendars/{team_id}` | Requires `Authorization: Bearer`. Removes that team's calendar link. |
 | POST | `/auth/logout` | Deletes the bearer session. |
-| DELETE | `/auth/account` | Deletes the user, identities, sessions, favorites, home address, calendar links, and that person’s ratings, tips, and votes. History rows in `location_write_event` stay, with the email and display name copied at the time of the write. Calendar links are not copied into that history. |
+| DELETE | `/auth/account` | Deletes the user, identities, sessions, favorites, home address, calendar links, and that person’s ratings and votes. Family tips that person wrote stay. History rows in `location_write_event` stay, with the email and display name copied at the time of the write. Calendar links are not copied into that history. |
 | GET | `/head-to-head` | Compares `team_a_id` and `team_b_id`. They must differ and share a gender. `conference_only` limits the games used. |
 | GET | `/data-refresh` | `last_successful_finish` for the newest successful `data_refresh` row whose `job` is `schedule`. People and reference runs are not included. |
 | POST | `/ingest/ics` | Fetches a public calendar and upserts `ingest_team` / `ingest_game`. |
