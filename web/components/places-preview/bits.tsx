@@ -84,7 +84,6 @@ export function TipCard({
         </p>
       ) : null}
       <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-stone-500">
-        <span>{tip.author_name}</span>
         <span>{easternStamp(tip.created_at)?.dateLabel}</span>
         <TipVotes tip={tip} pending={pending} signInHref={signInHref} onVote={onVote} />
         {showReport ? <ReportTip tipId={tip.id} signInHref={signInHref} onHidden={onHidden} /> : null}

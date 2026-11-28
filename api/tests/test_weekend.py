@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import unittest
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -22,7 +22,7 @@ from app.locations import make_venue_key
 from app.main import app
 from app.models import Base, Club, ScheduleGame, ScheduleTeam, UserHomeAddress, VenueFieldPoint, VenueRating, VenueRecommendation
 from app.places import PlacesUnavailable
-from app.weekend import default_window, season_end
+from app.weekend import add_months, default_window, season_end
 
 SECRET = "probe-weekend-secret"
 EASTERN = ZoneInfo("America/New_York")
@@ -105,14 +105,15 @@ class WeekendMapTests(unittest.TestCase):
                     )
                 )
 
-    def test_window_defaults_to_six_weeks_and_the_slider_reaches_the_last_game(self) -> None:
-        today = datetime.now(EASTERN).date()
+    def test_window_defaults_to_three_months_and_the_slider_reaches_the_last_game(self) -> None:
+        today = date(2026, 11, 28)
         window_start, window_end = default_window(today)
         self.assertEqual(window_start, today)
-        self.assertEqual((window_end - window_start).days, 41)
+        self.assertEqual(window_end, date(2027, 2, 28))
+        self.assertEqual(add_months(date(2026, 1, 31), 3), date(2026, 4, 30))
         self.assertEqual(season_end(today, None), window_end)
         self.assertEqual(season_end(today, today + timedelta(days=20)), window_end)
-        self.assertEqual(season_end(today, today + timedelta(days=70)), today + timedelta(days=70))
+        self.assertEqual(season_end(today, date(2027, 6, 1)), date(2027, 6, 1))
 
     def test_reads_stored_pins_and_leaves_them_alone(self) -> None:
         today = datetime.now(EASTERN).date()
@@ -291,10 +292,11 @@ class WeekendMapTests(unittest.TestCase):
         self.assertFalse(payload["club_games"])
         self.assertEqual(payload["club_name"], "Probe Weekend FC")
         self.assertEqual(payload["lead_team_id"], ours_id)
-        self.assertEqual(payload["window_start"], today.isoformat())
-        self.assertEqual(payload["window_end"], (today + timedelta(days=41)).isoformat())
+        window_start, window_end = default_window(today)
+        self.assertEqual(payload["window_start"], window_start.isoformat())
+        self.assertEqual(payload["window_end"], window_end.isoformat())
         self.assertEqual(payload["range_start"], today.isoformat())
-        self.assertEqual(payload["range_end"], (today + timedelta(days=70)).isoformat())
+        self.assertEqual(payload["range_end"], season_end(today, today + timedelta(days=70)).isoformat())
         self.assertIsNone(payload["home"])
         days = {game["day"] for game in payload["games"]}
         self.assertIn((today + timedelta(days=1)).isoformat(), days)
@@ -318,8 +320,23 @@ class WeekendMapTests(unittest.TestCase):
         self.assertEqual(played[0]["opponent_club_key"], str(RIVAL_ID))
         self.assertEqual(played[0]["note"]["surface"], "Turf")
         self.assertEqual(played[0]["note"]["parking"], 4.0)
+        self.assertEqual(played[0]["note"]["scores"]["ratings_count"], 1)
+        self.assertEqual(played[0]["note"]["scores"]["field_quality"], 4.0)
+        self.assertEqual(played[0]["note"]["scores"]["referees"], 3.0)
+        self.assertEqual(played[0]["note"]["scores"]["parent_vibe"], 3.0)
+        self.assertEqual(played[0]["note"]["scores"]["parking_access"], 4.0)
+        self.assertEqual(played[0]["note"]["scores"]["amenities"], 3.0)
+        self.assertEqual(
+            played[0]["note"]["tips"],
+            {"hotels": 1, "restaurants": 0, "hangouts": 0, "activities": 0, "parking": 1},
+        )
         self.assertIn("Bring Shade", played[0]["note"]["line"])
         self.assertNotIn("hotel", played[0]["note"]["line"].casefold())
+        bare = by_day[(today + timedelta(days=3)).isoformat()][0]
+        self.assertEqual(bare["note"]["scores"]["ratings_count"], 0)
+        self.assertIsNone(bare["note"]["scores"]["parking_access"])
+        self.assertEqual(bare["note"]["tips"]["hotels"], 0)
+        self.assertEqual(bare["note"]["tips"]["parking"], 0)
 
         postponed = by_day[(today + timedelta(days=2)).isoformat()][0]
         self.assertEqual(postponed["status"], "POSTPONED")
