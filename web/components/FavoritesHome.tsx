@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ClubMark } from "@/components/ClubMark";
 import { HomeFieldMap, type HomePin } from "@/components/HomeFieldMap";
 import { fetchWeekendMap } from "@/lib/api";
-import { formatKickoff, mapsUrl } from "@/lib/format";
+import { formatKickoff } from "@/lib/format";
 import type { WeekendGame, WeekendMap, WeekendNote } from "@/lib/types";
 import { venueGuideHref } from "@/lib/venueKey";
 
@@ -391,7 +391,6 @@ export function FavoritesHome() {
                         <ul className="mt-2 space-y-2">
                           {stop.kickoffs.map((kick) => {
                             const label = statusLabel(kick.status);
-                            const matchup = `/head-to-head?teamA=${kick.teamId}&teamB=${kick.opponentId}`;
                             return (
                               <li key={`${kick.gameId}-${kick.teamId}`} className="text-sm text-ink">
                                 <button type="button" className="flex w-full items-center gap-2 text-left" onClick={() => setSelected(stop.id)}>
@@ -402,37 +401,6 @@ export function FavoritesHome() {
                                     {label ? <span className="ml-2 font-semibold text-stone-500">{label}</span> : null}
                                   </span>
                                 </button>
-                                <span className="mt-1 flex flex-wrap items-center gap-1 pl-8">
-                                  <Link
-                                    href={place}
-                                    aria-label={`Places, ${stop.complex}`}
-                                    data-game-link="places"
-                                    className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-2 py-1 text-xs font-medium text-navy hover:border-gold"
-                                  >
-                                    <MapPin className="size-3.5" aria-hidden="true" />
-                                    Places
-                                  </Link>
-                                  <Link
-                                    href={matchup}
-                                    aria-label={`Match-up, ${kick.squad} versus ${kick.opponent}`}
-                                    data-game-link="matchup"
-                                    className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-2 py-1 text-xs font-medium text-navy hover:border-gold"
-                                  >
-                                    <ArrowLeftRight className="size-3.5" aria-hidden="true" />
-                                    Match-up
-                                  </Link>
-                                  {kick.clubKey ? (
-                                    <Link
-                                      href={`/clubs/${encodeURIComponent(kick.clubKey)}`}
-                                      aria-label={`Club, ${kick.opponent}`}
-                                      data-game-link="club"
-                                      className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-2 py-1 text-xs font-medium text-navy hover:border-gold"
-                                    >
-                                      <Building2 className="size-3.5" aria-hidden="true" />
-                                      Club
-                                    </Link>
-                                  ) : null}
-                                </span>
                               </li>
                             );
                           })}
@@ -451,18 +419,43 @@ export function FavoritesHome() {
                           </p>
                         )}
                         {!stop.pin && stop.pinMissing ? <p className="mt-2 text-sm text-stone-500">Map pin not stored</p> : null}
-                        <div className="mt-3 flex flex-wrap gap-2 text-sm font-medium">
-                          <Link href={place} className="rounded-full bg-gold px-3 py-1.5 text-navy">
-                            Location
-                          </Link>
-                          <a
-                            href={mapsUrl(stop.complex, stop.city, stop.state)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="rounded-full border border-stone-300 bg-white px-3 py-1.5 text-ink"
-                          >
-                            Directions
-                          </a>
+                        <div className="mt-3 flex flex-col gap-2">
+                          {stop.kickoffs.map((kick) => {
+                            const matchup = `/head-to-head?teamA=${kick.teamId}&teamB=${kick.opponentId}`;
+                            return (
+                              <div key={`${kick.gameId}-${kick.teamId}`} className="flex flex-wrap gap-2 text-sm font-medium">
+                                <Link
+                                  href={place}
+                                  aria-label={`Places, ${stop.complex}`}
+                                  data-game-link="places"
+                                  className="inline-flex items-center gap-1 rounded-full border border-stone-300 bg-white px-3 py-1.5 text-navy hover:border-gold"
+                                >
+                                  <MapPin className="size-3.5" aria-hidden="true" />
+                                  Places
+                                </Link>
+                                <Link
+                                  href={matchup}
+                                  aria-label={`Match-up, ${kick.squad} versus ${kick.opponent}`}
+                                  data-game-link="matchup"
+                                  className="inline-flex items-center gap-1 rounded-full border border-stone-300 bg-white px-3 py-1.5 text-navy hover:border-gold"
+                                >
+                                  <ArrowLeftRight className="size-3.5" aria-hidden="true" />
+                                  Match-up
+                                </Link>
+                                {kick.clubKey ? (
+                                  <Link
+                                    href={`/clubs/${encodeURIComponent(kick.clubKey)}`}
+                                    aria-label={`Club, ${kick.opponent}`}
+                                    data-game-link="club"
+                                    className="inline-flex items-center gap-1 rounded-full border border-stone-300 bg-white px-3 py-1.5 text-navy hover:border-gold"
+                                  >
+                                    <Building2 className="size-3.5" aria-hidden="true" />
+                                    Club
+                                  </Link>
+                                ) : null}
+                              </div>
+                            );
+                          })}
                         </div>
                       </article>
                     </li>
