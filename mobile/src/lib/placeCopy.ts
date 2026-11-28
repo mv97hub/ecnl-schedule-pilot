@@ -1,4 +1,4 @@
-import type { LocationCard, TipCategory } from "@/lib/types";
+import type { TipCategory } from "@/lib/types";
 
 export const SCORE_ROWS = [
   ["field_quality", "Field quality"],
@@ -42,14 +42,6 @@ export const TIP_TAGS = [
   "Within 10 minutes of Fields",
   "Great Wi-Fi",
 ] as const;
-
-const SURFACE_LABEL: Record<string, string> = { GRASS: "Grass", TURF: "Turf", MIXED: "Mixed" };
-
-export function surfaceLabel(card: Pick<LocationCard, "dominant_surface" | "listed_surface">): string | null {
-  const value = card.dominant_surface || card.listed_surface;
-  if (!value) return null;
-  return SURFACE_LABEL[value] ?? value;
-}
 
 export function categoryLabel(category: string): string {
   return TIP_CATEGORIES.find((item) => item.id === category)?.label ?? category;

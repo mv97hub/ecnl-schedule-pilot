@@ -147,7 +147,7 @@ export default function PlacesScreen() {
                     label={`Add a tip at ${field.venue_name}`}
                     onPress={() => {
                       setAddingTip(false);
-                      router.push(placePath({ venueKey: field.venue_key, venueName: field.venue_name, city: field.city, state: field.state }) as Href);
+                      router.push(placePath({ venueKey: field.venue_key, venueName: field.venue_name, city: field.city, state: field.state, tip: true }) as Href);
                     }}
                   >
                     <Text style={{ color: colors.navy, fontWeight: "700" }}>{field.venue_name}</Text>

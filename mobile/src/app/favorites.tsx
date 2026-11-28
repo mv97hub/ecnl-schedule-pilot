@@ -86,7 +86,7 @@ export default function FavoritesScreen() {
       {ready && !token ? (
         <View style={{ gap: 8 }}>
           <SignInButtons from="profile" next={null} />
-          <Text style={{ color: colors.secondary, lineHeight: 20 }}>Ratings and comments need an account.</Text>
+          <Text style={{ color: colors.secondary, lineHeight: 20 }}>Ratings and tips need an account.</Text>
         </View>
       ) : null}
       {ready && user ? (

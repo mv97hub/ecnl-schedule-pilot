@@ -1,10 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import FontAwesome from "@expo/vector-icons/FontAwesome";
 import { useRouter, type Href } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
-import { Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Modal, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { CommentGuidance, RATING_PLACEHOLDER, TIP_PLACEHOLDER, TermsAgreement } from "@/components/CommentNotice";
+import { CommentGuidance, TIP_PLACEHOLDER, TermsAgreement } from "@/components/CommentNotice";
 import { FieldMap } from "@/components/FieldMap";
 import type { MapPoint } from "@/components/fieldMap";
 import { Card, Chip, GoldButton, Hit, Loading, Notice, OutlineButton } from "@/components/ui";
@@ -12,10 +13,10 @@ import { ApiError, acceptTerms, fetchAuthMe, fetchFieldMap, fetchLocationDetail,
 import { formatKickoff } from "@/lib/format";
 import { placePath, signInPath } from "@/lib/finishSignIn";
 import { openMaps } from "@/lib/maps";
-import { SCORE_ROWS, TIP_CATEGORIES, TIP_TABS, TIP_TAGS, categoryLabel, countLabel, scoreText, surfaceLabel, tipNoteOptional, type ScoreKey } from "@/lib/placeCopy";
+import { SCORE_ROWS, TIP_CATEGORIES, TIP_TABS, TIP_TAGS, categoryLabel, countLabel, scoreText, tipNoteOptional, type ScoreKey } from "@/lib/placeCopy";
 import { useAccount } from "@/store/account";
 import { colors } from "@/theme";
-import type { LocationDetail, LocationGame, LocationTip, PlaceSuggestion, SurfaceVote, TipCategory } from "@/lib/types";
+import type { LocationDetail, LocationGame, LocationTip, PlaceSuggestion, TipCategory } from "@/lib/types";
 
 const SEARCHABLE = new Set<TipCategory>(["HOTEL", "RESTAURANT", "COFFEE_GAP"]);
 
@@ -38,11 +39,13 @@ export function PlaceDetail({
   venueName,
   city,
   state,
+  startTip = false,
 }: {
   venueKey?: string;
   venueName?: string;
   city?: string;
   state?: string;
+  startTip?: boolean;
 }) {
   const token = useAccount((state) => state.token);
   const signedIn = Boolean(token);
@@ -56,8 +59,6 @@ export function PlaceDetail({
     enabled: Boolean(venueKey || (venueName && city && state)),
   });
   const [scores, setScores] = useState<Record<ScoreKey, number>>(EMPTY);
-  const [surface, setSurface] = useState<SurfaceVote | "">("");
-  const [note, setNote] = useState("");
   const [ratingError, setRatingError] = useState<string | null>(null);
   const [ratingMessage, setRatingMessage] = useState<string | null>(null);
   const [savingRating, setSavingRating] = useState(false);
@@ -68,19 +69,31 @@ export function PlaceDetail({
   const [review, setReview] = useState("");
   const [tipError, setTipError] = useState<string | null>(null);
   const [savingTip, setSavingTip] = useState(false);
+  const [tipOpen, setTipOpen] = useState(false);
   const [tab, setTab] = useState("all");
   const [agreed, setAgreed] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState<boolean | null>(null);
   const [picked, setPicked] = useState<PlaceSuggestion | null>(null);
   const [address, setAddress] = useState("");
   const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
-  const mapHeight = Math.max(240, Math.round(useWindowDimensions().height * 0.4));
+  const offeredTip = useRef<string | null>(null);
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSave = useRef(false);
+  const scoresRef = useRef(scores);
+  scoresRef.current = scores;
+  const mapHeight = Math.max(220, Math.round(useWindowDimensions().height * 0.34));
   const placeKey = detail.data?.venue_key ?? venueKey ?? "";
   const fieldMap = useQuery({
     queryKey: ["locations", "map", "field", placeKey],
     queryFn: () => fetchFieldMap(placeKey),
     enabled: Boolean(placeKey),
   });
+
+  useEffect(() => {
+    return () => {
+      if (saveTimer.current) clearTimeout(saveTimer.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!sessionToken) {
@@ -126,24 +139,45 @@ export function PlaceDetail({
     };
   }, [searchable, sessionToken, placeKey, needsTerms, picked, title, category]);
 
+  const savedRating = detail.data?.my_rating;
+  const loadedRatingKey = detail.data
+    ? [
+        detail.data.venue_key,
+        savedRating?.updated_at ?? "",
+        savedRating?.field_quality ?? "",
+        savedRating?.referees ?? "",
+        savedRating?.parent_vibe ?? "",
+        savedRating?.parking_access ?? "",
+        savedRating?.amenities ?? "",
+      ].join(":")
+    : "";
   useEffect(() => {
-    const mine = detail.data?.my_rating;
-    if (!detail.data) return;
-    setScores(
-      mine
-        ? {
-            field_quality: mine.field_quality,
-            referees: mine.referees,
-            parent_vibe: mine.parent_vibe,
-            parking_access: mine.parking_access,
-            amenities: mine.amenities,
-          }
-        : EMPTY,
-    );
-    setSurface(mine?.surface_vote ?? "");
-    setNote(mine?.comment ?? "");
-    setTitle((current) => current || detail.data.venue_name);
-  }, [detail.data]);
+    if (!detail.data || !loadedRatingKey) return;
+    const mine = detail.data.my_rating;
+    const next = mine
+      ? {
+          field_quality: mine.field_quality,
+          referees: mine.referees,
+          parent_vibe: mine.parent_vibe,
+          parking_access: mine.parking_access,
+          amenities: mine.amenities,
+        }
+      : EMPTY;
+    scoresRef.current = next;
+    setScores(next);
+    const venueName = detail.data.venue_name;
+    setTitle((current) => current || venueName);
+    // loadedRatingKey already includes the venue and the saved stars, so a later refetch does not wipe a tap.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadedRatingKey]);
+
+  useEffect(() => {
+    if (!startTip || !signedIn || !detail.data) return;
+    const key = placeKey || detail.data.venue_name;
+    if (offeredTip.current === key) return;
+    offeredTip.current = key;
+    setTipOpen(true);
+  }, [startTip, signedIn, placeKey, detail.data]);
 
   const visibleTips = useMemo(() => {
     const tips = detail.data?.recommendations ?? [];
@@ -154,14 +188,43 @@ export function PlaceDetail({
   }, [detail.data, tab]);
 
   function askSignIn(place: LocationDetail) {
-    const next = placePath({ venueKey: place.venue_key, venueName: place.venue_name, city: place.city, state: place.state });
+    const next = placePath({ venueKey: place.venue_key, venueName: place.venue_name, city: place.city, state: place.state, tip: tipOpen || startTip });
     router.push(signInPath(next) as Href);
   }
 
-  async function saveRating(place: LocationDetail) {
+  function chooseScore(place: LocationDetail, key: ScoreKey, value: number) {
+    const next = { ...scoresRef.current, [key]: value };
+    scoresRef.current = next;
+    setScores(next);
+    setRatingError(null);
+    setRatingMessage(null);
+    if (SCORE_ROWS.some(([row]) => next[row] < 1)) {
+      pendingSave.current = false;
+      return;
+    }
+    if (needsTerms || termsAccepted !== true) {
+      pendingSave.current = !needsTerms;
+      return;
+    }
+    pendingSave.current = false;
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => {
+      void saveRating(place, next);
+    }, 350);
+  }
+
+  useEffect(() => {
+    if (!pendingSave.current || termsAccepted !== true || !detail.data) return;
+    const next = scoresRef.current;
+    if (SCORE_ROWS.some(([row]) => next[row] < 1)) return;
+    pendingSave.current = false;
+    void saveRating(detail.data, next);
+  }, [termsAccepted, detail.data]);
+
+  async function saveRating(place: LocationDetail, next: Record<ScoreKey, number> = scoresRef.current) {
     if (!token) return askSignIn(place);
-    if (SCORE_ROWS.some(([key]) => scores[key] < 1)) {
-      setRatingError("Choose 1 to 5 for each part of the complex.");
+    if (SCORE_ROWS.some(([key]) => next[key] < 1)) {
+      setRatingError("Tap 1 to 5 stars on each row.");
       return;
     }
     if (needsTerms && !agreed) {
@@ -180,9 +243,9 @@ export function PlaceDetail({
         venue_name: place.venue_name,
         city: place.city,
         state: place.state,
-        ...scores,
-        surface_vote: surface || null,
-        comment: note.trim() || null,
+        ...next,
+        surface_vote: null,
+        comment: null,
       });
       setRatingMessage("Rating saved.");
       await detail.refetch();
@@ -191,6 +254,11 @@ export function PlaceDetail({
     } finally {
       setSavingRating(false);
     }
+  }
+
+  function closeTip() {
+    setTipOpen(false);
+    setTipError(null);
   }
 
   async function saveTip(place: LocationDetail) {
@@ -233,9 +301,10 @@ export function PlaceDetail({
       setPicked(null);
       setAddress("");
       setSuggestions([]);
+      setTipOpen(false);
       await detail.refetch();
     } catch (error) {
-      setTipError(error instanceof ApiError ? error.message : "Could not add that comment.");
+      setTipError(error instanceof ApiError ? error.message : "Could not add that tip.");
     } finally {
       setSavingTip(false);
     }
@@ -274,7 +343,6 @@ export function PlaceDetail({
   }
 
   const place = detail.data;
-  const surfaceText = surfaceLabel(place);
   const distances = new Map((fieldMap.data?.tips ?? []).map((tip) => [tip.id, tip.distance_miles]));
   const mapPoints: MapPoint[] = [];
   if (fieldMap.data?.latitude != null && fieldMap.data.longitude != null) {
@@ -298,12 +366,11 @@ export function PlaceDetail({
   }
 
   return (
-    <View style={{ gap: 16 }}>
-      <View style={{ gap: 4 }}>
-        <Text style={{ color: colors.navy, fontSize: 28, fontWeight: "800" }}>{place.venue_name}</Text>
+    <View style={{ gap: 12 }}>
+      <View style={{ gap: 2 }}>
+        <Text style={{ color: colors.navy, fontSize: 26, fontWeight: "800" }}>{place.venue_name}</Text>
         <Text style={{ color: colors.secondary }}>
           {place.city}, {place.state}
-          {surfaceText ? ` · ${surfaceText}` : ""}
           {` · ${countLabel(place.ratings_count, "rating", "ratings")}`}
         </Text>
         {fieldMap.data?.formatted_address ? <Text style={{ color: colors.ink }}>{fieldMap.data.formatted_address}</Text> : null}
@@ -313,53 +380,40 @@ export function PlaceDetail({
         onPress={() => openMaps({ name: place.venue_name, city: place.city, state: place.state })}
       />
 
-      <Card>
-        <Text style={{ color: colors.navy, fontSize: 18, fontWeight: "800" }}>Scorecard</Text>
-        <Text style={{ color: colors.secondary, marginTop: 4 }}>
-          {place.overall == null ? "No family ratings yet" : `${scoreText(place.overall)} overall`}
-          {` · ${countLabel(place.recommendations.length, "thing to do", "things to do")}`}
-        </Text>
-        <View style={{ gap: 10, marginTop: 12 }}>
+      <Card style={{ paddingVertical: 12, gap: 8 }}>
+        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+          <Text style={{ color: colors.navy, fontSize: 18, fontWeight: "800" }}>Ratings</Text>
+          <Text style={{ color: colors.secondary, flexShrink: 1, textAlign: "right" }}>
+            {place.overall == null ? "No ratings yet" : `${scoreText(place.overall)} overall`}
+            {place.my_rating?.edited ? " · Edited" : ""}
+          </Text>
+        </View>
+        <View style={{ gap: 2 }}>
           {SCORE_ROWS.map(([key, label]) =>
             signedIn ? (
-              <ScorePicker key={key} label={label} value={scores[key]} onChange={(value) => setScores((current) => ({ ...current, [key]: value }))} />
+              <StarPicker key={key} label={label} value={scores[key]} onChange={(value) => chooseScore(place, key, value)} />
             ) : (
-              <ScoreMeter key={key} label={label} value={place[key]} />
+              <StarReadout key={key} label={label} value={place[key]} />
             ),
           )}
         </View>
         {signedIn ? (
-          <View style={{ gap: 12, marginTop: 12 }}>
-            <Text style={{ color: colors.secondary, fontWeight: "700" }}>Surface</Text>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-              {(["GRASS", "TURF", "MIXED"] as const).map((item) => (
-                <Chip key={item} label={item === "GRASS" ? "Grass" : item === "TURF" ? "Turf" : "Mixed"} selected={surface === item} onPress={() => setSurface(surface === item ? "" : item)} />
-              ))}
-            </View>
-            <Text style={{ color: colors.secondary, fontWeight: "700" }}>
-              Note{place.my_rating?.edited ? " · Edited" : ""}
-            </Text>
-            <CommentGuidance />
-            <TextInput
-              value={note}
-              onChangeText={setNote}
-              multiline
-              placeholder={RATING_PLACEHOLDER}
-              placeholderTextColor="#A8A29E"
-              style={inputStyle}
-            />
+          <View style={{ gap: 8 }}>
             {needsTerms ? <TermsAgreement checked={agreed} onChange={setAgreed} /> : null}
             {ratingError ? <Text style={{ color: colors.ink }}>{ratingError}</Text> : null}
-            {ratingMessage ? <Text style={{ color: colors.navy, fontWeight: "700" }}>{ratingMessage}</Text> : null}
-            <GoldButton label={savingRating ? "Saving" : "Save rating"} disabled={savingRating || !termsReady || (needsTerms && !agreed)} onPress={() => void saveRating(place)} />
+            {ratingMessage ? <Text style={{ color: colors.navy, fontWeight: "700" }}>{savingRating ? "Saving" : ratingMessage}</Text> : null}
+            {savingRating && !ratingMessage ? <Text style={{ color: colors.secondary }}>Saving</Text> : null}
+            {needsTerms ? (
+              <GoldButton label={savingRating ? "Saving" : "Save rating"} disabled={savingRating || !termsReady || !agreed} onPress={() => void saveRating(place)} />
+            ) : null}
           </View>
         ) : null}
       </Card>
 
       {!signedIn ? (
-        <Card>
-          <Text style={{ color: colors.ink, lineHeight: 22 }}>Sign in to rate this field, write a comment, or vote.</Text>
-          <View style={{ marginTop: 12 }}>
+        <Card style={{ paddingVertical: 12 }}>
+          <Text style={{ color: colors.ink, lineHeight: 20 }}>Sign in to rate this field, add a tip, or vote.</Text>
+          <View style={{ marginTop: 8 }}>
             <GoldButton label="Sign in" onPress={() => askSignIn(place)} />
           </View>
         </Card>
@@ -367,16 +421,19 @@ export function PlaceDetail({
 
       {mapPoints.length > 0 ? <FieldMap points={mapPoints} focusId={null} onSelect={() => undefined} height={mapHeight} /> : null}
       {fieldMap.data && fieldMap.data.latitude == null ? <Text style={{ color: colors.secondary }}>No map point for this field yet.</Text> : null}
-      <Text style={{ color: colors.secondary, lineHeight: 20 }}>Pins are saved lookups, not verified locations. Map data © OpenStreetMap.</Text>
+      <Text style={{ color: colors.secondary, lineHeight: 18 }}>Pins are saved lookups, not verified locations. Map data © OpenStreetMap.</Text>
 
-      <View style={{ gap: 10 }}>
-        <Text style={{ color: colors.navy, fontSize: 22, fontWeight: "800" }}>Things to do</Text>
+      <View style={{ gap: 8 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <Text style={{ color: colors.navy, fontSize: 20, fontWeight: "800" }}>Things to do</Text>
+          <Text style={{ color: colors.secondary }}>{countLabel(place.recommendations.length, "tip", "tips")}</Text>
+        </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
           {TIP_TABS.map((item) => (
             <Chip key={item.id} label={item.label} selected={tab === item.id} onPress={() => setTab(item.id)} />
           ))}
         </ScrollView>
-        {visibleTips.length === 0 ? <Text style={{ color: colors.secondary }}>No things to do in this tab yet.</Text> : null}
+        {visibleTips.length === 0 ? <Text style={{ color: colors.secondary }}>No tips in this tab yet.</Text> : null}
         {visibleTips.map((tip) => (
           <TipCard
             key={tip.id}
@@ -388,114 +445,152 @@ export function PlaceDetail({
             onHidden={() => dropTip(tip.id)}
           />
         ))}
-        {tipError ? <Text style={{ color: colors.ink }}>{tipError}</Text> : null}
-        {signedIn ? (
-        <Card>
-          <Text style={{ color: colors.navy, fontSize: 18, fontWeight: "800" }}>Add a things-to-do comment</Text>
-            <View style={{ gap: 12, marginTop: 12 }}>
-              <Text style={{ color: colors.secondary, fontWeight: "700" }}>Category</Text>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                {TIP_CATEGORIES.map((item) => (
-                  <Chip key={item.id} label={item.label} selected={category === item.id} onPress={() => setCategory(item.id)} />
-                ))}
-              </View>
-              <TextInput
-                value={title}
-                onChangeText={(value) => {
-                  setTitle(value);
-                  if (picked && value.trim() !== picked.name) setPicked(null);
-                }}
-                placeholder="Place name"
-                placeholderTextColor={colors.secondary}
-                style={inputStyle}
-              />
-              {suggestions.length > 0 ? (
-                <View style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 12, backgroundColor: colors.white }}>
-                  {suggestions.map((item) => (
-                    <Hit
-                      key={item.place_id}
-                      label={item.name}
-                      onPress={() => {
-                        setTitle(item.name);
-                        setPicked(item);
-                        setAddress(item.formatted_address);
-                        setSuggestions([]);
-                      }}
-                    >
-                      <Text style={{ color: colors.ink, fontWeight: "700" }}>{item.name}</Text>
-                      <Text style={{ color: colors.secondary }}>{item.formatted_address}</Text>
-                    </Hit>
-                  ))}
-                </View>
-              ) : null}
-              {searchable ? (
-                <TextInput
-                  value={address}
-                  onChangeText={(value) => {
-                    setAddress(value);
-                    if (picked && value.trim() !== picked.formatted_address) setPicked(null);
-                  }}
-                  placeholder="Address, if search does not list it"
-                  placeholderTextColor={colors.secondary}
-                  style={inputStyle}
-                />
-              ) : null}
-              <ScorePicker label="Stars" value={stars} onChange={setStars} />
-              <Text style={{ color: colors.secondary, fontWeight: "700" }}>Tags</Text>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                {TIP_TAGS.map((tag) => (
-                  <Chip
-                    key={tag}
-                    label={tag}
-                    selected={tags.includes(tag)}
-                    onPress={() => setTags((current) => (current.includes(tag) ? current.filter((item) => item !== tag) : [...current, tag]))}
-                  />
-                ))}
-              </View>
-              <CommentGuidance />
-              {tipNoteOptional(category) ? (
-                <Text style={{ color: colors.secondary }}>A note is optional once the place name is filled in.</Text>
-              ) : null}
-              <TextInput value={review} onChangeText={setReview} multiline placeholder={TIP_PLACEHOLDER} placeholderTextColor="#A8A29E" style={inputStyle} />
-              {needsTerms ? <TermsAgreement checked={agreed} onChange={setAgreed} /> : null}
-              <GoldButton label={savingTip ? "Saving" : "Add comment"} disabled={savingTip || !termsReady || (needsTerms && !agreed)} onPress={() => void saveTip(place)} />
-            </View>
-        </Card>
-        ) : null}
+        {tipError && !tipOpen ? <Text style={{ color: colors.ink }}>{tipError}</Text> : null}
+        <GoldButton
+          label="Add a field tip"
+          onPress={() => {
+            if (!signedIn) {
+              askSignIn(place);
+              return;
+            }
+            setTipError(null);
+            setTipOpen(true);
+          }}
+        />
       </View>
 
       <GameList title="Upcoming games" games={place.upcoming} />
       <GameList title="Recent games" games={place.recent} />
+
+      <Modal visible={tipOpen} animationType="slide" onRequestClose={closeTip}>
+        <TipSheet onClose={closeTip}>
+          <Text style={{ color: colors.secondary, fontWeight: "700" }}>Category</Text>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            {TIP_CATEGORIES.map((item) => (
+              <Chip key={item.id} label={item.label} selected={category === item.id} onPress={() => setCategory(item.id)} />
+            ))}
+          </View>
+          <TextInput
+            value={title}
+            onChangeText={(value) => {
+              setTitle(value);
+              if (picked && value.trim() !== picked.name) setPicked(null);
+            }}
+            placeholder="Place name"
+            placeholderTextColor={colors.secondary}
+            style={inputStyle}
+          />
+          {suggestions.length > 0 ? (
+            <View style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 12, backgroundColor: colors.white }}>
+              {suggestions.map((item) => (
+                <Hit
+                  key={item.place_id}
+                  label={item.name}
+                  onPress={() => {
+                    setTitle(item.name);
+                    setPicked(item);
+                    setAddress(item.formatted_address);
+                    setSuggestions([]);
+                  }}
+                >
+                  <Text style={{ color: colors.ink, fontWeight: "700" }}>{item.name}</Text>
+                  <Text style={{ color: colors.secondary }}>{item.formatted_address}</Text>
+                </Hit>
+              ))}
+            </View>
+          ) : null}
+          {searchable ? (
+            <TextInput
+              value={address}
+              onChangeText={(value) => {
+                setAddress(value);
+                if (picked && value.trim() !== picked.formatted_address) setPicked(null);
+              }}
+              placeholder="Address, if search does not list it"
+              placeholderTextColor={colors.secondary}
+              style={inputStyle}
+            />
+          ) : null}
+          <StarPicker label="Stars" value={stars} onChange={setStars} />
+          <Text style={{ color: colors.secondary, fontWeight: "700" }}>Tags</Text>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            {TIP_TAGS.map((tag) => (
+              <Chip
+                key={tag}
+                label={tag}
+                selected={tags.includes(tag)}
+                onPress={() => setTags((current) => (current.includes(tag) ? current.filter((item) => item !== tag) : [...current, tag]))}
+              />
+            ))}
+          </View>
+          <CommentGuidance />
+          {tipNoteOptional(category) ? (
+            <Text style={{ color: colors.secondary }}>A note is optional once the place name is filled in.</Text>
+          ) : null}
+          <TextInput value={review} onChangeText={setReview} multiline placeholder={TIP_PLACEHOLDER} placeholderTextColor="#A8A29E" style={[inputStyle, { minHeight: 88 }]} />
+          {needsTerms ? <TermsAgreement checked={agreed} onChange={setAgreed} /> : null}
+          {tipError ? <Text style={{ color: colors.ink }}>{tipError}</Text> : null}
+          <GoldButton label={savingTip ? "Saving" : "Add tip"} disabled={savingTip || !termsReady || (needsTerms && !agreed)} onPress={() => void saveTip(place)} />
+        </TipSheet>
+      </Modal>
     </View>
   );
 }
 
-function ScoreMeter({ label, value }: { label: string; value: number | null }) {
-  const width = value == null ? 0 : Math.max(0, Math.min(100, (value / 5) * 100));
+function TipSheet({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const insets = useSafeAreaInsets();
   return (
-    <View>
-      <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-        <Text style={{ color: colors.ink }}>{label}</Text>
-        <Text style={{ color: colors.navy, fontWeight: "700" }}>{scoreText(value)}</Text>
+    <View style={{ flex: 1, backgroundColor: colors.bone, paddingTop: insets.top + 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, gap: 8 }}>
+        <Text style={{ color: colors.navy, fontSize: 22, fontWeight: "800", flex: 1 }}>Add a field tip</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={{ minHeight: 44, minWidth: 44, alignItems: "center", justifyContent: "center" }}>
+          <FontAwesome name="times" size={20} color={colors.navy} />
+        </Pressable>
       </View>
-      <View style={{ height: 8, borderRadius: 4, backgroundColor: colors.line, marginTop: 4 }}>
-        <View style={{ width: `${width}%`, height: 8, borderRadius: 4, backgroundColor: colors.gold }} />
-      </View>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: insets.bottom + 24 }}>
+        {children}
+      </ScrollView>
     </View>
   );
 }
 
-function ScorePicker({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
+function StarReadout({ label, value }: { label: string; value: number | null }) {
+  const filled = value == null ? 0 : Math.max(0, Math.min(5, Math.round(value)));
   return (
-    <View style={{ gap: 6 }}>
-      <Text style={{ color: colors.secondary, fontWeight: "700" }}>{label}</Text>
-      <View style={{ flexDirection: "row", gap: 8 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, minHeight: 36 }}>
+      <Text style={{ color: colors.ink, flex: 1 }}>{label}</Text>
+      <StarGlyphs value={filled} />
+      <Text style={{ color: colors.navy, fontWeight: "700", width: 28, textAlign: "right" }}>{scoreText(value)}</Text>
+    </View>
+  );
+}
+
+function StarPicker({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+      <Text style={{ color: colors.ink, flex: 1 }}>{label}</Text>
+      <View style={{ flexDirection: "row" }}>
         {[1, 2, 3, 4, 5].map((score) => (
-          <Hit key={score} label={`${label} ${score} of 5`} onPress={() => onChange(score)} style={{ width: 36, borderRadius: 18, backgroundColor: value === score ? colors.gold : colors.white, borderWidth: 1, borderColor: value === score ? colors.gold : colors.line, alignItems: "center" }}>
-            <Text style={{ color: colors.navy, fontWeight: "800" }}>{score}</Text>
+          <Hit
+            key={score}
+            label={`${label} ${score} of 5`}
+            onPress={() => onChange(score)}
+            style={{ width: 34, alignItems: "center" }}
+          >
+            <FontAwesome name={score <= value ? "star" : "star-o"} size={20} color={colors.gold} />
           </Hit>
         ))}
       </View>
+    </View>
+  );
+}
+
+function StarGlyphs({ value }: { value: number }) {
+  return (
+    <View accessibilityLabel={`${value} of 5`} style={{ flexDirection: "row", gap: 2 }}>
+      {[1, 2, 3, 4, 5].map((score) => (
+        <FontAwesome key={score} name={score <= value ? "star" : "star-o"} size={14} color={score <= value ? colors.gold : colors.line} />
+      ))}
     </View>
   );
 }
@@ -542,29 +637,31 @@ function TipCard({
   }
 
   return (
-    <Card>
-      <Text style={{ color: colors.secondary, fontWeight: "700" }}>{categoryLabel(tip.category)}</Text>
-      <Text style={{ color: colors.navy, fontSize: 18, fontWeight: "800", marginTop: 4 }}>{tip.title}</Text>
+    <Card style={{ paddingVertical: 12 }}>
+      <Text style={{ color: colors.secondary, fontSize: 12, fontWeight: "700" }}>{categoryLabel(tip.category)}</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 2 }}>
+        <Text style={{ color: colors.navy, fontSize: 17, fontWeight: "800", flex: 1 }}>{tip.title}</Text>
+        <StarGlyphs value={tip.rating} />
+      </View>
       {tip.formatted_address ? (
         <Text style={{ color: colors.secondary, marginTop: 4 }}>
           {tip.formatted_address}
           {tip.place_provider === "geoapify" ? " · © Geoapify" : ""}
         </Text>
       ) : null}
-      {distance != null ? <Text style={{ color: colors.secondary, marginTop: 4 }}>{distance.toFixed(1)} miles</Text> : null}
-      <Text style={{ color: colors.ink, marginTop: 4 }}>{tip.rating} of 5</Text>
-      {tip.tags.length > 0 ? <Text style={{ color: colors.secondary, marginTop: 6 }}>{tip.tags.join(" · ")}</Text> : null}
+      {distance != null ? <Text style={{ color: colors.secondary, marginTop: 2 }}>{distance.toFixed(1)} miles</Text> : null}
+      {tip.tags.length > 0 ? <Text style={{ color: colors.secondary, marginTop: 4 }}>{tip.tags.join(" · ")}</Text> : null}
       {tip.review_text.trim() || tip.edited ? (
-        <Text style={{ color: colors.ink, marginTop: 8, lineHeight: 20 }}>
+        <Text style={{ color: colors.ink, marginTop: 6, lineHeight: 20 }}>
           {tip.review_text.trim()}
           {tip.edited ? `${tip.review_text.trim() ? " · " : ""}Edited` : ""}
         </Text>
       ) : null}
-      <Text style={{ color: colors.secondary, marginTop: 8 }}>
+      <Text style={{ color: colors.secondary, marginTop: 6 }}>
         {tip.author_name} · {posted}
       </Text>
       {signedIn ? (
-        <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
+        <View style={{ flexDirection: "row", gap: 8, marginTop: 6 }}>
           <View style={{ flex: 1 }}>
             <OutlineButton label={`Up ${tip.upvotes}`} onPress={() => onVote("up")} />
           </View>
@@ -573,10 +670,10 @@ function TipCard({
           </View>
         </View>
       ) : (
-        <Text style={{ color: colors.secondary, marginTop: 8 }}>Up {tip.upvotes} · Down {tip.downvotes}</Text>
+        <Text style={{ color: colors.secondary, marginTop: 6 }}>Up {tip.upvotes} · Down {tip.downvotes}</Text>
       )}
       {signedIn ? (
-        <View style={{ marginTop: 8 }}>
+        <View style={{ marginTop: 4 }}>
           <Hit label="Report" disabled={reporting || !token} onPress={() => void report()}>
             <Text style={{ color: colors.navy, fontWeight: "700", opacity: reporting ? 0.6 : 1 }}>Report</Text>
           </Hit>
@@ -607,9 +704,9 @@ function GameList({ title, games }: { title: string; games: LocationGame[] }) {
         const scored = game.home_score != null && game.away_score != null;
         const when = formatKickoff(game.starts_at);
         return (
-          <Card key={game.id}>
+          <Card key={game.id} style={{ paddingVertical: 10 }}>
             <Text style={{ color: colors.ink, fontWeight: "800" }}>{game.home_team} vs {game.away_team}</Text>
-            <Text style={{ color: colors.secondary, marginTop: 4 }}>
+            <Text style={{ color: colors.secondary, marginTop: 2 }}>
               {when.day} · {when.clock}
               {game.field_name ? ` · ${game.field_name}` : ""}
               {scored ? ` · ${game.home_score}–${game.away_score}` : ""}

@@ -7,10 +7,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FieldMap } from "@/components/FieldMap";
 import type { MapPoint } from "@/components/fieldMap";
 import { WindowSlider } from "@/components/WindowSlider";
-import { Card, Chip, Crest, GoldButton, Hit, Loading, Notice, OutlineButton, PreferencesButton } from "@/components/ui";
+import { GameLinks } from "@/components/GameLinks";
+import { Card, Chip, Crest, Hit, Loading, Notice, PreferencesButton } from "@/components/ui";
 import { fetchWeekend } from "@/lib/api";
 import { placePath } from "@/lib/finishSignIn";
-import { openMaps } from "@/lib/maps";
 import {
   buildOpponents,
   buildPins,
@@ -244,10 +244,12 @@ export function SignedInHome({ token }: { token: string }) {
                             <Text style={{ color: colors.secondary }}>{stop.city}, {stop.state}</Text>
                           </View>
                           <Text style={{ color: colors.ink, fontWeight: "700", marginTop: 6 }}>{stop.complex}</Text>
-                          {stop.kickoffs.map((kick) => {
-                            const label = statusLabel(kick.status);
-                            return (
-                              <View key={`${kick.gameId}-${kick.teamId}`} style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8 }}>
+                        </Hit>
+                        {stop.kickoffs.map((kick) => {
+                          const label = statusLabel(kick.status);
+                          return (
+                            <View key={`${kick.gameId}-${kick.teamId}`} style={{ marginTop: 8, gap: 2 }}>
+                              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                                 <Crest uri={kick.logo} name={kick.opponent} size={28} />
                                 <Text style={{ color: colors.ink, flex: 1 }}>
                                   <Text style={{ fontWeight: "800", color: colors.navy }}>{kick.clock}</Text>
@@ -255,9 +257,14 @@ export function SignedInHome({ token }: { token: string }) {
                                   {label ? <Text style={{ color: colors.secondary, fontWeight: "700" }}>{` ${label}`}</Text> : null}
                                 </Text>
                               </View>
-                            );
-                          })}
-                        </Hit>
+                              <GameLinks
+                                place={{ venueKey: stop.venueKey, venueName: stop.complex, city: stop.city, state: stop.state }}
+                                teamId={kick.teamId}
+                                opponentId={kick.opponentId}
+                              />
+                            </View>
+                          );
+                        })}
                         {lines.length > 0 ? (
                           <View style={{ marginTop: 8, gap: 2 }}>
                             {lines.map((line) => (
@@ -270,14 +277,6 @@ export function SignedInHome({ token }: { token: string }) {
                           </Hit>
                         )}
                         {!stop.pin && stop.pinMissing ? <Text style={{ color: colors.secondary, marginTop: 8 }}>Map pin not stored</Text> : null}
-                        <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
-                          <View style={{ flex: 1 }}>
-                            <GoldButton label="Location" onPress={() => router.push(place)} />
-                          </View>
-                          <View style={{ flex: 1 }}>
-                            <OutlineButton label="Directions" onPress={() => openMaps({ name: stop.complex, city: stop.city, state: stop.state })} />
-                          </View>
-                        </View>
                       </Card>
                     </View>
                   );

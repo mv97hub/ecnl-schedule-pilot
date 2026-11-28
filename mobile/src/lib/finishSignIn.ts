@@ -23,7 +23,7 @@ export function safeNext(value: string | null | undefined): string | null {
   return null;
 }
 
-export function placePath(input: { venueKey?: string | null; venueName: string; city: string; state: string }): string {
+export function placePath(input: { venueKey?: string | null; venueName: string; city: string; state: string; tip?: boolean }): string {
   const params = new URLSearchParams();
   if (input.venueKey) params.set("venue_key", input.venueKey);
   else {
@@ -31,6 +31,7 @@ export function placePath(input: { venueKey?: string | null; venueName: string; 
     params.set("city", input.city);
     params.set("state", input.state);
   }
+  if (input.tip) params.set("tip", "1");
   return `/place?${params.toString()}`;
 }
 

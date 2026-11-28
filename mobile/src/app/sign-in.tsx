@@ -30,7 +30,7 @@ export default function SignInScreen() {
         <SignInButtons from={from} next={next} />
         {from === "gate" ? <OutlineButton label="Skip" onPress={skip} /> : <OutlineButton label="Back" onPress={() => router.back()} />}
         <Text style={{ color: colors.secondary, fontSize: 16, lineHeight: 22 }}>
-          You can use the app without an account. Sign in to rate a field, write a things-to-do comment, or vote.
+          You can use the app without an account. Sign in to rate a field, add a tip, or vote.
         </Text>
       </ScrollView>
     </SafeAreaView>

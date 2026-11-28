@@ -6,14 +6,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SignedInHome } from "@/components/SignedInHome";
 import { VenueLine } from "@/components/VenueLine";
-import { Card, Crest, GoldButton, Hit, Loading, Notice, OutlineButton, PreferencesButton, ResultBadge, SavedDataNote } from "@/components/ui";
+import { GameLinks } from "@/components/GameLinks";
+import { Card, Crest, Hit, Loading, Notice, PreferencesButton, ResultBadge, SavedDataNote } from "@/components/ui";
 import { fetchDashboard } from "@/lib/api";
 import { formatKickoff } from "@/lib/format";
-import { openMaps } from "@/lib/maps";
 import { countdown, ppg, squadBadge, teamScoreline, wdl } from "@/lib/present";
 import { useAccount } from "@/store/account";
 import { useFavorites } from "@/store/favorites";
-import { useSession } from "@/store/session";
 import { colors } from "@/theme";
 import type { MobileGame, MobileTeamCard } from "@/lib/types";
 
@@ -37,7 +36,6 @@ function UnsignedHome() {
   const width = useWindowDimensions().width;
   const teamIds = useFavorites((state) => state.favoriteTeamIds);
   const clubId = useFavorites((state) => state.favoriteClubId);
-  const setMatchup = useSession((state) => state.setMatchup);
   const [now, setNow] = useState(Date.now());
   const dashboard = useQuery({
     queryKey: ["dashboard", teamIds, clubId],
@@ -53,12 +51,6 @@ function UnsignedHome() {
     (sum, card) => ({ wins: sum.wins + card.wins, draws: sum.draws + card.draws, losses: sum.losses + card.losses }),
     { wins: 0, draws: 0, losses: 0 },
   );
-
-  function openScout(team: MobileTeamCard) {
-    setMatchup("a", team.id);
-    setMatchup("b", team.next_game?.opponent.id ?? null);
-    router.push("/matchup");
-  }
 
   return (
     <ScrollView
@@ -135,7 +127,7 @@ function UnsignedHome() {
               decelerationRate="fast"
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={{ gap: 12 }}
-              renderItem={({ item }) => <TeamMatchCard team={item} width={cardWidth} now={now} onScout={() => openScout(item)} />}
+              renderItem={({ item }) => <TeamMatchCard team={item} width={cardWidth} now={now} />}
             />
           </View>
         ) : null}
@@ -161,7 +153,7 @@ function UnsignedHome() {
   );
 }
 
-function TeamMatchCard({ team, width, now, onScout }: { team: MobileTeamCard; width: number; now: number; onScout: () => void }) {
+function TeamMatchCard({ team, width, now }: { team: MobileTeamCard; width: number; now: number }) {
   const game = team.next_game;
   const when = game ? formatKickoff(game.starts_at, game.timezone) : null;
   const score = team.last_result ? teamScoreline(team.last_result) : null;
@@ -202,17 +194,13 @@ function TeamMatchCard({ team, width, now, onScout }: { team: MobileTeamCard; wi
           </View>
         </View>
       ) : null}
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        <View style={{ flex: 1 }}>
-          <GoldButton label="Scout" onPress={onScout} disabled={!game} />
-        </View>
-        <View style={{ flex: 1 }}>
-          <OutlineButton
-            label="Directions"
-            onPress={() => game && openMaps({ name: game.venue_name, city: game.city, state: game.state, latitude: game.latitude, longitude: game.longitude })}
-          />
-        </View>
-      </View>
+      {game ? (
+        <GameLinks
+          place={{ venueName: game.venue_name, city: game.city, state: game.state }}
+          teamId={team.id}
+          opponentId={game.opponent.id}
+        />
+      ) : null}
     </View>
   );
 }
