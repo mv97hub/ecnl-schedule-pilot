@@ -567,6 +567,7 @@ export type WeekendGame = {
   opponent_name: string;
   opponent_logo_url: string | null;
   opponent_club_name: string | null;
+  opponent_club_key: string | null;
   pin: { latitude: number; longitude: number } | null;
   pin_missing: boolean;
   note: WeekendNote;

@@ -117,14 +117,18 @@ function ScorecardRow({
     <div data-score-key={scoreKey}>
       <p className="text-sm text-ink">{label}</p>
       <div className="mt-1 flex items-center gap-3">
-        <div className="h-2 min-w-16 max-w-xs flex-1 rounded-full bg-stone-100" aria-hidden="true">
-          <div className="h-2 rounded-full bg-gold" style={{ width: `${width}%` }} />
+        <div className="flex min-w-16 max-w-xs flex-1 items-center gap-3" data-everyone-score>
+          <div className="h-2 min-w-0 flex-1 rounded-full bg-stone-100" aria-hidden="true">
+            <div className="h-2 rounded-full bg-gold" style={{ width: `${width}%` }} />
+          </div>
+          <span className="w-8 shrink-0 text-right text-sm font-medium tabular-nums text-navy" data-average={average == null ? "" : average.toFixed(1)}>
+            <span className="sr-only">Overall from everyone </span>
+            {scoreText(average)}
+          </span>
         </div>
-        <span className="w-8 shrink-0 text-right text-sm font-medium tabular-nums text-navy" data-average={average == null ? "" : average.toFixed(1)}>
-          <span className="sr-only">Average </span>
-          {scoreText(average)}
-        </span>
-        <CriterionStars label={label} value={mine} disabled={disabled} onChange={onChange} />
+        <div className="flex w-[7.75rem] shrink-0 justify-center" data-your-rating>
+          <CriterionStars label={label} value={mine} disabled={disabled} onChange={onChange} />
+        </div>
       </div>
     </div>
   );
@@ -257,7 +261,16 @@ function FieldScorecard({
           ? "No family ratings yet"
           : `${detail.overall.toFixed(1)} overall · ${detail.ratings_count} ${detail.ratings_count === 1 ? "rating" : "ratings"}`}
       </p>
-      <div className="mt-4 space-y-3">
+      <div className="mt-4">
+        <div className="flex items-end gap-3 text-xs font-semibold leading-tight text-stone-500">
+          <p className="min-w-16 max-w-xs flex-1" data-score-header="everyone">
+            Overall from everyone
+          </p>
+          <p className="w-[7.75rem] shrink-0 text-center" data-score-header="yours">
+            Your rating
+          </p>
+        </div>
+        <div className="mt-2 space-y-3">
         {SCORE_CRITERIA.map((item) => (
           <ScorecardRow
             key={item.key}
@@ -269,6 +282,7 @@ function FieldScorecard({
             onChange={(score) => rate(item.key, score)}
           />
         ))}
+        </div>
       </div>
       {needsTerms ? <TermsCheckbox id="map-rating-terms" checked={agreed} onChange={agree} /> : null}
       {ratingError || saving || ratingMessage || (signedIn && partial) ? (
@@ -570,9 +584,20 @@ export function MapExplorerDirectory() {
                 return (
                   <li key={field.venue_key}>
                     <div className={`rounded-xl border bg-white px-3 py-2 shadow-sm ${active ? "border-gold" : "border-stone-200"}`}>
-                      <button type="button" onClick={() => setSelected(field.venue_key)} className="block w-full text-left">
-                        <span className="block text-sm font-semibold text-navy">{field.venue_name}</span>
-                        <span className="mt-0.5 block text-xs text-stone-500">{[field.city, field.state].filter(Boolean).join(", ")}</span>
+                      <div className="flex items-baseline justify-between gap-2">
+                        <button type="button" onClick={() => setSelected(field.venue_key)} className="min-w-0 flex-1 text-left">
+                          <span className="block truncate text-sm font-semibold text-navy">{field.venue_name}</span>
+                        </button>
+                        <Link
+                          href={`/locations/${encodeURIComponent(field.venue_key)}`}
+                          data-open-field={field.venue_key}
+                          className="shrink-0 text-xs font-medium text-navy underline-offset-4 hover:underline"
+                        >
+                          Open field
+                        </Link>
+                      </div>
+                      <button type="button" onClick={() => setSelected(field.venue_key)} className="mt-0.5 block w-full text-left">
+                        <span className="block text-xs text-stone-500">{[field.city, field.state].filter(Boolean).join(", ")}</span>
                         <span className="mt-1 block text-xs text-stone-600">
                           {field.overall == null || field.ratings_count === 0
                             ? "No ratings yet"
@@ -588,9 +613,6 @@ export function MapExplorerDirectory() {
                           </span>
                         ))}
                       </button>
-                      <Link href={`/locations/${encodeURIComponent(field.venue_key)}`} className="mt-1 inline-flex text-xs font-medium text-navy underline-offset-4 hover:underline">
-                        Open field
-                      </Link>
                     </div>
                   </li>
                 );

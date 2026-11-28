@@ -315,6 +315,7 @@ class WeekendMapTests(unittest.TestCase):
         self.assertFalse(played[0]["pin_missing"])
         self.assertEqual(played[0]["opponent_id"], rival_id)
         self.assertEqual(played[0]["opponent_club_name"], "Probe Weekend Rival")
+        self.assertEqual(played[0]["opponent_club_key"], str(RIVAL_ID))
         self.assertEqual(played[0]["note"]["surface"], "Turf")
         self.assertEqual(played[0]["note"]["parking"], 4.0)
         self.assertIn("Bring Shade", played[0]["note"]["line"])

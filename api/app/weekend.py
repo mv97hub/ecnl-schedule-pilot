@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.clubs import accumulate_records, club_detail
+from app.clubs import accumulate_records, club_detail, public_club_keys
 from app.favorites import read_favorites
 from app.locations import _listed_surface, _summarize, clean_venue_for_geocoding, make_venue_key
 from app.logos import club_logos
@@ -70,6 +70,7 @@ class WeekendGameOut(BaseModel):
     opponent_name: str
     opponent_logo_url: str | None = None
     opponent_club_name: str | None = None
+    opponent_club_key: str | None = None
     pin: WeekendPinOut | None = None
     pin_missing: bool
     note: WeekendNoteOut
@@ -298,8 +299,10 @@ def weekend_map(session: Session, user_id: int, today: date | None = None) -> We
                 opponent_teams.append(game.away_team)
             elif game.away_team_id == team_id:
                 opponent_teams.append(game.home_team)
-    logos = club_logos(session, [team for team in opponent_teams if team is not None])
-    club_ids = {team.club_id for team in opponent_teams if team is not None and team.club_id is not None}
+    rivals = [team for team in opponent_teams if team is not None]
+    logos = club_logos(session, rivals)
+    club_keys = public_club_keys(session, rivals)
+    club_ids = {team.club_id for team in rivals if team.club_id is not None}
     clubs = {club.id: club for club in session.scalars(select(Club).where(Club.id.in_(club_ids))).all()} if club_ids else {}
 
     packed: list[WeekendGameOut] = []
@@ -348,6 +351,7 @@ def weekend_map(session: Session, user_id: int, today: date | None = None) -> We
                     opponent_name=opponent.name,
                     opponent_logo_url=logos.get(opponent.id),
                     opponent_club_name=rival_club.name if rival_club is not None else None,
+                    opponent_club_key=club_keys.get(int(opponent.id)),
                     pin=pin,
                     pin_missing=pin_missing,
                     note=notes.get(key, WeekendNoteOut()),
