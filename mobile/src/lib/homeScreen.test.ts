@@ -189,11 +189,12 @@ test("the home slider defaults to three months and still reaches a later game", 
   assert.equal(sliderRangeEnd("2026-11-28", "2026-12-15"), "2027-02-28");
   assert.equal(sliderRangeEnd("2026-11-28", "2027-04-02"), "2027-04-02");
   const home = readFileSync(new URL("../components/SignedInHome.tsx", import.meta.url), "utf8");
-  const copy = readFileSync(new URL("./fieldFamily.ts", import.meta.url), "utf8");
+  const summary = readFileSync(new URL("../components/FieldFamilySummary.tsx", import.meta.url), "utf8");
   assert.match(home, /three months/);
   assert.doesNotMatch(home, /six weeks/);
   assert.match(home, /FieldFamilySummary/);
-  assert.match(copy, /No Family Tips Yet/);
+  assert.match(summary, /<TipCounts/);
+  assert.doesNotMatch(summary, /No Family Tips Yet/);
 });
 
 test("home team buttons are capped so two fit on one row", () => {

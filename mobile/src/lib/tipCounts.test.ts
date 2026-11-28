@@ -30,13 +30,20 @@ test("every category keeps a count, including zero", () => {
   );
 });
 
-test("home tiles keep every rating on one line and tip counts are icons only", () => {
+test("home tiles keep rating names whole and spread tip icons on one row", () => {
   const summary = readFileSync(new URL("../components/FieldFamilySummary.tsx", import.meta.url), "utf8");
   const counts = readFileSync(new URL("../components/TipCounts.tsx", import.meta.url), "utf8");
   const places = readFileSync(new URL("../app/(tabs)/places.tsx", import.meta.url), "utf8");
-  assert.match(summary, /flexWrap: "nowrap"/);
-  assert.match(summary, /<TipCounts/);
+  const names = readFileSync(new URL("./fieldFamily.ts", import.meta.url), "utf8");
+  assert.match(names, /SCORE_ROWS/);
+  assert.match(summary, /flexWrap: "wrap"/);
+  assert.match(summary, /flexShrink: 0/);
+  assert.doesNotMatch(summary, /numberOfLines|ScrollView/);
+  assert.match(summary, /<TipCounts[^>]*spread/);
+  assert.doesNotMatch(summary, /No Family Tips Yet/);
   assert.doesNotMatch(summary, /cutlery|coffee/);
+  assert.match(counts, /flexWrap: "nowrap"/);
+  assert.match(counts, /justifyContent: spread \? "space-between"/);
   assert.match(counts, /accessibilityLabel=\{`\$\{item\.count\} \$\{item\.label\}`\}/);
   assert.doesNotMatch(counts, />\{item\.label\}</);
   assert.doesNotMatch(places, /Hotels \$\{|Food \$\{|cutlery|coffee/);

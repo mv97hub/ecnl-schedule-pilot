@@ -12,7 +12,6 @@ import { GameLinks } from "@/components/GameLinks";
 import { Card, Chip, Crest, Hit, Loading, Notice, PreferencesButton } from "@/components/ui";
 import { fetchLocationDetail, fetchWeekend } from "@/lib/api";
 import { loadDeviceWeekend } from "@/lib/deviceWeekend";
-import { placePath } from "@/lib/finishSignIn";
 import { homeWindowEnd, sliderRangeEnd } from "@/lib/homeScreen";
 import {
   buildOpponents,
@@ -268,7 +267,6 @@ export function SignedInHome({ token }: { token: string | null }) {
                 {stops.length === 0 ? <Text style={{ color: colors.secondary }}>No games in this window.</Text> : null}
                 {stops.map((stop) => {
                   const number = numbers.get(stop.id);
-                  const place = placePath({ venueKey: stop.venueKey, venueName: stop.complex, city: stop.city, state: stop.state }) as Href;
                   const lookup = details.get(fieldId(stop) ?? "");
                   return (
                     <View
@@ -315,7 +313,6 @@ export function SignedInHome({ token }: { token: string | null }) {
                         <FieldFamilySummary
                           detail={lookup?.data ?? null}
                           pending={Boolean(lookup?.isPending)}
-                          onEmpty={() => router.push(place)}
                         />
                         {!stop.pin && stop.pinMissing ? <Text style={{ color: colors.secondary, marginTop: 8 }}>Map pin not stored</Text> : null}
                       </Card>

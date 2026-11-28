@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { FAMILY_TIP_EMPTY, familyTile } from "./fieldFamily.ts";
+import { familyTile } from "./fieldFamily.ts";
 
 const scores = {
   ratings_count: 2,
@@ -13,22 +13,40 @@ const scores = {
   recommendations: [{ category: "HOTEL" }, { category: "HOTEL" }, { category: "SIDELINE_TIP" }],
 };
 
-test("a field with no ratings and no tips is the empty state", () => {
-  assert.equal(FAMILY_TIP_EMPTY, "No Family Tips Yet");
+const zeroTips = [
+  ["Hotels", 0],
+  ["Restaurants", 0],
+  ["Parking", 0],
+  ["Hangouts", 0],
+  ["Activities", 0],
+];
+
+test("a field with no ratings and no tips still shows the rating row and zero counts", () => {
+  const tile = familyTile({ ...scores, ratings_count: 0, recommendations: [] });
+  assert.equal(tile.kind, "summary");
+  assert.equal(tile.ratings.length, 5);
   assert.deepEqual(
-    familyTile({ ...scores, ratings_count: 0, recommendations: [] }),
-    { kind: "empty" },
+    tile.tips.map((item) => [item.label, item.count]),
+    zeroTips,
   );
-  assert.equal(familyTile(null).kind, "empty");
+  const missing = familyTile(null);
+  assert.equal(missing.kind, "summary");
+  assert.deepEqual(
+    missing.ratings.map((item) => item.value),
+    [null, null, null, null, null],
+  );
+  assert.deepEqual(
+    missing.tips.map((item) => [item.label, item.count]),
+    zeroTips,
+  );
 });
 
-test("ratings stay on one row and tip types keep a count", () => {
+test("ratings use the full score names and tip types keep a count", () => {
   const tile = familyTile(scores);
   assert.equal(tile.kind, "summary");
-  if (tile.kind !== "summary" || tile.tips == null) return;
   assert.deepEqual(
     tile.ratings.map((item) => item.label),
-    ["Field quality", "Referees", "Parent vibe", "Parking", "Amenities"],
+    ["Field quality", "Referees", "Parent and sideline vibe", "Parking and walkability", "Amenities"],
   );
   assert.equal(tile.ratings.find((item) => item.key === "parent_vibe")?.value, null);
   assert.deepEqual(
@@ -43,10 +61,12 @@ test("ratings stay on one row and tip types keep a count", () => {
   );
 });
 
-test("ratings without tips keep the rating row and leave the tip counts empty", () => {
+test("ratings without tips keep the rating row and show zero for each tip type", () => {
   const tile = familyTile({ ...scores, recommendations: [] });
   assert.equal(tile.kind, "summary");
-  if (tile.kind !== "summary") return;
   assert.equal(tile.ratings.length, 5);
-  assert.equal(tile.tips, null);
+  assert.deepEqual(
+    tile.tips.map((item) => [item.label, item.count]),
+    zeroTips,
+  );
 });
