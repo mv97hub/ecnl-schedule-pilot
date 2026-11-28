@@ -443,7 +443,14 @@ export type ClubLocations = {
   tips: ClubLocationTip[];
 };
 
+export type LocationClub = {
+  id: number | string;
+  name: string;
+  logo_url: string | null;
+};
+
 export type LocationDetail = LocationCard & {
+  club?: LocationClub | null;
   my_rating: MyRating | null;
   recommendations: LocationTip[];
   upcoming: LocationGame[];

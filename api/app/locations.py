@@ -25,14 +25,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.auth import author_for, bearer_token, has_current_terms, require_admin, require_bearer, require_user, user_from_token
-from app.clubs import club_location_source
+from app.clubs import _logo, club_location_source
 from app.database import get_session
 from app.ingestion.normalizer import split_venue
 from app.models import (
     AppUser,
+    Club,
     ContentFlag,
     LocationWriteEvent,
     ScheduleGame,
+    ScheduleTeam,
     VenueFieldPoint,
     VenueRating,
     VenueRecommendation,
@@ -476,7 +478,14 @@ class ClubLocationsOut(BaseModel):
     tips: list[ClubTipOut]
 
 
+class LocationClubOut(BaseModel):
+    id: int | str
+    name: str
+    logo_url: str | None = None
+
+
 class LocationDetailOut(LocationCard):
+    club: LocationClubOut | None = None
     my_rating: RatingMine | None
     recommendations: list[RecommendationOut]
     upcoming: list[LocationGameOut]
@@ -563,6 +572,7 @@ class ClubMapOut(BaseModel):
     club_id: int | str
     club_name: str
     fields: list[MapFieldOut] = []
+    tips: list[MapTipOut] = []
 
 
 class PlaceSuggestionsOut(BaseModel):
@@ -870,6 +880,32 @@ def list_club_locations(
     )
 
 
+def _field_club(session: Session, game_ids: list[int], preferred: str | None) -> LocationClubOut | None:
+    """The club a family opened, when that club plays here. Otherwise the home club with the most games."""
+
+    preferred_key = (preferred or "").strip()
+    if preferred_key and game_ids:
+        source = club_location_source(session, preferred_key)
+        played_here = {game.id for game in source.games} if source is not None else set()
+        if source is not None and played_here.intersection(game_ids):
+            return LocationClubOut(id=source.id, name=source.name, logo_url=source.logo_url)
+    if not game_ids:
+        return None
+    counted = session.execute(
+        select(ScheduleTeam.club_id, func.count())
+        .join(ScheduleGame, ScheduleGame.home_team_id == ScheduleTeam.id)
+        .where(ScheduleGame.id.in_(game_ids), ScheduleTeam.club_id.is_not(None))
+        .group_by(ScheduleTeam.club_id)
+        .order_by(func.count().desc(), ScheduleTeam.club_id.asc())
+    ).all()
+    if not counted or counted[0][0] is None:
+        return None
+    club = session.get(Club, int(counted[0][0]))
+    if club is None:
+        return None
+    return LocationClubOut(id=club.id, name=club.name, logo_url=_logo(club.logo_url))
+
+
 def _resolve_key(
     session: Session,
     venue_key: str | None,
@@ -898,6 +934,7 @@ def location_detail(
     home: str | None = Query(default=None, description="Saved profile home address, when the browser has one"),
     home_lat: float | None = None,
     home_lng: float | None = None,
+    club: str | None = Query(default=None, description="Club page this field was opened from"),
 ) -> LocationDetailOut:
     author_key = _reader_key(session, token, author_key)
     if category is not None and category not in CATEGORIES:
@@ -949,6 +986,7 @@ def location_detail(
     card = _card(bucket, ratings, len(tips) if category is None else _recommendation_counts(session).get(key, 0), origin_lat, origin_lng)
     return LocationDetailOut(
         **card.model_dump(),
+        club=_field_club(session, bucket.game_ids, club),
         my_rating=_mine(ratings, author_key),
         recommendations=[_recommendation_out(row, votes.get(row.id)) for row in tips],
         upcoming=upcoming,
@@ -1449,7 +1487,20 @@ def read_club_map(
     grouped = _buckets_from_rows(source.games, datetime.now(UTC), require_name=True)
     fields = [_resolve_map_field(session, bucket) for bucket in grouped.values()]
     fields.sort(key=lambda item: (item.venue_name.casefold(), item.city.casefold(), item.state, item.venue_key))
-    return ClubMapOut(club_id=source.id, club_name=source.name, fields=fields)
+    field_by_key = {item.venue_key: item for item in fields}
+    tips: list[MapTipOut] = []
+    if field_by_key:
+        rows = list(
+            session.scalars(
+                select(VenueRecommendation).where(
+                    VenueRecommendation.venue_key.in_(list(field_by_key)),
+                    VenueRecommendation.hidden_at.is_(None),
+                )
+            ).all()
+        )
+        tips = [_map_tip(row, field_by_key[row.venue_key]) for row in rows if row.venue_key in field_by_key]
+        tips.sort(key=lambda tip: (tip.category, tip.title.casefold(), tip.id))
+    return ClubMapOut(club_id=source.id, club_name=source.name, fields=fields, tips=tips)
 
 
 def _stored_latitude(value: object) -> float:

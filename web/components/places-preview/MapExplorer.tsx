@@ -1,18 +1,19 @@
 "use client";
 
-import { ChevronDown, LoaderCircle, Search, Star } from "lucide-react";
+import { Bed, ChevronDown, CircleParking, Coffee, LoaderCircle, Search, Star, Ticket, UtensilsCrossed, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 
 import { TermsCheckbox } from "@/components/CommentFields";
 import { ClubMark } from "@/components/ClubMark";
+import { sortTips } from "@/components/TipVotes";
 import { acceptTerms, fetchClubCatalog, fetchClubLocations, fetchClubMap, fetchFieldMap, fetchLocationDetail, postRating, voteRecommendation } from "@/lib/api";
 import type { MapFieldPoint, MapTipPoint } from "@/lib/api";
 import { signInHref, useAccount, type WebsiteAccount } from "@/lib/useAccount";
-import type { ClubListItem, ClubLocationTip, LocationAggregate, LocationCard, LocationDetail, LocationScores, LocationTip, MyRating, TipVote } from "@/lib/types";
+import type { ClubListItem, ClubLocationTip, LocationAggregate, LocationCard, LocationDetail, LocationScores, LocationTip, MyRating, TipCategory, TipVote } from "@/lib/types";
 
-import { FieldMap, type MapPin } from "./FieldMap";
+import { FieldMap, MapLegend, type MapPin } from "./FieldMap";
 import { PreviewBack, TipCard, scoreText } from "./bits";
 
 type ScoreKey = "field_quality" | "referees" | "parent_vibe" | "parking_access" | "amenities";
@@ -254,7 +255,7 @@ function FieldScorecard({
   }
 
   return (
-    <section className="mt-4 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm" aria-label="Scorecard">
+    <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm" aria-label="Scorecard">
       <h2 className="text-lg font-semibold text-navy">Scorecard</h2>
       <p className="mt-1 text-sm text-stone-500">
         {detail.overall == null || detail.ratings_count === 0
@@ -343,10 +344,10 @@ function summarizeTips(tips: ClubLocationTip[]): TipSummary {
 
 function ScoreLine({ scores }: { scores: LocationScores }) {
   return (
-    <div className="mt-1 flex items-center gap-x-3 overflow-x-auto text-xs text-stone-600">
+    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-600">
       {SCORE_CRITERIA.map((item) => (
-        <span key={item.key} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
-          <span>{item.short}</span>
+        <span key={item.key} className="inline-flex items-center gap-1 whitespace-nowrap">
+          <span>{item.key === "amenities" ? "Amenities" : item.short}</span>
           <span className="font-medium text-ink">{scoreText(scores[item.key])}</span>
           <Star className={`size-3 ${scores[item.key] == null ? "text-stone-300" : "fill-amber-400 text-amber-500"}`} />
         </span>
@@ -358,20 +359,27 @@ function ScoreLine({ scores }: { scores: LocationScores }) {
 function pinKind(category: string): MapPin["kind"] {
   if (category === "HOTEL") return "stay";
   if (category === "RESTAURANT") return "eat";
-  if (category === "ACTIVITY" || category === "COFFEE_GAP") return "do";
+  if (category === "COFFEE_GAP") return "hangout";
+  if (category === "ACTIVITY") return "activity";
+  if (category === "SIDELINE_TIP") return "parking";
   return "tip";
 }
 
-function byDistance(distance: Map<number, number | null>) {
-  return (a: { id: number }, b: { id: number }) => {
-    const left = distance.get(a.id);
-    const right = distance.get(b.id);
-    if (left == null && right == null) return 0;
-    if (left == null) return 1;
-    if (right == null) return -1;
-    return left - right;
-  };
-}
+const TIP_TYPES: { category: TipCategory; label: string; icon: LucideIcon }[] = [
+  { category: "HOTEL", label: "Hotels", icon: Bed },
+  { category: "RESTAURANT", label: "Restaurants", icon: UtensilsCrossed },
+  { category: "COFFEE_GAP", label: "Hangouts", icon: Coffee },
+  { category: "ACTIVITY", label: "Activities", icon: Ticket },
+  { category: "SIDELINE_TIP", label: "Sideline and parking", icon: CircleParking },
+];
+
+const TIP_GROUPS: { title: string; category: TipCategory }[] = [
+  { title: "Stay", category: "HOTEL" },
+  { title: "Restaurants", category: "RESTAURANT" },
+  { title: "Hangouts", category: "COFFEE_GAP" },
+  { title: "Activities", category: "ACTIVITY" },
+  { title: "Sideline and parking", category: "SIDELINE_TIP" },
+];
 
 function overallLine(overall: number | null, count: number): string {
   if (overall == null || count === 0) return "No ratings yet";
@@ -379,12 +387,28 @@ function overallLine(overall: number | null, count: number): string {
   return `${scoreText(overall)} overall · ${count} ${ratings}`;
 }
 
-function ClubScores({ scores }: { scores: LocationAggregate }) {
+function ClubScores({ scores, tips }: { scores: LocationAggregate; tips: ClubLocationTip[] }) {
   const keys = ["field_quality", "referees", "parent_vibe", "parking_access", "amenities"] as const;
+  const counts = new Map<string, number>();
+  for (const tip of tips) counts.set(tip.category, (counts.get(tip.category) ?? 0) + 1);
   return (
     <section data-aggregate className="mt-4 text-center" aria-label="Club Ratings">
       <h2 className="text-base font-semibold text-navy">Club Ratings</h2>
-      <p className="mt-1 text-sm text-stone-500">{overallLine(scores.overall, scores.ratings_count)}</p>
+      <div className="mt-1 flex flex-wrap items-center justify-center gap-x-6 gap-y-2">
+        <p className="text-sm text-stone-500">{overallLine(scores.overall, scores.ratings_count)}</p>
+        <ul className="flex flex-wrap items-center justify-center gap-3" aria-label="Family tip counts">
+          {TIP_TYPES.map((item) => {
+            const count = counts.get(item.category) ?? 0;
+            const Icon = item.icon;
+            return (
+              <li key={item.category} className="inline-flex items-center gap-1 text-sm font-medium text-navy" data-tip-count={item.category} aria-label={`${count} ${item.label}`}>
+                <Icon className="size-4 text-navy" aria-hidden="true" />
+                <span className="tabular-nums">{count}</span>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
       <div className="mt-3 flex flex-wrap items-start justify-center gap-x-8 gap-y-4">
         {keys.map((key) => {
           const item = SCORE_CRITERIA.find((row) => row.key === key);
@@ -407,6 +431,7 @@ function ClubScores({ scores }: { scores: LocationAggregate }) {
 export function MapExplorerDirectory() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const account = useAccount();
   const clubId = (searchParams.get("club") ?? "").trim();
   const [clubs, setClubs] = useState<ClubListItem[]>([]);
   const [clubQuery, setClubQuery] = useState("");
@@ -415,11 +440,13 @@ export function MapExplorerDirectory() {
   const [tips, setTips] = useState<ClubLocationTip[]>([]);
   const [aggregate, setAggregate] = useState<LocationAggregate | null>(null);
   const [points, setPoints] = useState<MapFieldPoint[]>([]);
+  const [tipPoints, setTipPoints] = useState<MapTipPoint[]>([]);
   const [pointsClub, setPointsClub] = useState("");
   const [clubName, setClubName] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [loadedClub, setLoadedClub] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [pendingVote, setPendingVote] = useState<number | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -461,11 +488,13 @@ export function MapExplorerDirectory() {
       .then((map) => {
         if (!active) return;
         setPoints(map.fields);
+        setTipPoints(map.tips ?? []);
         setPointsClub(clubId);
       })
       .catch(() => {
         if (!active) return;
         setPoints([]);
+        setTipPoints([]);
         setPointsClub(clubId);
       });
     return () => {
@@ -497,27 +526,48 @@ export function MapExplorerDirectory() {
   const visiblePins = useMemo<MapPin[]>(() => {
     if (!pinsReady) return [];
     const keys = new Set(visibleFields.map((field) => field.venue_key));
-    return points.flatMap((point) =>
+    const fieldPins = points.flatMap((point) =>
       point.latitude != null && point.longitude != null && keys.has(point.venue_key)
         ? [{ id: point.venue_key, latitude: point.latitude, longitude: point.longitude, label: point.venue_name, kind: "field" as const }]
         : [],
     );
-  }, [pinsReady, points, visibleFields]);
+    const savedPins = tipPoints.flatMap((tip) =>
+      tip.latitude != null && tip.longitude != null && keys.has(tip.venue_key)
+        ? [{ id: `tip-${tip.id}`, latitude: tip.latitude, longitude: tip.longitude, label: tip.title, kind: pinKind(tip.category) }]
+        : [],
+    );
+    return [...fieldPins, ...savedPins];
+  }, [pinsReady, points, tipPoints, visibleFields]);
+  const rankedTips = useMemo(() => (ready ? sortTips(tips) : []), [ready, tips]);
+  const returnHref = signInHref(clubId ? `/locations?club=${encodeURIComponent(clubId)}` : "/locations");
+
+  function openFamilyTip(event: MouseEvent<HTMLAnchorElement>) {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    event.preventDefault();
+    const params = new URLSearchParams({ club: clubId, draft: String(Date.now()) });
+    router.push(`/locations/tip?${params.toString()}`);
+  }
+
+  async function vote(id: number, choice: TipVote) {
+    setPendingVote(id);
+    try {
+      const updated = await voteRecommendation(id, choice);
+      setTips((current) => current.map((tip) => (tip.id === id ? { ...tip, ...updated, venue_name: tip.venue_name } : tip)));
+    } finally {
+      setPendingVote(null);
+    }
+  }
+
+  function hide(id: number) {
+    setTips((current) => current.filter((tip) => tip.id !== id));
+    setTipPoints((current) => current.filter((tip) => tip.id !== id));
+  }
 
   return (
     <div className="min-h-full bg-bone">
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
         <h1 className="text-3xl font-semibold tracking-tight text-navy">Places</h1>
         <p className="mt-1 max-w-2xl text-sm text-stone-500">Pick a club. Its fields are listed from the schedule right away. Saved pins fill in on the map. A pin is a saved lookup, not a verified location.</p>
-        <div className="mt-4">
-          <Link
-            href={clubId ? `/locations/tip?club=${encodeURIComponent(clubId)}` : "/locations/tip"}
-            data-add-family-tip
-            className="inline-flex rounded-full bg-gold px-3 py-1.5 text-sm font-medium text-navy"
-          >
-            Add a Family Tip
-          </Link>
-        </div>
         <div className="relative mt-4 max-w-sm">
           <button
             type="button"
@@ -573,7 +623,7 @@ export function MapExplorerDirectory() {
           </p>
         ) : null}
         {error ? <p className="mt-4 text-sm text-ink">{error}</p> : null}
-        {clubId && !loading && !error && aggregate ? <ClubScores scores={aggregate} /> : null}
+        {clubId && !loading && !error && aggregate ? <ClubScores scores={aggregate} tips={ready ? tips : []} /> : null}
         {clubId && !loading && !error ? (
           <div className="mt-4 grid items-start gap-4 lg:grid-cols-[28rem_minmax(0,1fr)]">
             <ul className="max-h-[32rem] space-y-2 overflow-y-auto">
@@ -589,7 +639,7 @@ export function MapExplorerDirectory() {
                           <span className="block truncate text-sm font-semibold text-navy">{field.venue_name}</span>
                         </button>
                         <Link
-                          href={`/locations/${encodeURIComponent(field.venue_key)}`}
+                          href={`/locations/${encodeURIComponent(field.venue_key)}?club=${encodeURIComponent(clubId)}`}
                           data-open-field={field.venue_key}
                           className="shrink-0 text-xs font-medium text-navy underline-offset-4 hover:underline"
                         >
@@ -619,21 +669,61 @@ export function MapExplorerDirectory() {
               })}
             </ul>
             <div>
+              <div className="mb-2 flex justify-end">
+                <Link
+                  href={`/locations/tip?club=${encodeURIComponent(clubId)}`}
+                  data-add-family-tip
+                  onClick={openFamilyTip}
+                  className="inline-flex rounded-full bg-gold px-3 py-1.5 text-sm font-medium text-navy"
+                >
+                  Add a Family Tip
+                </Link>
+              </div>
               <FieldMap pins={visiblePins} focusId={selected && visibleFields.some((field) => field.venue_key === selected) ? selected : undefined} className="h-[32rem]" />
+              <MapLegend />
               <p className="mt-2 text-xs text-stone-400">
                 {pinsReady ? "Map tiles © OpenStreetMap contributors. Saved pins are not verified locations." : "Field list is ready. Saved pins are loading onto the map."}
               </p>
             </div>
           </div>
         ) : null}
+        {clubId && !loading && !error && ready ? (
+          <section className="mt-8" aria-label="Family tips">
+            <h2 className="text-lg font-semibold text-navy">Family tips</h2>
+            {rankedTips.length === 0 ? (
+              <p className="mt-2 text-sm text-stone-500">No family tips for these fields yet.</p>
+            ) : (
+              <div className="mt-3 space-y-3">
+                {rankedTips.map((tip) => (
+                  <TipCard
+                    key={tip.id}
+                    tip={tip}
+                    kicker={
+                      <Link href={`/locations/${encodeURIComponent(tip.venue_key)}?club=${encodeURIComponent(clubId)}`} className="text-xs font-medium text-navy underline-offset-4 hover:underline">
+                        {tip.venue_name}
+                      </Link>
+                    }
+                    pending={pendingVote === tip.id || account === undefined}
+                    signInHref={account === null ? returnHref : null}
+                    showReport={account !== undefined}
+                    onVote={(choice) => void vote(tip.id, choice)}
+                    onHidden={() => hide(tip.id)}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+        ) : null}
       </main>
     </div>
   );
 }
 
-export function MapExplorerField({ venueKey }: { venueKey: string }) {
+export function MapExplorerField({ venueKey, clubId = "" }: { venueKey: string; clubId?: string }) {
+  const router = useRouter();
   const account = useAccount();
-  const returnHref = signInHref(`/locations/${encodeURIComponent(venueKey)}`);
+  const placesHref = clubId ? `/locations?club=${encodeURIComponent(clubId)}` : "/locations";
+  const returnHref = signInHref(`/locations/${encodeURIComponent(venueKey)}${clubId ? `?club=${encodeURIComponent(clubId)}` : ""}`);
   const [detail, setDetail] = useState<LocationDetail | null>(null);
   const [mapTips, setMapTips] = useState<MapTipPoint[]>([]);
   const [fieldPoint, setFieldPoint] = useState<MapFieldPoint | null>(null);
@@ -643,7 +733,7 @@ export function MapExplorerField({ venueKey }: { venueKey: string }) {
 
   useEffect(() => {
     let active = true;
-    Promise.all([fetchLocationDetail(venueKey, null), fetchFieldMap(venueKey).catch(() => null)])
+    Promise.all([fetchLocationDetail(venueKey, null, clubId || null), fetchFieldMap(venueKey).catch(() => null)])
       .then(([next, map]) => {
         if (!active) return;
         setDetail(next);
@@ -661,11 +751,14 @@ export function MapExplorerField({ venueKey }: { venueKey: string }) {
     return () => {
       active = false;
     };
-  }, [venueKey]);
+  }, [clubId, venueKey]);
 
   const distance = useMemo(() => new Map(mapTips.map((tip) => [tip.id, tip.distance_miles])), [mapTips]);
-  const stay = (detail?.recommendations ?? []).filter((tip) => tip.category === "HOTEL").sort(byDistance(distance));
-  const eat = (detail?.recommendations ?? []).filter((tip) => tip.category === "RESTAURANT").sort(byDistance(distance));
+  const ranked = sortTips(detail?.recommendations ?? []);
+  const groups = TIP_GROUPS.map((group) => ({
+    ...group,
+    tips: ranked.filter((tip) => tip.category === group.category),
+  })).filter((group) => group.tips.length > 0);
 
   const pins = useMemo<MapPin[]>(() => {
     const next: MapPin[] = [];
@@ -703,7 +796,7 @@ export function MapExplorerField({ venueKey }: { venueKey: string }) {
   return (
     <div className="min-h-full bg-bone">
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
-        <PreviewBack href="/locations" label="Places" />
+        <PreviewBack href={placesHref} label="Places" />
         {loading ? (
           <p className="mt-6 flex items-center gap-2 text-sm text-stone-500">
             <LoaderCircle className="size-4 animate-spin" />
@@ -713,6 +806,17 @@ export function MapExplorerField({ venueKey }: { venueKey: string }) {
         {error ? <p className="mt-4 text-sm text-ink">{error}</p> : null}
         {detail ? (
           <>
+            {detail.club ? (
+              <div className="mt-3 flex items-center gap-3" data-field-club={String(detail.club.id)}>
+                <ClubMark name={detail.club.name} src={detail.club.logo_url} />
+                <div>
+                  <p className="text-[10px] font-medium uppercase tracking-wide text-stone-400">Club</p>
+                  <Link href={`/locations?club=${encodeURIComponent(String(detail.club.id))}`} className="text-sm font-semibold text-navy underline-offset-4 hover:underline">
+                    {detail.club.name}
+                  </Link>
+                </div>
+              </div>
+            ) : null}
             <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h1 className="text-3xl font-semibold tracking-tight text-navy">{detail.venue_name}</h1>
@@ -725,46 +829,51 @@ export function MapExplorerField({ venueKey }: { venueKey: string }) {
                 <a href={detail.links.directions} target="_blank" rel="noopener noreferrer" className="rounded-full border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium text-ink">
                   Directions
                 </a>
-                <Link href={`/locations/${encodeURIComponent(detail.venue_key)}/tip`} className="rounded-full bg-gold px-3 py-1.5 text-sm font-medium text-navy">
+                <Link
+                  href={`/locations/${encodeURIComponent(detail.venue_key)}/tip${clubId ? `?club=${encodeURIComponent(clubId)}` : ""}`}
+                  onClick={(event) => {
+                    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                    event.preventDefault();
+                    const params = new URLSearchParams({ draft: String(Date.now()) });
+                    if (clubId) params.set("club", clubId);
+                    router.push(`/locations/${encodeURIComponent(detail.venue_key)}/tip?${params.toString()}`);
+                  }}
+                  className="rounded-full bg-gold px-3 py-1.5 text-sm font-medium text-navy"
+                >
                   Add a tip
                 </Link>
               </div>
             </div>
-            <FieldScorecard detail={detail} account={account} returnHref={returnHref} onDetail={setDetail} />
+            <div className="mt-4 grid items-start gap-4 lg:grid-cols-2">
+              <FieldScorecard detail={detail} account={account} returnHref={returnHref} onDetail={setDetail} />
+              <section aria-label="Available tips">
+                <h2 className="text-lg font-semibold text-navy">Available tips</h2>
+                {groups.length === 0 ? (
+                  <p className="mt-2 text-sm text-stone-500">No tips for this field yet.</p>
+                ) : (
+                  <div className="mt-3 space-y-5">
+                    {groups.map((group) => (
+                      <Rail
+                        key={group.category}
+                        title={group.title}
+                        tips={group.tips}
+                        distance={distance}
+                        account={account}
+                        returnHref={returnHref}
+                        pendingVote={pendingVote}
+                        onVote={vote}
+                        onHidden={hide}
+                        empty=""
+                      />
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
             <div className="mt-4">
               {pins.length > 0 ? <FieldMap pins={pins} focusId="field" className="h-96" /> : <p className="rounded-2xl border border-stone-200 bg-white p-4 text-sm text-stone-500">No map point for this field yet.</p>}
-              <ul className="mt-2 flex flex-wrap gap-3 text-xs text-stone-500">
-                <li>Field</li>
-                <li>Stay</li>
-                <li>Eat, including cafes</li>
-                <li>Things to do</li>
-              </ul>
+              <MapLegend />
             </div>
-            <div className="mt-6 grid gap-4 lg:grid-cols-2">
-              <Rail title="Stay" tips={stay} distance={distance} account={account} returnHref={returnHref} pendingVote={pendingVote} onVote={vote} onHidden={hide} empty="No hotels yet." />
-              <Rail title="Eat" tips={eat} distance={distance} account={account} returnHref={returnHref} pendingVote={pendingVote} onVote={vote} onHidden={hide} empty="No restaurants or cafes yet." />
-            </div>
-            <section className="mt-6">
-              <h2 className="text-lg font-semibold text-navy">Tips</h2>
-              {detail.recommendations.length === 0 ? (
-                <p className="mt-2 text-sm text-stone-500">No tips for this field yet.</p>
-              ) : (
-                <div className="mt-3 space-y-3">
-                  {detail.recommendations.map((tip) => (
-                    <TipCard
-                      key={tip.id}
-                      tip={tip}
-                      distance={distance.get(tip.id)}
-                      pending={pendingVote === tip.id || account === undefined}
-                      signInHref={account === null ? returnHref : null}
-                      showReport={account !== undefined}
-                      onVote={(choice) => void vote(tip.id, choice)}
-                      onHidden={() => hide(tip.id)}
-                    />
-                  ))}
-                </div>
-              )}
-            </section>
           </>
         ) : null}
       </main>

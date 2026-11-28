@@ -10,17 +10,70 @@ export type MapPin = {
   latitude: number;
   longitude: number;
   label: string;
-  kind: "field" | "stay" | "eat" | "do" | "tip" | "draft";
+  kind: "field" | "stay" | "eat" | "hangout" | "activity" | "parking" | "tip" | "draft";
 };
 
 const COLOR: Record<MapPin["kind"], string> = {
   field: "#14284B",
   stay: "#C4A35A",
   eat: "#3F6F54",
-  do: "#3D5A80",
+  hangout: "#8B5E3C",
+  activity: "#3D5A80",
+  parking: "#57534E",
   tip: "#78716C",
   draft: "#B45309",
 };
+
+const LABEL: Record<MapPin["kind"], string> = {
+  field: "Field",
+  stay: "Stay",
+  eat: "Restaurant",
+  hangout: "Hangout",
+  activity: "Activity",
+  parking: "Sideline and parking",
+  tip: "Tip",
+  draft: "This tip",
+};
+
+/** White glyphs, 12px, drawn for a colored map dot. */
+const GLYPH: Record<MapPin["kind"], string> = {
+  field:
+    '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="1"/><path d="M12 5v14M3 12h18"/></svg>',
+  stay:
+    '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 20v-8a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v8"/><path d="M4 10V6a2 2 0 0 1 2-2h5a2 2 0 0 1 2 2v4"/><path d="M2 18h20"/></svg>',
+  eat:
+    '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3v7a2 2 0 0 0 4 0V3"/><path d="M6 3v18"/><path d="M16 3c2 3 3 5 3 8v10"/><path d="M16 11h3"/></svg>',
+  hangout:
+    '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8h12v5a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4V8z"/><path d="M8 8V6a2 2 0 0 1 2-2h1"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>',
+  activity:
+    '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/></svg>',
+  parking:
+    '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 21V3h6a5 5 0 0 1 0 10H7"/></svg>',
+  tip:
+    '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6 7-11a7 7 0 1 0-14 0c0 5 7 11 7 11z"/><circle cx="12" cy="10" r="2"/></svg>',
+  draft:
+    '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+};
+
+export const SAVED_PIN_KINDS: MapPin["kind"][] = ["field", "stay", "eat", "hangout", "activity", "parking"];
+
+export function pinMarkup(kind: MapPin["kind"], size = 22): string {
+  const color = COLOR[kind];
+  return `<span data-pin="${kind}" style="display:flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;border-radius:9999px;background:${color};border:2px solid #fff;box-shadow:0 1px 2px rgba(20,40,75,.35)">${GLYPH[kind]}</span>`;
+}
+
+export function MapLegend({ kinds = SAVED_PIN_KINDS }: { kinds?: MapPin["kind"][] }) {
+  return (
+    <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-stone-500" aria-label="Map key">
+      {kinds.map((kind) => (
+        <li key={kind} className="inline-flex items-center gap-1.5">
+          <span className="inline-flex" aria-hidden="true" dangerouslySetInnerHTML={{ __html: pinMarkup(kind, 16) }} />
+          {LABEL[kind]}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export function FieldMap({
   pins,
@@ -70,13 +123,12 @@ export function FieldMap({
       const L = leaflet.default;
       layer.clearLayers();
       for (const pin of pins) {
-        const color = COLOR[pin.kind];
         const marker = L.marker([pin.latitude, pin.longitude], {
           icon: L.divIcon({
             className: "",
-            html: `<span style="display:block;width:16px;height:16px;border-radius:9999px;background:${color};border:2px solid #fff;box-shadow:0 0 0 1px ${color}"></span>`,
-            iconSize: [16, 16],
-            iconAnchor: [8, 8],
+            html: pinMarkup(pin.kind),
+            iconSize: [22, 22],
+            iconAnchor: [11, 11],
           }),
           zIndexOffset: pin.kind === "draft" || pin.kind === "field" ? 500 : 0,
         });
