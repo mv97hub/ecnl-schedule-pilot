@@ -17,7 +17,7 @@ from sqlmodel import SQLModel
 from app.database import engine
 from app.locations import make_venue_key
 from app.main import app
-from app.models import Base, LocationWriteEvent, VenueRating
+from app.models import Base, LocationWriteEvent, VenueRating, VenueRecommendation
 
 SECRET = "probe-history-secret"
 VENUE = "Probe History Park"
@@ -221,9 +221,16 @@ class HistoryTests(unittest.TestCase):
                 kept = session.scalar(
                     select(func.count()).select_from(LocationWriteEvent).where(LocationWriteEvent.email == "writer@probe-history.test")
                 )
-                gone = session.scalar(select(func.count()).select_from(VenueRating).where(VenueRating.venue_name == VENUE))
+                kept_rating = session.scalar(select(func.count()).select_from(VenueRating).where(VenueRating.venue_name == VENUE))
+                kept_tip = session.scalar(select(VenueRecommendation).where(VenueRecommendation.title == "Probe History Inn"))
+                tip_author = None if kept_tip is None else kept_tip.author_name
+                tip_user = None if kept_tip is None else kept_tip.user_id
+                tip_text = None if kept_tip is None else kept_tip.review_text
             self.assertEqual(kept, 6)
-            self.assertEqual(gone, 0)
+            self.assertEqual(kept_rating, 1)
+            self.assertEqual(tip_author, "ECNL Family")
+            self.assertIsNone(tip_user)
+            self.assertEqual(tip_text, "Across the street.")
             still = client.get("/admin/history", params={"email": "writer@probe-history.test"}, headers=admin)
             self.assertEqual(still.status_code, 200, still.text)
             self.assertEqual(still.json()[0]["email"], "writer@probe-history.test")
