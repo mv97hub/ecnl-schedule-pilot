@@ -27,7 +27,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.auth import author_for, bearer_token, has_current_terms, require_admin, require_bearer, require_user, user_from_token
-from app.clubs import _logo, club_location_source
+from app.clubs import club_location_source
+from app.logos import published_logo_urls
 from app.database import get_session
 from app.ingestion.normalizer import split_venue
 from app.models import (
@@ -906,7 +907,7 @@ def _field_club(session: Session, game_ids: list[int], preferred: str | None) ->
     club = session.get(Club, int(counted[0][0]))
     if club is None:
         return None
-    return LocationClubOut(id=club.id, name=club.name, logo_url=_logo(club.logo_url))
+    return LocationClubOut(id=club.id, name=club.name, logo_url=published_logo_urls(session, [club.id]).get(club.id))
 
 
 def _resolve_key(

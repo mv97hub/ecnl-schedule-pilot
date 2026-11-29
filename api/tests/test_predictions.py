@@ -209,7 +209,7 @@ class PredictedStandingsApiTests(unittest.TestCase):
         self.assertEqual(alpha["projected_wins"], 2)
         self.assertEqual(alpha["projected_draws"], 0)
         self.assertEqual(alpha["projected_losses"], 1)
-        self.assertEqual(alpha["logo_url"], "https://example.com/probe-pred.png")
+        self.assertIsNone(alpha["logo_url"])
         self.assertEqual(heavy["points"], 13)
         self.assertEqual(heavy["games_played"], 5)
         self.assertEqual(heavy["predicted_points"], 13.0)

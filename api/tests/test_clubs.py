@@ -539,7 +539,7 @@ class ClubRouteTests(unittest.TestCase):
         body = detail.json()
         self.assertEqual(body["id"], CLUB_ID)
         self.assertEqual(body["name"], "Probe Club Page FC")
-        self.assertEqual(body["logo_url"], "https://example.com/probe-club.png")
+        self.assertIsNone(body["logo_url"])
         self.assertEqual(body["team_count"], 7)
         self.assertEqual(
             body["summary"],
@@ -705,7 +705,7 @@ class ClubRouteTests(unittest.TestCase):
         self.assertEqual((by_name["Probe Club Page North"]["id"], by_name["Probe Club Page North"]["team_count"]), (north_slug, 2))
         self.assertEqual((by_name["Probe Club Page South"]["id"], by_name["Probe Club Page South"]["team_count"]), (south_slug, 1))
         self.assertEqual(north_only.json()[0]["id"], north_slug)
-        self.assertEqual(north_only.json()[0]["logo_url"], "https://example.com/probe-split.png")
+        self.assertIsNone(north_only.json()[0]["logo_url"])
         self.assertEqual([(row["id"], row["name"], row["team_count"]) for row in ages.json()], [(ages_id, "Probe Club Page Ages", 2)])
         self.assertEqual(
             [(row["id"], row["name"], row["team_count"]) for row in tones.json()],
@@ -721,7 +721,7 @@ class ClubRouteTests(unittest.TestCase):
         north_body = north_page.json()
         self.assertEqual(north_body["id"], north_slug)
         self.assertEqual(north_body["name"], "Probe Club Page North")
-        self.assertEqual(north_body["logo_url"], "https://example.com/probe-split.png")
+        self.assertIsNone(north_body["logo_url"])
         self.assertEqual({squad["id"] for squad in north_body["squads"]}, north_ids)
         self.assertEqual(north_body["record"], {"wins": 2, "losses": 0, "draws": 0, "goal_diff": 3})
         self.assertEqual([venue["venue_name"] for venue in north_body["venues"]], ["North Park"])
@@ -739,7 +739,7 @@ class ClubRouteTests(unittest.TestCase):
         self.assertEqual(black_page.status_code, 200)
         black_body = black_page.json()
         self.assertEqual(black_body["name"], "Probe Club Page Tone Black")
-        self.assertEqual(black_body["logo_url"], "https://example.com/probe-tone.png")
+        self.assertIsNone(black_body["logo_url"])
         self.assertEqual({squad["id"] for squad in black_body["squads"]}, black_ids)
         self.assertEqual(sorted(squad["name"] for squad in black_body["squads"]), ["Probe Club Page Tone BLACK", "Probe Club Page Tone Black"])
 

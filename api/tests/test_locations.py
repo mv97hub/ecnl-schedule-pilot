@@ -561,7 +561,7 @@ class LocationGuideTests(unittest.TestCase):
             detail = client.get("/locations/detail", params={"venue_key": davis_card["venue_key"]})
             self.assertEqual(detail.status_code, 200, detail.text)
             self.assertEqual(detail.json()["club"]["name"], "Probe Location FC")
-            self.assertEqual(detail.json()["club"]["logo_url"], "https://example.com/probe-location.png")
+            self.assertIsNone(detail.json()["club"]["logo_url"])
             self.assertEqual(detail.json()["club"]["id"], 8803301)
             rival_view = client.get(
                 "/locations/detail",

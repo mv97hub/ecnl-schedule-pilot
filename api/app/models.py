@@ -4,7 +4,7 @@ from datetime import date as DateValue
 from datetime import UTC, datetime
 from datetime import time as TimeValue
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlmodel import Field, SQLModel
 
@@ -206,6 +206,19 @@ class Club(Base):
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     parent_club_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     logo_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ClubLogo(Base):
+    """Crest bytes copied from the club feed. `club.logo_url` stays the source string."""
+
+    __tablename__ = "club_logo"
+
+    club_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    source_url: Mapped[str] = mapped_column(Text, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    image_bytes: Mapped[bytes] = mapped_column("bytes", LargeBinary, nullable=False)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class TeamEvent(Base):

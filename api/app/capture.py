@@ -36,6 +36,7 @@ from app.models import (
     WildcardCutoff,
 )
 from app.database import engine
+from app.logos import copy_club_logos
 from app.refresh import RefreshCounts, ensure_refresh_tables
 from load_league import API, LEAGUES, SEASON, SKIP_EVENT_IDS, age_group, get_json
 
@@ -404,7 +405,11 @@ def _upsert_team_event(session: Session, flight: dict, team_row: dict, team_id: 
 
 
 def pull_reference() -> RefreshCounts:
-    """Monthly clubs, squad hierarchy, and directories. Does not write scores."""
+    """Monthly clubs, squad hierarchy, and directories. Does not write scores.
+
+    Crest bytes are copied after the club rows commit. A failed download keeps
+    the previous file. Player photos are not copied.
+    """
 
     ensure_refresh_tables()
     clubs_written = events_written = 0
@@ -450,6 +455,7 @@ def pull_reference() -> RefreshCounts:
                     events_written += 1
         _store_directories(session)
         session.commit()
+    copy_club_logos()
     return RefreshCounts(teams=clubs_written, games=events_written, scores=0)
 
 

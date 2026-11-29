@@ -198,6 +198,7 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual([row["team_name"] for row in standings], ["ProbeCaptureBoy"])
         self.assertNotIn("gender", standings[0])
         self.assertNotIn("capped_goal_diff", standings[0])
+        self.assertNotIn("logo_url", standings[0])
         self.assertEqual(schedule.status_code, 200)
         self.assertEqual(schedule.json()["games"], [])
         self.assertEqual(missing.status_code, 404)
