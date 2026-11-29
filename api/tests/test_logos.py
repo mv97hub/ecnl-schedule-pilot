@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import sys
 import unittest
+from http.client import HTTPConnection, InvalidURL
 from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -13,7 +16,7 @@ from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from app.database import engine
-from app.logos import PLACEHOLDER_LOGO, sync_club_logos
+from app.logos import PLACEHOLDER_LOGO, fetch_logo_bytes, sync_club_logos
 from app.main import app
 from app.models import Base, Club, ClubLogo, ScheduleTeam
 
@@ -31,6 +34,12 @@ CHANGED_CLUB = 910001432
 OTHER_CLUB = 910001433
 FILED_CLUB = 910001451
 MISSING_CLUB = 910001452
+ARL_CLUB = 910001461
+NEXT_CLUB = 910001462
+ARL_LOGO = (
+    "https://s3.amazonaws.com/images.totalglobalsports.com/PlayerForm/"
+    "Thomas_Griffin_bee0acf7e2a84c378d3d08368546c844_ARL LOGO.png"
+)
 CLUB_IDS = (
     PNG_CLUB,
     JPEG_CLUB,
@@ -45,6 +54,8 @@ CLUB_IDS = (
     OTHER_CLUB,
     FILED_CLUB,
     MISSING_CLUB,
+    ARL_CLUB,
+    NEXT_CLUB,
 )
 
 
@@ -317,6 +328,61 @@ class LogoCopyTests(unittest.TestCase):
         with Session(engine) as session:
             self.assertEqual(session.get(Club, filed_id).logo_url, source)
             self.assertEqual(session.get(Club, missing_id).logo_url, source)
+
+    def test_arl_logo_filename_with_a_space_is_percent_encoded(self) -> None:
+        """The production failure was a space in this PlayerForm filename."""
+
+        raw_path = urlsplit(ARL_LOGO).path
+        connection = HTTPConnection("s3.amazonaws.com")
+        with self.assertRaises(InvalidURL):
+            connection._validate_path(raw_path)
+
+        requested: list[str] = []
+
+        class _Body:
+            def read(self, _size: int) -> bytes:
+                return _png()
+
+            def __enter__(self) -> "_Body":
+                return self
+
+            def __exit__(self, *_args: object) -> bool:
+                return False
+
+        def urlopen(request: object, timeout: int = 20) -> _Body:
+            requested.append(str(getattr(request, "selector")))
+            return _Body()
+
+        with patch("app.logos.urllib.request.urlopen", urlopen):
+            body = fetch_logo_bytes(ARL_LOGO)
+
+        self.assertEqual(body, _png())
+        self.assertEqual(len(requested), 1)
+        self.assertNotIn(" ", requested[0])
+        self.assertIn("Thomas_Griffin_bee0acf7e2a84c378d3d08368546c844_ARL%20LOGO.png", requested[0])
+        connection._validate_path(requested[0])
+
+        def fetch(url: str) -> bytes | None:
+            if url == ARL_LOGO:
+                raise InvalidURL(
+                    "URL can't contain control characters. "
+                    "'/images.totalglobalsports.com/PlayerForm/"
+                    "Thomas_Griffin_bee0acf7e2a84c378d3d08368546c844_ARL LOGO.png' "
+                    "(found at least ' ')"
+                )
+            return _png()
+
+        with Session(engine) as session:
+            self._club(session, ARL_CLUB, ARL_LOGO, name="Probe Logo ARL")
+            self._club(session, NEXT_CLUB, _url("next.png"), name="Probe Logo Next")
+            session.commit()
+        with Session(engine) as session:
+            sync_club_logos(session, [self._stored_club(ARL_CLUB), self._stored_club(NEXT_CLUB)], fetch=fetch)
+            session.commit()
+        self.assertIsNone(self._stored(ARL_CLUB))
+        stored = self._require(NEXT_CLUB)
+        self.assertEqual(stored.source_url, _url("next.png"))
+        self.assertEqual(bytes(stored.image_bytes), _png())
 
     def _stored_club(self, club_id: int) -> Club:
         with Session(engine) as session:
