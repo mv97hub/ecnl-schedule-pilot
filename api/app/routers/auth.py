@@ -54,6 +54,7 @@ class UserOut(BaseModel):
 class SessionOut(BaseModel):
     token: str
     user: UserOut
+    created: bool
 
 
 class ProviderIn(BaseModel):
@@ -150,7 +151,7 @@ def create_session(
 
     if body.terms_version is not None and body.terms_version != TERMS_VERSION:
         raise HTTPException(status_code=400, detail="Terms version is not current")
-    user, raw = open_identity(
+    user, raw, created = open_identity(
         session,
         provider=body.provider,
         subject=body.subject,
@@ -160,7 +161,7 @@ def create_session(
         client=body.client,
         accept_terms=body.terms_version == TERMS_VERSION,
     )
-    return SessionOut(token=raw, user=_user_out(session, user))
+    return SessionOut(token=raw, user=_user_out(session, user), created=created)
 
 
 @router.post("/auth/terms")
@@ -207,7 +208,7 @@ def create_provider_session(
             raise HTTPException(status_code=503, detail="Sign-in could not be verified") from None
         raise HTTPException(status_code=401, detail="Sign-in could not be verified") from None
     name = verified.display_name or _optional_name(body.display_name)
-    user, raw = open_identity(
+    user, raw, created = open_identity(
         session,
         provider=body.provider,
         subject=verified.subject,
@@ -216,7 +217,7 @@ def create_provider_session(
         display_name=name,
         client=client,
     )
-    return SessionOut(token=raw, user=_user_out(session, user))
+    return SessionOut(token=raw, user=_user_out(session, user), created=created)
 
 
 @router.get("/auth/me")

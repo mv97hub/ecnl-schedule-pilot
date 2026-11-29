@@ -4,6 +4,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { appleClientSecret, readAppleIdentity } from "@/lib/appleJwt";
 import { TERMS_VERSION } from "@/lib/api";
+import { destinationAfterSignIn } from "@/lib/accountSetup";
 import {
   APPLE_REDIRECT,
   GOOGLE_REDIRECT,
@@ -119,7 +120,7 @@ export function signInError(message: string): NextResponse {
   return response;
 }
 
-async function openSession(identity: ProviderIdentity, termsVersion: string): Promise<{ token: string }> {
+async function openSession(identity: ProviderIdentity, termsVersion: string): Promise<{ token: string; created: boolean }> {
   const secret = process.env.AUTH_INTERNAL_SECRET?.trim();
   if (!secret) throw new Error("AUTH_INTERNAL_SECRET is not set");
   const response = await fetch(`${await apiOrigin()}/auth/session`, {
@@ -140,12 +141,12 @@ async function openSession(identity: ProviderIdentity, termsVersion: string): Pr
     }),
     cache: "no-store",
   });
-  const body = (await response.json().catch(() => ({}))) as { detail?: unknown; token?: unknown };
+  const body = (await response.json().catch(() => ({}))) as { detail?: unknown; token?: unknown; created?: unknown };
   if (!response.ok || typeof body.token !== "string" || !body.token) {
     const detail = typeof body.detail === "string" ? body.detail : "Sign-in could not open a session";
     throw new Error(detail);
   }
-  return { token: body.token };
+  return { token: body.token, created: body.created === true };
 }
 
 export async function finishProvider(request: NextRequest, identity: ProviderIdentity, returnedState: string | null): Promise<Response> {
@@ -160,7 +161,7 @@ export async function finishProvider(request: NextRequest, identity: ProviderIde
   }
   try {
     const opened = await openSession(identity, packed.termsVersion);
-    const response = NextResponse.redirect(publicUrl(packed.next), 303);
+    const response = NextResponse.redirect(publicUrl(destinationAfterSignIn(opened.created, packed.next)), 303);
     response.cookies.set(SESSION_COOKIE, opened.token, sessionCookie);
     response.cookies.set(STATE_COOKIE, "", clearStateCookie);
     return response;

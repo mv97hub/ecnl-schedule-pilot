@@ -1,7 +1,10 @@
 "use client";
 
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { isAccountSetup } from "@/lib/accountSetup";
 import { clearAccountHomeAddress, fetchAccountHomeAddress, saveAccountHomeAddress, type AccountHomeAddress } from "@/lib/api";
 import { formatHomeAddress, US_STATES } from "@/lib/homeAddress";
 
@@ -37,6 +40,8 @@ function toAccount(draft: Draft): AccountHomeAddress {
 }
 
 export function HomeAddressForm() {
+  const router = useRouter();
+  const setup = isAccountSetup(useSearchParams().get("setup"));
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [saved, setSaved] = useState<AccountHomeAddress | null>(null);
   const [editing, setEditing] = useState(true);
@@ -87,6 +92,7 @@ export function HomeAddressForm() {
       setSaved(address);
       setDraft(draftFrom(address));
       setEditing(false);
+      if (setup) router.push("/");
     } catch (err: unknown) {
       setFormError(err instanceof Error ? err.message : "Could not save the home address.");
     } finally {
@@ -125,7 +131,9 @@ export function HomeAddressForm() {
   return (
     <div className="max-w-xl">
       <h2 className="text-lg font-semibold text-navy">Home address</h2>
-      <p className="mt-1 text-sm text-stone-500">Saved on this account. It is not shown on public pages.</p>
+      <p className="mt-1 text-sm text-stone-500">
+        {setup ? "This comes after favorite teams. It is saved on this account and is not public." : "Saved on this account. It is not shown on public pages."}
+      </p>
       {formError ? <p className="mt-3 text-sm text-ink">{formError}</p> : null}
       {!editing && saved ? (
         <section className="mt-4 rounded-2xl border border-stone-200 bg-white px-4 py-4 shadow-sm" aria-label="Saved home address">
@@ -142,6 +150,11 @@ export function HomeAddressForm() {
             >
               Clear
             </button>
+            {setup ? (
+              <Link href="/" className="rounded-full border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium text-ink">
+                Continue
+              </Link>
+            ) : null}
           </div>
         </section>
       ) : (
@@ -191,9 +204,16 @@ export function HomeAddressForm() {
             />
           </label>
           {errors.postalCode ? <p className="text-sm text-ink">{errors.postalCode}</p> : null}
-          <button type="submit" disabled={saving} className="rounded-full bg-gold px-3 py-1.5 text-sm font-medium text-navy disabled:opacity-60">
-            {saving ? "Saving" : "Save address"}
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="submit" disabled={saving} className="rounded-full bg-gold px-3 py-1.5 text-sm font-medium text-navy disabled:opacity-60">
+              {saving ? "Saving" : "Save address"}
+            </button>
+            {setup ? (
+              <Link href="/" className="text-sm font-medium text-navy underline underline-offset-4">
+                Not now
+              </Link>
+            ) : null}
+          </div>
         </form>
       )}
     </div>

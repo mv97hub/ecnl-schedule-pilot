@@ -37,8 +37,8 @@ function AppHeaderPath() {
 function AppHeaderBar({ path, query, view = null, scheduleBoard = false }: { path: string; query: string; view?: string | null; scheduleBoard?: boolean }) {
   const account = useAccount();
   const accountLabel = account === undefined ? null : account ? account.display_name.trim() || "Account" : "Sign in";
-  const home = path === "/" && !scheduleBoard && account != null;
-  const schedules = path === "/" && (scheduleBoard || account === null);
+  const home = path === "/" && !scheduleBoard;
+  const schedules = path === "/" && scheduleBoard;
   const clubs = path.startsWith("/clubs");
   const standings = path === "/standings" || path.startsWith("/standings/");
   const headToHead = path.startsWith("/head-to-head");

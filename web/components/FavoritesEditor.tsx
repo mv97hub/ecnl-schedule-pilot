@@ -1,8 +1,10 @@
 "use client";
 
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { ClubMark } from "@/components/ClubMark";
+import { SETUP_ADDRESS, isAccountSetup } from "@/lib/accountSetup";
 import { fetchAccountFavorites, fetchClub, fetchClubs, fetchTeams, fetchTeamsByIds, saveAccountFavorites } from "@/lib/api";
 import type { LeagueGender } from "@/lib/leagues";
 import type { ClubDetail, ClubListItem, ClubSquad, Team } from "@/lib/types";
@@ -38,6 +40,8 @@ function teamLine(team: NamedTeam | undefined, id: number): string {
 }
 
 export function FavoritesEditor({ signedIn }: { signedIn: boolean }) {
+  const router = useRouter();
+  const setup = isAccountSetup(useSearchParams().get("setup"));
   const [clubId, setClubId] = useState<string | null>(null);
   const [teamIds, setTeamIds] = useState<number[]>([]);
   const [clubQuery, setClubQuery] = useState("");
@@ -177,6 +181,10 @@ export function FavoritesEditor({ signedIn }: { signedIn: boolean }) {
       const saved = await saveAccountFavorites(clubId, teamIds);
       setClubId(saved.club_id);
       setTeamIds(saved.team_ids);
+      if (setup) {
+        router.push(SETUP_ADDRESS);
+        return;
+      }
       setNotice("Saved.");
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Could not save.");
@@ -196,6 +204,7 @@ export function FavoritesEditor({ signedIn }: { signedIn: boolean }) {
         </p>
       </div>
       <p className="mt-1 text-sm text-stone-500">One club and up to four teams. Slot 1 is the default team.</p>
+      {setup ? <p className="mt-1 text-sm text-stone-500">This is first after sign-in. Your home address comes next.</p> : null}
 
       <div className="mt-4">
         <h3 className="text-[10px] font-medium uppercase tracking-wide text-stone-400">Club</h3>
@@ -390,7 +399,7 @@ export function FavoritesEditor({ signedIn }: { signedIn: boolean }) {
       <div className="mt-4 flex flex-wrap items-center gap-3">
         {signedIn ? (
           <button type="button" onClick={() => void save()} disabled={saving || !ready} className="rounded-full bg-gold px-3 py-1.5 text-sm font-medium text-navy disabled:opacity-60">
-            {saving ? "Saving" : "Save"}
+            {saving ? "Saving" : setup ? "Save and continue" : "Save"}
           </button>
         ) : (
           <a href="#sign-in" className="rounded-full bg-gold px-3 py-1.5 text-sm font-medium text-navy">
