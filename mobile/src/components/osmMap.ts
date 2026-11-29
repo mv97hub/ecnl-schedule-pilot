@@ -42,6 +42,8 @@ function yToLat(y, z) {
 }
 function chooseZoom(points, width, height) {
   if (!points.length) return 12;
+  const viewW = width > 40 ? width : 360;
+  const viewH = height > 40 ? height : 240;
   const lats = points.map((point) => point.latitude);
   const lngs = points.map((point) => point.longitude);
   const minLat = Math.min.apply(null, lats);
@@ -51,7 +53,7 @@ function chooseZoom(points, width, height) {
   for (let zoom = 15; zoom >= 3; zoom -= 1) {
     const xSpan = (lngToX(maxLng, zoom) - lngToX(minLng, zoom)) * 256;
     const ySpan = (latToY(minLat, zoom) - latToY(maxLat, zoom)) * 256;
-    if (xSpan <= width * 0.72 && ySpan <= height * 0.72) return zoom;
+    if (xSpan <= viewW * 0.72 && ySpan <= viewH * 0.72) return zoom;
   }
   return 3;
 }
@@ -201,11 +203,12 @@ document.getElementById("zout").addEventListener("click", () => {
   state.zoom = Math.max(3, state.zoom - 1);
   render();
 });
-function boot() {
+function frame() {
   state.zoom = chooseZoom(payload.points, map.clientWidth || window.innerWidth, map.clientHeight || window.innerHeight);
   render();
 }
-boot();
+frame();
+requestAnimationFrame(frame);
 </script>
 </body>
 </html>`;

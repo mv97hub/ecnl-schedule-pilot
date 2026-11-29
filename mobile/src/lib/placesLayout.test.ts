@@ -23,16 +23,20 @@ test("places puts the family tip above the map and the club tips last", () => {
   assert.doesNotMatch(places, /author_name/);
 });
 
-test("the field screen stacks the scorecard, tips, and map", () => {
+test("the field screen stacks the tip icons, scorecard, map, and lists", () => {
   const addTip = detail.indexOf('label="Add a family tip"');
+  const counts = detail.indexOf("<TipCounts");
   const directions = detail.indexOf('label="Directions"');
   const scorecard = detail.indexOf(">Scorecard<");
+  const map = detail.indexOf("<FieldMap");
   const stay = detail.indexOf(">Stay<");
   const restaurants = detail.indexOf(">Restaurants<");
   const tips = detail.indexOf(">Tips<");
-  const map = detail.indexOf("<FieldMap");
-  assert.ok(addTip > 0 && directions > addTip && scorecard > directions);
-  assert.ok(stay > scorecard && restaurants > stay && tips > restaurants && map > tips);
+  assert.ok(addTip > 0 && counts > addTip && directions > counts && scorecard > directions);
+  assert.ok(map > scorecard && stay > map && restaurants > stay && tips > restaurants);
+  assert.match(detail, /tipCounts\(place\.recommendations\)/);
+  assert.match(detail, /<TipCounts[^>]*spread/);
+  assert.doesNotMatch(detail, /\} Stay`|\} Restaurants`|\} Tips`/);
   assert.match(detail, />YOU</);
   assert.match(detail, />ALL</);
   assert.match(detail, /setStep\(0\)/);
@@ -47,4 +51,11 @@ test("the field screen stacks the scorecard, tips, and map", () => {
   const field = readFileSync(new URL("../../../web/components/LocationDetail.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(guide, /author_name/);
   assert.doesNotMatch(field, /author_name/);
+});
+
+test("the matchup header keeps the result and drops the explanatory line", () => {
+  const matchup = readFileSync(new URL("../app/(tabs)/matchup.tsx", import.meta.url), "utf8");
+  assert.match(matchup, /verdictSentence/);
+  assert.doesNotMatch(matchup, /Tap either side to choose teams/);
+  assert.doesNotMatch(matchup, /same gender\./);
 });

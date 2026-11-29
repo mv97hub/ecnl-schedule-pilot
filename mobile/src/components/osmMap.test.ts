@@ -68,6 +68,18 @@ test("one field is drawn close and two distant fields zoom out", () => {
   assert.equal(context.one, 15);
   assert.ok(context.two < context.one);
   assert.ok(context.two >= 3);
+  const unmeasured = { Math, nearby: 0 };
+  vm.createContext(unmeasured);
+  vm.runInContext(
+    `${OSM_MAP_SCRIPT}
+    nearby = chooseZoom([
+      { latitude: 26.536, longitude: -81.755 },
+      { latitude: 26.6, longitude: -81.72 },
+    ], 0, 0);`,
+    unmeasured,
+  );
+  assert.ok(unmeasured.nearby > 8);
+  assert.ok(unmeasured.nearby <= 15);
 });
 
 test("android home and places use the shared screens and not Google Maps", () => {
@@ -80,6 +92,8 @@ test("android home and places use the shared screens and not Google Maps", () =>
   const androidMap = readFileSync(new URL("./FieldMap.android.tsx", import.meta.url), "utf8");
   const appleMap = readFileSync(new URL("./FieldMap.tsx", import.meta.url), "utf8");
   assert.match(appleMap, /react-native-maps/);
+  assert.match(appleMap, /initialRegion=\{region\}/);
+  assert.match(appleMap, /animateToRegion/);
   assert.doesNotMatch(androidMap, /react-native-maps|PROVIDER_GOOGLE|googleapis/);
   assert.match(androidMap, /osmMapHtml/);
   const places = readFileSync(new URL("../app/(tabs)/places.tsx", import.meta.url), "utf8");

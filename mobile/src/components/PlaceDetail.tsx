@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CommentGuidance, TIP_PLACEHOLDER, TermsAgreement } from "@/components/CommentNotice";
 import { FieldMap } from "@/components/FieldMap";
 import type { MapPoint } from "@/components/fieldMap";
+import { TipCounts } from "@/components/TipCounts";
 import { TipVotes } from "@/components/TipVotes";
 import { Card, Chip, Crest, GoldButton, Hit, Loading, Notice, OutlineButton } from "@/components/ui";
 import { ApiError, acceptTerms, fetchAuthMe, fetchClubLocations, fetchFieldMap, fetchLocationDetail, fetchPlaceSuggestions, flagRecommendation, postRating, postRecommendation, postVote } from "@/lib/api";
@@ -15,6 +16,7 @@ import { formatKickoff } from "@/lib/format";
 import { placePath, signInPath } from "@/lib/finishSignIn";
 import { openMaps } from "@/lib/maps";
 import { SCORE_ROWS, TIP_CATEGORIES, TIP_TAGS, categoryLabel, countLabel, scoreText, sortTips, tipNoteOptional, type ScoreKey } from "@/lib/placeCopy";
+import { tipCounts } from "@/lib/tipCounts";
 import { useAccount } from "@/store/account";
 import { useFavorites } from "@/store/favorites";
 import { colors } from "@/theme";
@@ -387,6 +389,9 @@ export function PlaceDetail({
       <View style={{ alignItems: "center" }}>
         <GoldButton label="Add a family tip" onPress={() => beginTip(place)} />
       </View>
+      <Card style={{ paddingVertical: 12, paddingHorizontal: 16 }}>
+        <TipCounts tips={tipCounts(place.recommendations)} spread size={20} countSize={18} />
+      </Card>
       <OutlineButton
         label="Directions"
         onPress={() => openMaps({ name: place.venue_name, city: place.city, state: place.state })}
@@ -445,23 +450,6 @@ export function PlaceDetail({
         </Card>
       ) : null}
 
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        <View accessibilityLabel={`${stayTips.length} Stay`} style={tileStyle}>
-          <FontAwesome name="bed" size={22} color={colors.navy} />
-          <Text style={tileCount}>{stayTips.length}</Text>
-          <Text style={tileLabel}>Stay</Text>
-        </View>
-        <View accessibilityLabel={`${eatTips.length} Restaurants`} style={tileStyle}>
-          <FontAwesome name="cutlery" size={22} color={colors.navy} />
-          <Text style={tileCount}>{eatTips.length}</Text>
-          <Text style={tileLabel}>Restaurants</Text>
-        </View>
-        <View accessibilityLabel={`${otherTips.length} Tips`} style={tileStyle}>
-          <FontAwesome name="futbol-o" size={22} color={colors.navy} />
-          <Text style={tileCount}>{otherTips.length}</Text>
-          <Text style={tileLabel}>Tips</Text>
-        </View>
-      </View>
       {tipError && !tipOpen ? <Text style={{ color: colors.ink }}>{tipError}</Text> : null}
 
       {mapPoints.length > 0 ? <FieldMap points={mapPoints} focusId={null} onSelect={() => undefined} height={mapHeight} /> : null}
@@ -830,21 +818,6 @@ function ScoreStripRow({
     </View>
   );
 }
-
-const tileStyle = {
-  flex: 1,
-  backgroundColor: colors.white,
-  borderRadius: 16,
-  borderWidth: 1,
-  borderColor: colors.line,
-  alignItems: "center",
-  paddingVertical: 14,
-  paddingHorizontal: 4,
-  gap: 4,
-} as const;
-
-const tileCount = { color: colors.navy, fontSize: 22, fontWeight: "800" } as const;
-const tileLabel = { color: colors.secondary, fontSize: 12, textAlign: "center" } as const;
 
 function StarPicker({
   label,

@@ -3,8 +3,8 @@ import type { TipCategory } from "@/lib/types";
 export const SCORE_ROWS = [
   ["field_quality", "Field quality"],
   ["referees", "Referees"],
-  ["parent_vibe", "Parent and sideline vibe"],
-  ["parking_access", "Parking and walkability"],
+  ["parent_vibe", "Sideline vibe"],
+  ["parking_access", "Parking"],
   ["amenities", "Amenities"],
 ] as const;
 

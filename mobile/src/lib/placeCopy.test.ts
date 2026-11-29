@@ -8,6 +8,22 @@ test("amenities stays the full word", () => {
   assert.equal(amenities?.[1], "Amenities");
 });
 
+test("visible score names use the same stored keys", () => {
+  assert.deepEqual(
+    SCORE_ROWS.map(([key, label]) => [key, label]),
+    [
+      ["field_quality", "Field quality"],
+      ["referees", "Referees"],
+      ["parent_vibe", "Sideline vibe"],
+      ["parking_access", "Parking"],
+      ["amenities", "Amenities"],
+    ],
+  );
+  const labels = SCORE_ROWS.map(([, label]) => label).join("\n");
+  assert.doesNotMatch(labels, /Parent and sideline vibe/);
+  assert.doesNotMatch(labels, /Parking and walkability/i);
+});
+
 test("tips sort by highest net score", () => {
   const rows = sortTips([
     { id: 1, upvotes: 1, downvotes: 4, created_at: "2026-11-01T00:00:00Z" },

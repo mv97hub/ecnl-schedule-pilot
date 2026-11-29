@@ -46,7 +46,7 @@ test("ratings use the full score names and tip types keep a count", () => {
   assert.equal(tile.kind, "summary");
   assert.deepEqual(
     tile.ratings.map((item) => item.label),
-    ["Field quality", "Referees", "Parent and sideline vibe", "Parking and walkability", "Amenities"],
+    ["Field quality", "Referees", "Sideline vibe", "Parking", "Amenities"],
   );
   assert.equal(tile.ratings.find((item) => item.key === "parent_vibe")?.value, null);
   assert.deepEqual(
