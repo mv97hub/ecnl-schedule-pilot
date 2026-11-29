@@ -219,13 +219,12 @@ export function SignedInHome({ token }: { token: string | null }) {
                 <RecentGameChip
                   key={chip.id}
                   chip={chip}
-                  onTip={() =>
+                  onOpen={() =>
                     router.push(
                       placePath({
                         venueName: chip.venueName,
                         city: chip.city,
                         state: chip.state,
-                        tip: true,
                         clubName: payload?.club_name,
                         logoUrl: payload?.club_logo_url,
                       }) as Href,
@@ -385,10 +384,14 @@ export function SignedInHome({ token }: { token: string | null }) {
   );
 }
 
-function RecentGameChip({ chip, onTip }: { chip: RecentChip; onTip: () => void }) {
+function RecentGameChip({ chip, onOpen }: { chip: RecentChip; onOpen: () => void }) {
   const day = easternDay(new Date(chip.startsAt));
   return (
-    <View style={{ borderWidth: 1, borderColor: colors.gold, borderRadius: 16, padding: 12, flexDirection: "row", alignItems: "center", gap: 10 }}>
+    <Hit
+      label={`Open ${chip.venueName || chip.fieldLine}`}
+      onPress={onOpen}
+      style={{ borderWidth: 1, borderColor: colors.gold, borderRadius: 16, padding: 12, flexDirection: "row", alignItems: "center", gap: 10 }}
+    >
       <View style={{ width: 56, alignItems: "center", gap: 4 }}>
         <Text style={{ color: colors.white, fontSize: 20, fontWeight: "800", fontVariant: ["tabular-nums"] }}>{chip.score}</Text>
         <View style={{ minWidth: 28, minHeight: 28, borderRadius: 8, backgroundColor: resultColor(chip.result), alignItems: "center", justifyContent: "center", paddingHorizontal: 6 }}>
@@ -400,10 +403,7 @@ function RecentGameChip({ chip, onTip }: { chip: RecentChip; onTip: () => void }
         <Text style={{ color: colors.white, fontWeight: "800" }}>{chip.matchup}</Text>
         <Text style={{ color: "rgba(255,255,255,0.75)", fontSize: 13 }}>{chip.fieldLine}</Text>
       </View>
-      <Hit label={`Add a tip at ${chip.venueName}`} onPress={onTip} style={{ backgroundColor: colors.gold, borderRadius: 20, paddingHorizontal: 12, alignItems: "center" }}>
-        <Text style={{ color: colors.navy, fontWeight: "800" }}>Add a tip</Text>
-      </Hit>
-    </View>
+    </Hit>
   );
 }
 

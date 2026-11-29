@@ -56,7 +56,9 @@ test("the home header stacks those chips and drops the club record", () => {
   const index = readFileSync(new URL("../app/(tabs)/index.tsx", import.meta.url), "utf8");
   assert.match(home, /RECENT GAMES/);
   assert.match(home, /lastPlayedChips/);
-  assert.match(home, />Add a tip</);
+  assert.match(home, /placePath\(/);
+  assert.doesNotMatch(home, />Add a tip</);
+  assert.doesNotMatch(home, /tip:\s*true/);
   assert.doesNotMatch(home, /W-D-L|Last 10 days|LAST 10/);
   const clubHeader = index.slice(index.indexOf("{club ? ("), index.indexOf(") : lead ?"));
   assert.doesNotMatch(clubHeader, /W-D-L/);
