@@ -200,8 +200,12 @@ def open_identity(
     display_name: str | None,
     client: str,
     accept_terms: bool = False,
-) -> tuple[AppUser, str]:
-    """Find or create the person, then issue one raw session token."""
+) -> tuple[AppUser, str, bool]:
+    """Find or create the person, then issue one raw session token.
+
+    The third value is true only when this sign-in created the account.
+    Linking another provider to someone who already exists is not a new account.
+    """
 
     if provider not in PROVIDERS:
         raise HTTPException(status_code=400, detail="provider must be google or apple")
@@ -225,6 +229,7 @@ def open_identity(
     else:
         user = db.get(AppUser, identity.user_id) if identity is not None else None
 
+    created = user is None
     if user is None:
         user = AppUser(email=normalized, created_at=datetime.now(UTC), display_name="ECNL Family")
         _apply_display_name(user, display_name, creating=True)
@@ -270,7 +275,7 @@ def open_identity(
         db.rollback()
         raise HTTPException(status_code=409, detail="Sign-in could not be saved. Try again.") from None
     db.refresh(user)
-    return user, raw
+    return user, raw, created
 
 
 def logout(db: Session, raw: str) -> None:

@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation";
 
 import { Dashboard } from "@/components/Dashboard";
 import { FavoritesHome } from "@/components/FavoritesHome";
+import { SignedOutHome } from "@/components/SignedOutHome";
 import { useAccount } from "@/lib/useAccount";
 
 function showsSchedule(params: { get(name: string): string | null }): boolean {
@@ -25,7 +26,7 @@ export function HomeGate() {
   const account = useAccount();
   const deleted = params.get("account") === "deleted";
   const notice = deleted ? <AccountDeletedNotice /> : null;
-  if (showsSchedule(params) || account === null) {
+  if (showsSchedule(params)) {
     return (
       <>
         {notice}
@@ -39,6 +40,14 @@ export function HomeGate() {
         {notice}
         <p className="mx-auto max-w-6xl px-4 py-8 text-sm text-stone-500 sm:px-6">Loading</p>
       </div>
+    );
+  }
+  if (account === null) {
+    return (
+      <>
+        {notice}
+        <SignedOutHome />
+      </>
     );
   }
   return (

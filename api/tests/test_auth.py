@@ -379,3 +379,20 @@ class AccountTests(unittest.TestCase):
                 assert stored is not None
                 self.assertEqual(stored.client, "ios")
                 self.assertNotEqual(stored.token_hash, ios.json()["token"])
+
+    def test_created_is_true_only_for_a_new_account(self) -> None:
+        with TestClient(app) as client:
+            first, _token = self._open(client, subject="probe-auth-created", email="created@probe-auth.test", name="New Family")
+            self.assertIs(first["created"], True)
+            again, _again = self._open(client, subject="probe-auth-created", email="created@probe-auth.test", name="New Family")
+            self.assertIs(again["created"], False)
+            self.assertEqual(again["user"]["id"], first["user"]["id"])
+            linked, _linked = self._open(
+                client,
+                provider="apple",
+                subject="probe-auth-created-apple",
+                email="created@probe-auth.test",
+                name="New Family",
+            )
+            self.assertIs(linked["created"], False)
+            self.assertEqual(linked["user"]["id"], first["user"]["id"])
