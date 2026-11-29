@@ -19,8 +19,8 @@ export type RatingScores = {
 const RATING_MARKS: { key: keyof RatingScores; label: string }[] = [
   { key: "field_quality", label: "Field" },
   { key: "referees", label: "Ref" },
-  { key: "parent_vibe", label: "Vibe" },
-  { key: "parking_access", label: "Park" },
+  { key: "parent_vibe", label: "Sideline vibe" },
+  { key: "parking_access", label: "Parking" },
   { key: "amenities", label: "Amen" },
 ];
 
