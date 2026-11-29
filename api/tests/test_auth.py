@@ -232,7 +232,7 @@ class AccountTests(unittest.TestCase):
                 self.assertGreater(expires, datetime.now(UTC) + timedelta(days=29))
                 self.assertLess(expires, datetime.now(UTC) + timedelta(days=31))
 
-    def test_delete_account_removes_writes_and_keeps_anonymous_rows(self) -> None:
+    def test_delete_account_keeps_ratings_votes_and_anonymous_tips(self) -> None:
         with TestClient(app) as client:
             _owner, owner_token = self._open(client, subject="probe-auth-owner", email="owner@probe-auth.test", name="Owner Family")
             _other, other_token = self._open(client, subject="probe-auth-other", email="other-family@probe-auth.test", name="Other Family")
@@ -340,9 +340,12 @@ class AccountTests(unittest.TestCase):
                 assert anonymous is not None
                 anonymous_name = anonymous.author_name
                 anonymous_user = anonymous.user_id
-                owner_rating_count = len(list(owner_ratings))
+                kept_ratings = list(owner_ratings)
+                owner_rating_count = len(kept_ratings)
+                owner_rating_score = None if not kept_ratings else kept_ratings[0].field_quality
                 owner_tip_text = None if owner_tip is None else owner_tip.review_text
                 owner_tip_author = None if owner_tip is None else owner_tip.author_name
+                owner_tip_user = None if owner_tip is None else owner_tip.user_id
                 owner_tip_upvotes = None if owner_tip is None else owner_tip.upvotes
                 owner_tip_votes = []
                 if owner_tip is not None:
@@ -355,18 +358,31 @@ class AccountTests(unittest.TestCase):
                 identity_count = len(list(identities))
                 vote_count = len(list(leftover_votes))
                 owner_vote_count = len(owner_tip_votes)
+                kept_vote_choice = None if not leftover_votes else leftover_votes[0].choice
             self.assertEqual(anonymous_name, "Browser Family")
             self.assertIsNone(anonymous_user)
-            self.assertEqual(owner_rating_count, 0)
+            self.assertEqual(owner_rating_count, 1)
+            self.assertEqual(owner_rating_score, 4)
             self.assertEqual(owner_tip_text, "Close to the fields.")
-            self.assertEqual(owner_tip_author, "Owner Family")
+            self.assertEqual(owner_tip_author, "ECNL Family")
+            self.assertIsNone(owner_tip_user)
             self.assertEqual(owner_tip_upvotes, 1)
             self.assertEqual(owner_vote_count, 1)
-            self.assertEqual(other_upvotes, 0)
-            self.assertEqual(vote_count, 0)
+            self.assertEqual(other_upvotes, 1)
+            self.assertEqual(vote_count, 1)
+            self.assertEqual(kept_vote_choice, "up")
             self.assertEqual(user_count, 0)
             self.assertEqual(identity_count, 0)
             self.assertTrue(kept)
+
+            detail = client.get(
+                "/locations/detail",
+                params={"venue_name": "Probe Auth Park", "city": "Probeauth", "state": "FL"},
+            )
+            self.assertEqual(detail.status_code, 200, detail.text)
+            shown = {row["title"]: row["author_name"] for row in detail.json()["recommendations"]}
+            self.assertEqual(shown["Owner Inn"], "ECNL Family")
+            self.assertEqual(shown["Other Grill"], "Other Family")
 
             ios = client.post(
                 "/auth/session",

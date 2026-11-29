@@ -6,7 +6,7 @@ const SUPPORT_EMAIL = "premiergamedayhq@gmail.com";
 
 export const metadata: Metadata = {
   title: "Terms of Use | Premier Gameday HQ",
-  description: "Terms of Use for Premier Gameday HQ. Last updated November 27, 2026.",
+  description: "Terms of Use for Premier Gameday HQ. Last updated November 29, 2026.",
 };
 
 function SupportEmail() {
@@ -19,7 +19,7 @@ function SupportEmail() {
 
 export default function TermsPage() {
   return (
-    <LegalArticle title="Terms of Use — Premier Gameday HQ" lede="Last Updated: November 27, 2026">
+    <LegalArticle title="Terms of Use — Premier Gameday HQ" lede="Last Updated: November 29, 2026">
       <p>
         Welcome to Premier Gameday HQ (&quot;we,&quot; &quot;us,&quot; or &quot;our&quot;). By accessing or using our website, mobile application, or any related services (collectively, the &quot;Service&quot;), you agree to be bound by these Terms of Use (&quot;Terms&quot;). If you do not agree to these Terms, please do not use the Service.
       </p>
@@ -67,7 +67,7 @@ export default function TermsPage() {
             License to Premier Gameday HQ: By posting User Content, you grant Premier Gameday HQ a worldwide, non-exclusive, royalty-free, perpetual, irrevocable, and sublicensable license to host, store, reproduce, display, distribute, and format your User Content across our website, mobile apps, and related services (including sharing it with other families).
           </li>
           <li>
-            Account Deletion &amp; Anonymization: If you delete your account, we will delete or de-identify your personal account information (such as your name and email address). However, to preserve the accuracy of complex ratings and helpful travel tips for the community, your public Ratings and Tips may remain visible on the Service in an anonymized form (with your personal attribution removed).
+            Account Deletion: If you delete your Premier Gameday HQ account, we remove the profile, including the name and email stored on it, along with favorites, the home address, and calendar links. Your ratings, votes, and family tips stay. Family tips stay without your name. Deleting this account does not delete your Google or Apple account.
           </li>
         </ul>
       </section>

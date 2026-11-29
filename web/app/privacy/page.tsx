@@ -8,7 +8,7 @@ const SUPPORT_EMAIL = "premiergamedayhq@gmail.com";
 export const metadata: Metadata = {
   title: "Privacy Policy | Premier Gameday HQ",
   description:
-    "Premier Gameday HQ is a schedule companion for ECNL families. It is not affiliated with ECNL. Favorites stay on the device.",
+    "Premier Gameday HQ is a schedule companion for ECNL families. Sign in with Apple or Google is optional. It is not affiliated with ECNL.",
 };
 
 export default function PrivacyPage() {
@@ -17,26 +17,20 @@ export default function PrivacyPage() {
       title="Privacy Policy"
       lede="Premier Gameday HQ is a schedule companion for ECNL families. It is not affiliated with, endorsed by, or sponsored by ECNL."
     >
-      <p>This page describes the Premier Gameday HQ mobile app.</p>
-      <p>The app has no account and no sign-in. Favorites, up to 4 teams and 1 club, stay on the device.</p>
+      <p>This page describes the Premier Gameday HQ app and the website on this domain.</p>
       <p>
-        No personal data is sent to the server. The app does not send a device profile key, a name, an email address, or a precise location.
+        The app works without an account. Skip leaves favorites on the phone, up to 4 teams and 1 club. Those unsigned reads are schedule, standings, and club data.
       </p>
       <p>
-        The app requests public schedule, standings, and club information. The server may log a request, including the time, the path, and the network address, in order to operate the service. Those logs are not linked to an account, because there is no account, and they are not used to build a profile of you.
+        Sign in with Apple or Google is optional. Apple or Google supplies your name and email. The app stores a session token on the device. Favorites, one home address, and one calendar link per favorite team are then stored on the account. The home address and calendar link are not public. The home address can include a map point when one can be found. The app does not request the phone&apos;s location.
+      </p>
+      <p>
+        A device profile key is created on the phone and is not sent. The server may log a request, including the time, the path, and the network address, in order to operate the service. Those logs are not used for advertising or to build a cross-app profile.
       </p>
       <p>The app does not use push notifications, advertising, or a crash-reporting tool.</p>
+      <p>A field can open in the Maps app on the device. Premier Gameday HQ does not read where the phone is.</p>
       <p>
-        A field can open in the Maps app on the device. Premier Gameday HQ does not collect where you are. Ratings, tips, and voting are not part of the app.
-      </p>
-      <p>
-        The schedule website on this domain has its own pages. Its locations guide is separate from Premier Gameday HQ and is not part of the app. The app still has no account.
-      </p>
-      <p>
-        On the website, you can sign in with Google or Apple. Google or Apple supplies your name and email. The website stores a session cookie. Location ratings and tips are stored with the account. Your email is not shown on the location page.
-      </p>
-      <p>
-        A picked hotel, restaurant, or team hangout can store that business&apos;s public name and address from the places provider, shown to other families.
+        Ratings, family tips, and votes need an account. Family tips are shown without the person&apos;s name. A hotel, restaurant, or hangout tip can store that business&apos;s public name and address from Geoapify. Place search and a typed home-address lookup run on the server. The request sends the search text and the field point, or the street address for a home lookup. It does not send the account id, email, or display name.
       </p>
       <p>
         Posting a rating or a tip requires the{" "}
@@ -45,14 +39,15 @@ export default function PrivacyPage() {
         </Link>
         .
       </p>
-      <p>A home address you save is stored on the account, including a map point for that address when one can be found. It is not public. A PlayMetrics or TeamSnap calendar link for a favorite team is stored on the account. It is not public.</p>
-      <p>The two admin accounts can see account email on the users page and on a contribution’s history. Location pages do not show email or that history.</p>
       <p>
-        You can delete the account on Profile, or by emailing{" "}
+        You can delete the account in the app under Preferences, on Profile on this website, or by emailing{" "}
         <a href={`mailto:${SUPPORT_EMAIL}`} className="font-medium text-navy underline underline-offset-4">
           {SUPPORT_EMAIL}
         </a>
-        .
+        . Deletion removes the profile, favorites, home address, and calendar links. Ratings, votes, and family tips stay. Family tips stay without the person&apos;s name. Deleting the Premier Gameday HQ account does not delete the Google or Apple account.
+      </p>
+      <p>
+        The two admin accounts can see account email on the users page and on a contribution&apos;s history. Location pages do not show email or that history. After the account is deleted, that history can still contain the name and email from when the contribution was written. The users-page row does not stay.
       </p>
       <p>
         Contact{" "}

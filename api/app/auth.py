@@ -27,9 +27,7 @@ from app.models import (
     UserCalendar,
     UserFavorite,
     UserHomeAddress,
-    VenueRating,
     VenueRecommendation,
-    VenueTipVote,
 )
 
 ADMIN_EMAILS = frozenset({"myuranv97@gmail.com", "premiergamedayhq@gmail.com"})
@@ -285,29 +283,28 @@ def logout(db: Session, raw: str) -> None:
 
 
 def delete_account(db: Session, user: AppUser) -> None:
-    """Remove the person, their sign-ins, sessions, favorites, home address, calendar links, ratings, and votes.
+    """Remove the profile, sign-ins, sessions, favorites, home address, and calendar links.
 
-    Family tips they wrote stay, including other people's votes and reports on those tips.
-    Location history rows stay. They already hold the email and display name from the write.
-    Calendar links are not copied into that history.
+    Ratings and votes stay on their own rows. Family tips stay, and the person's name
+    is cleared from those tips. Other people's votes and reports on those tips stay.
+    This does not delete the Google or Apple account. Location history rows stay.
+    They already hold the email and display name from the write. Calendar links are
+    not copied into that history.
     """
 
     user_id = str(user.id)
     author_key = f"user:{user.id}"
-    votes = list(db.scalars(select(VenueTipVote).where(VenueTipVote.author_key == author_key)).all())
-    for vote in votes:
-        if vote.hidden_at is not None:
-            continue
-        tip = db.get(VenueRecommendation, vote.recommendation_id)
-        if tip is None:
-            continue
-        if vote.choice == "up":
-            tip.upvotes = max(0, int(tip.upvotes or 0) - 1)
-        elif vote.choice == "down":
-            tip.downvotes = max(0, int(tip.downvotes or 0) - 1)
+    tips = list(
+        db.scalars(
+            select(VenueRecommendation).where(
+                or_(VenueRecommendation.user_id == user_id, VenueRecommendation.author_key == author_key)
+            )
+        ).all()
+    )
+    for tip in tips:
+        tip.author_name = "ECNL Family"
+        tip.user_id = None
     db.execute(delete(ContentFlag).where(ContentFlag.user_id == user.id))
-    db.execute(delete(VenueTipVote).where(VenueTipVote.author_key == author_key))
-    db.execute(delete(VenueRating).where(or_(VenueRating.user_id == user_id, VenueRating.author_key == author_key)))
     db.execute(delete(UserCalendar).where(UserCalendar.user_id == user.id))
     db.execute(delete(UserHomeAddress).where(UserHomeAddress.user_id == user.id))
     db.execute(delete(UserFavorite).where(UserFavorite.user_id == user.id))
