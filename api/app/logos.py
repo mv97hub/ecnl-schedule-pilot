@@ -7,12 +7,11 @@ when a `club_logo` row exists. A page view does not download from the image host
 from __future__ import annotations
 
 import hashlib
-import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from typing import Annotated
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
@@ -86,15 +85,36 @@ def image_kind(body: bytes) -> str | None:
     return None
 
 
-def fetch_logo_bytes(url: str) -> bytes | None:
-    request = urllib.request.Request(
-        url,
-        headers={"Accept": "image/png, image/jpeg", "User-Agent": "ecnl-schedule-pilot"},
+def _request_url(url: str) -> str:
+    """Percent-encode spaces and other unsafe characters in the path and query.
+
+    The feed string stored on the club stays unchanged. Encoding is only for
+    the download. `http.client` rejects a space as a control character.
+    """
+
+    parts = urlsplit(url)
+    return urlunsplit(
+        (
+            parts.scheme,
+            parts.netloc,
+            quote(parts.path, safe="/%"),
+            quote(parts.query, safe="=&%+"),
+            "",
+        )
     )
+
+
+def fetch_logo_bytes(url: str) -> bytes | None:
+    """Download one crest. A URL that cannot be fetched returns None."""
+
     try:
+        request = urllib.request.Request(
+            _request_url(url),
+            headers={"Accept": "image/png, image/jpeg", "User-Agent": "ecnl-schedule-pilot"},
+        )
         with urllib.request.urlopen(request, timeout=20) as response:
             return response.read(_MAX_LOGO_BYTES + 1)
-    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+    except Exception:
         return None
 
 
@@ -122,12 +142,15 @@ def _download_crests(
     pending: dict[str, list[int]],
     fetch: Callable[[str], bytes | None],
 ) -> list[tuple[int, str, str, str, bytes, datetime]]:
-    """One request at a time. A rejected body is omitted so the previous file stays."""
+    """One request at a time. A rejected or failed URL is skipped so the job continues."""
 
     fetched_at = datetime.now(UTC)
     writes: list[tuple[int, str, str, str, bytes, datetime]] = []
     for url, club_ids in pending.items():
-        body = fetch(url)
+        try:
+            body = fetch(url)
+        except Exception:
+            continue
         kind = image_kind(body) if body is not None else None
         if body is None or kind is None:
             continue
