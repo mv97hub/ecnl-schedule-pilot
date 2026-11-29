@@ -16,6 +16,7 @@ from app.database import (
 )
 from app.locations import backfill_typed_tip_coordinates
 from app.locations import router as locations_router
+from app.logos import router as logos_router
 from app.models import Base
 from app.routers.auth import router as auth_router
 from app.routers.clubs import router as clubs_router
@@ -80,6 +81,7 @@ app.include_router(mobile_router)
 app.include_router(standings_router)
 app.include_router(head_to_head_router)
 app.include_router(clubs_router)
+app.include_router(logos_router)
 app.include_router(locations_router)
 app.include_router(ingest_router)
 

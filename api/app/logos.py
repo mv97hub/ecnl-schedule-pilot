@@ -1,20 +1,226 @@
-"""Club logo URLs stored on the club row. Missing clubs stay blank."""
+"""Club crests copied into Postgres and published from premiergamedayhq.com.
 
+`club.logo_url` stays the feed string. JSON logo fields use the public URL only
+when a `club_logo` row exists. A page view does not download from the image host.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Iterable
+from datetime import UTC, datetime
+from typing import Annotated
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Club, ScheduleTeam
+from app.database import engine, get_session
+from app.models import Club, ClubLogo, ScheduleTeam
+
+PUBLIC_LOGO_ORIGIN = "https://www.premiergamedayhq.com"
+LOGO_CACHE_CONTROL = "public, max-age=604800"
+PLACEHOLDER_LOGO = "/assets/img/club-account.svg"
+CREST_HOST = "s3.amazonaws.com"
+CREST_PREFIX = "/images.totalglobalsports.com/"
+_MIN_LOGO_BYTES = 24
+_MAX_LOGO_BYTES = 1_000_000
+
+router = APIRouter()
+
+
+def public_logo_url(club_id: int) -> str:
+    return f"{PUBLIC_LOGO_ORIGIN}/logos/{int(club_id)}"
+
+
+def published_logo_urls(session: Session, club_ids: Iterable[int | None]) -> dict[int, str]:
+    """Public crest URL for each club that has a stored file."""
+
+    ids = {int(club_id) for club_id in club_ids if club_id is not None}
+    if not ids:
+        return {}
+    found = session.scalars(select(ClubLogo.club_id).where(ClubLogo.club_id.in_(ids))).all()
+    return {int(club_id): public_logo_url(int(club_id)) for club_id in found}
 
 
 def club_logos(session: Session, teams: list[ScheduleTeam]) -> dict[int, str | None]:
-    club_ids = {team.club_id for team in teams if team.club_id is not None}
-    by_club: dict[int, str | None] = {}
-    if club_ids:
-        for club in session.scalars(select(Club).where(Club.id.in_(club_ids))):
-            url = (club.logo_url or "").strip()
-            by_club[club.id] = url or None
-    return {team.id: by_club.get(team.club_id) if team.club_id is not None else None for team in teams}
+    urls = published_logo_urls(session, (team.club_id for team in teams))
+    return {team.id: urls.get(team.club_id) if team.club_id is not None else None for team in teams}
 
 
 def club_logo(session: Session, team: ScheduleTeam) -> str | None:
     return club_logos(session, [team]).get(team.id)
+
+
+def copyable_crest_url(value: str | None) -> str | None:
+    """An https crest on the shared image host, or None when this value is not one."""
+
+    text = (value or "").strip()
+    if not text:
+        return None
+    parsed = urlsplit(text)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or host != CREST_HOST or not parsed.path.startswith(CREST_PREFIX):
+        return None
+    return text
+
+
+def drops_stored_crest(value: str | None) -> bool:
+    text = (value or "").strip()
+    return text == "" or text == PLACEHOLDER_LOGO
+
+
+def image_kind(body: bytes) -> str | None:
+    """PNG or JPEG under 1 MB. Same bounds the away-day card already uses."""
+
+    if len(body) < _MIN_LOGO_BYTES or len(body) > _MAX_LOGO_BYTES:
+        return None
+    if body[:4] == b"\x89PNG":
+        return "image/png"
+    if body[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    return None
+
+
+def fetch_logo_bytes(url: str) -> bytes | None:
+    request = urllib.request.Request(
+        url,
+        headers={"Accept": "image/png, image/jpeg", "User-Agent": "ecnl-schedule-pilot"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            return response.read(_MAX_LOGO_BYTES + 1)
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+        return None
+
+
+def _logo_plan(
+    entries: Iterable[tuple[int, str | None]],
+    stored_urls: dict[int, str],
+) -> tuple[list[int], dict[str, list[int]]]:
+    """Club ids whose file should be deleted, and URLs that still need a download."""
+
+    deletes: list[int] = []
+    pending: dict[str, list[int]] = {}
+    for club_id, logo_url in entries:
+        if drops_stored_crest(logo_url):
+            if club_id in stored_urls:
+                deletes.append(club_id)
+            continue
+        url = copyable_crest_url(logo_url)
+        if url is None or stored_urls.get(club_id) == url:
+            continue
+        pending.setdefault(url, []).append(club_id)
+    return deletes, pending
+
+
+def _download_crests(
+    pending: dict[str, list[int]],
+    fetch: Callable[[str], bytes | None],
+) -> list[tuple[int, str, str, str, bytes, datetime]]:
+    """One request at a time. A rejected body is omitted so the previous file stays."""
+
+    fetched_at = datetime.now(UTC)
+    writes: list[tuple[int, str, str, str, bytes, datetime]] = []
+    for url, club_ids in pending.items():
+        body = fetch(url)
+        kind = image_kind(body) if body is not None else None
+        if body is None or kind is None:
+            continue
+        digest = hashlib.sha256(body).hexdigest()
+        for club_id in club_ids:
+            writes.append((club_id, url, kind, digest, body, fetched_at))
+    return writes
+
+
+def _apply_club_logos(
+    session: Session,
+    deletes: list[int],
+    writes: list[tuple[int, str, str, str, bytes, datetime]],
+) -> None:
+    if deletes:
+        for row in session.scalars(select(ClubLogo).where(ClubLogo.club_id.in_(deletes))):
+            session.delete(row)
+    if not writes:
+        return
+    existing = {
+        int(row.club_id): row
+        for row in session.scalars(select(ClubLogo).where(ClubLogo.club_id.in_([item[0] for item in writes])))
+    }
+    for club_id, url, kind, digest, body, fetched_at in writes:
+        row = existing.get(club_id)
+        if row is None:
+            row = ClubLogo(
+                club_id=club_id,
+                source_url=url,
+                sha256=digest,
+                content_type=kind,
+                image_bytes=body,
+                fetched_at=fetched_at,
+            )
+            session.add(row)
+            existing[club_id] = row
+        else:
+            row.source_url = url
+            row.sha256 = digest
+            row.content_type = kind
+            row.image_bytes = body
+            row.fetched_at = fetched_at
+
+
+def sync_club_logos(
+    session: Session,
+    clubs: list[Club],
+    *,
+    fetch: Callable[[str], bytes | None] = fetch_logo_bytes,
+) -> None:
+    """Copy crest bytes for these clubs. One request at a time, unique URLs only.
+
+    A failed download leaves the previous file in place. An empty feed value or
+    the generic account icon deletes the stored file. Other URLs are left alone.
+    """
+
+    entries = [(int(club.id), club.logo_url) for club in clubs if club.id is not None]
+    club_ids = [club_id for club_id, _logo_url in entries]
+    stored_urls: dict[int, str] = {}
+    if club_ids:
+        for club_id, source_url in session.execute(
+            select(ClubLogo.club_id, ClubLogo.source_url).where(ClubLogo.club_id.in_(club_ids))
+        ):
+            stored_urls[int(club_id)] = source_url
+    deletes, pending = _logo_plan(entries, stored_urls)
+    _apply_club_logos(session, deletes, _download_crests(pending, fetch))
+
+
+def copy_club_logos() -> None:
+    """Copy crests for every stored club. Called at the end of the reference pull.
+
+    The read finishes before the downloads, so the database is not held open
+    while each crest is fetched.
+    """
+
+    with Session(engine) as session:
+        entries = [(int(club.id), club.logo_url) for club in session.scalars(select(Club)).all()]
+        stored_urls = {
+            int(club_id): source_url
+            for club_id, source_url in session.execute(select(ClubLogo.club_id, ClubLogo.source_url))
+        }
+    deletes, pending = _logo_plan(entries, stored_urls)
+    writes = _download_crests(pending, fetch_logo_bytes)
+    if not deletes and not writes:
+        return
+    with Session(engine) as session:
+        _apply_club_logos(session, deletes, writes)
+        session.commit()
+
+
+@router.get("/logos/{club_id}")
+def club_logo_file(club_id: int, session: Annotated[Session, Depends(get_session)]) -> Response:
+    row = session.get(ClubLogo, club_id)
+    if row is None or club_id < 1:
+        raise HTTPException(status_code=404, detail="Logo not found")
+    return Response(content=bytes(row.image_bytes), media_type=row.content_type, headers={"Cache-Control": LOGO_CACHE_CONTROL})

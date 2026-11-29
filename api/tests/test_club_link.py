@@ -311,7 +311,7 @@ class ClubLinkRepairTests(unittest.TestCase):
                 {
                     "id": FKK_CLUB,
                     "name": "Florida Kraze Krush",
-                    "logo_url": "https://example.com/kraze.png",
+                    "logo_url": None,
                     "team_count": 3,
                 }
             ],
@@ -357,7 +357,7 @@ class ClubLinkRepairTests(unittest.TestCase):
                 {
                     "id": FKK_CLUB,
                     "name": "Florida Kraze Krush",
-                    "logo_url": "https://example.com/kraze.png",
+                    "logo_url": None,
                     "team_count": 2,
                 }
             ],

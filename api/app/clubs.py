@@ -16,6 +16,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.ingestion.normalizer import stored_team_name
+from app.logos import published_logo_urls
 from app.models import Club, ScheduleGame, ScheduleTeam
 from app.schemas import (
     ClubDetailOut,
@@ -370,6 +371,7 @@ def group_weekends(
     today: date | None = None,
     page_name_key: str | None = None,
     split_names: dict[int, set[str]] | None = None,
+    logo_urls: dict[int, str] | None = None,
 ) -> tuple[list[WeekendScorecardOut], NextWeekendOut | None]:
     """Completed games from the past 10 days, and opponents over the next 10 days.
 
@@ -395,13 +397,15 @@ def group_weekends(
     appearances = _collect_appearances(games, team_ids, club_id, page_key)
     past = [row for row in appearances if _in_past(row, anchor)]
     upcoming = [row for row in appearances if _in_upcoming(row, anchor)]
-    return _scorecards(past, clubs_by_id, names), _upcoming_block(upcoming, clubs_by_id, names)
+    logos = logo_urls or {}
+    return _scorecards(past, clubs_by_id, names, logos), _upcoming_block(upcoming, clubs_by_id, names, logos)
 
 
 def _scorecards(
     rows: list[_Appearance],
     clubs_by_id: dict[int, Club],
     split_names: dict[int, set[str]],
+    logo_urls: dict[int, str],
 ) -> list[WeekendScorecardOut]:
     grouped: dict[tuple[int, str], list[_Appearance]] = defaultdict(list)
     for row in rows:
@@ -416,7 +420,7 @@ def _scorecards(
             WeekendScorecardOut(
                 opponent_club_id=_opponent_public_id(opponent_club_id, key, split_names),
                 opponent_name=canonical_name([row.opponent_squad_name for row in group]) or f"Club {opponent_club_id}",
-                opponent_logo_url=_logo(club.logo_url) if club is not None else None,
+                opponent_logo_url=logo_urls.get(opponent_club_id) if club is not None else None,
                 weekend_start=max(days),
                 label=_span_label(days),
                 upcoming=False,
@@ -441,6 +445,7 @@ def _upcoming_block(
     rows: list[_Appearance],
     clubs_by_id: dict[int, Club],
     split_names: dict[int, set[str]],
+    logo_urls: dict[int, str],
 ) -> NextWeekendOut | None:
     if not rows:
         return None
@@ -454,7 +459,7 @@ def _upcoming_block(
             NextWeekendOpponentOut(
                 opponent_club_id=_opponent_public_id(opponent_club_id, key, split_names),
                 opponent_name=canonical_name([row.opponent_squad_name for row in group]) or f"Club {opponent_club_id}",
-                opponent_logo_url=_logo(club.logo_url) if club is not None else None,
+                opponent_logo_url=logo_urls.get(opponent_club_id) if club is not None else None,
                 squads=[
                     NextWeekendSquadOut(
                         team_id=row.team_id,
@@ -527,11 +532,6 @@ def _coord(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return float(value)
-
-
-def _logo(url: str | None) -> str | None:
-    text = (url or "").strip()
-    return text or None
 
 
 def summary_line(count: int, tiers: list[str], conferences: list[str]) -> str:
@@ -673,13 +673,14 @@ def _expand_clubs(session: Session, clubs: list[Club]) -> list[ClubListItemOut]:
         if key:
             spellings[int(club_id)][key].append(team_name or "")
     items: list[ClubListItemOut] = []
+    logo_urls = published_logo_urls(session, [club.id for club in clubs])
     for club in clubs:
         grouped = spellings.get(club.id, {})
         if len(grouped) < 2:
             count = sum(len(names) for names in grouped.values())
             if count == 0:
                 continue
-            items.append(ClubListItemOut(id=club.id, name=club.name, logo_url=_logo(club.logo_url), team_count=count))
+            items.append(ClubListItemOut(id=club.id, name=club.name, logo_url=logo_urls.get(club.id), team_count=count))
             continue
         for key, names in grouped.items():
             label = canonical_name(names)
@@ -687,7 +688,7 @@ def _expand_clubs(session: Session, clubs: list[Club]) -> list[ClubListItemOut]:
                 ClubListItemOut(
                     id=_public_id(club.id, name_slug(label), split=True),
                     name=label,
-                    logo_url=_logo(club.logo_url),
+                    logo_url=logo_urls.get(club.id),
                     team_count=len(names),
                 )
             )
@@ -797,7 +798,7 @@ def club_location_source(session: Session, club_key: str) -> ClubLocationSource 
     return ClubLocationSource(
         id=_public_id(club.id, name_slug(page_key) if split else None, split=split),
         name=canonical_name([team.name for team in teams]) if split else club.name,
-        logo_url=_logo(club.logo_url),
+        logo_url=published_logo_urls(session, [club.id]).get(club.id),
         games=games,
     )
 
@@ -829,6 +830,7 @@ def club_detail(session: Session, club_key: str) -> ClubDetailOut | None:
         for rival in session.scalars(select(Club).where(Club.id.in_(opponent_club_ids))):
             clubs_by_id[rival.id] = rival
     split_names = _names_by_club(session, opponent_club_ids | {club_id})
+    logo_urls = published_logo_urls(session, opponent_club_ids | {club_id})
     overall, conference = accumulate_records(games, team_ids)
     weekends, upcoming = group_weekends(
         games,
@@ -837,6 +839,7 @@ def club_detail(session: Session, club_key: str) -> ClubDetailOut | None:
         club_id,
         page_name_key=page_key or None,
         split_names=split_names,
+        logo_urls=logo_urls,
     )
     tiers = _tiers(teams)
     conferences = _conferences(teams)
@@ -859,7 +862,7 @@ def club_detail(session: Session, club_key: str) -> ClubDetailOut | None:
     return ClubDetailOut(
         id=_public_id(club.id, name_slug(page_key) if split else None, split=split),
         name=canonical_name([team.name for team in teams]) if split else club.name,
-        logo_url=_logo(club.logo_url),
+        logo_url=logo_urls.get(club_id),
         summary=summary_line(len(squads), tiers, conferences),
         team_count=len(squads),
         tiers=tiers,

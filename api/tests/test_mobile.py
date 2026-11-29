@@ -220,7 +220,7 @@ class MobileApiTests(unittest.TestCase):
         self.assertEqual(rows[0]["gender"], "girls")
         self.assertEqual(rows[0]["tier"], "ECNL")
         self.assertEqual(rows[0]["club_id"], CLUB_ID)
-        self.assertEqual(rows[0]["logo_url"], "https://example.com/probe-mobile.png")
+        self.assertIsNone(rows[0]["logo_url"])
         self.assertEqual(rows[1]["gender"], "boys")
 
         self.assertEqual([row["id"] for row in filtered.json()], [ids["boys"]])
@@ -272,7 +272,7 @@ class MobileApiTests(unittest.TestCase):
         self.assertEqual(boys["conference"], "Probe Mobile East")
         self.assertEqual(boys["rank"], 1)
         self.assertEqual(boys["ppg"], 2.25)
-        self.assertEqual(boys["logo_url"], "https://example.com/probe-mobile.png")
+        self.assertIsNone(boys["logo_url"])
         self.assertEqual(boys["record"], {"wins": 1, "losses": 1, "draws": 0, "goal_diff": 1})
         self.assertEqual(boys["conference_record"], boys["record"])
         self.assertEqual(boys["last_result"]["team_result"], "W")
@@ -287,7 +287,7 @@ class MobileApiTests(unittest.TestCase):
         club = body["club"]
         self.assertEqual(club["id"], CLUB_ID)
         self.assertEqual(club["name"], "Probe Mobile FC")
-        self.assertEqual(club["logo_url"], "https://example.com/probe-mobile.png")
+        self.assertIsNone(club["logo_url"])
         self.assertEqual(club["record"], {"wins": 1, "losses": 1, "draws": 0, "goal_diff": 1})
         self.assertEqual(club["conference_record"], club["record"])
         ranks = {squad["age_group"]: squad["conference_rank"] for squad in club["squads"]}

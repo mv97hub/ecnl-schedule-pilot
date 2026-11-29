@@ -1,8 +1,10 @@
 """Monthly club, venue, logo, directory, and showcase pull.
 
 From the repository root: cd api && python refresh_reference.py
-This command does not change stored scores. A directory failure stays on the
-reference job.
+The Render cron ecnl-schedule-clubvenuedirectories_monthly runs this command.
+Its monthly schedule is unchanged. This command does not change stored scores.
+A directory failure stays on the reference job. Crest bytes are copied into
+club_logo at the end. Player photos are not copied.
 """
 
 from __future__ import annotations
