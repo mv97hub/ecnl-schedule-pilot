@@ -22,8 +22,8 @@ type ScoreKey = "field_quality" | "referees" | "parent_vibe" | "parking_access" 
 const SCORE_CRITERIA: { key: ScoreKey; label: string; short: string }[] = [
   { key: "field_quality", label: "Field quality", short: "Field quality" },
   { key: "referees", label: "Referees", short: "Referees" },
-  { key: "parent_vibe", label: "Parent and sideline vibe", short: "Parent vibe" },
-  { key: "parking_access", label: "Parking and walkability", short: "Parking" },
+  { key: "parent_vibe", label: "Sideline vibe", short: "Sideline vibe" },
+  { key: "parking_access", label: "Parking", short: "Parking" },
   { key: "amenities", label: "Amenities", short: "Amenities" },
 ];
 
