@@ -23,6 +23,14 @@ body {
   color: var(--foreground);
 }
 
+.opponent-scroll {
+  scrollbar-width: none;
+}
+
+.opponent-scroll::-webkit-scrollbar {
+  display: none;
+}
+
 .window-range {
   pointer-events: none;
   position: absolute;

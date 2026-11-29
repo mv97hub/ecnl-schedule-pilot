@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeftRight, Building2, MapPin } from "lucide-react";
+import { ArrowLeftRight, Building2, ChevronRight, MapPin } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
@@ -47,14 +47,17 @@ function dayLabel(day: string): string {
   }).format(new Date(`${day}T16:00:00Z`));
 }
 
+function ageSide(team: { gender: "boys" | "girls"; age_group: string }): string {
+  const side = team.gender === "girls" ? "Girls" : "Boys";
+  return `${team.age_group} ${side}`;
+}
+
 function squadLabel(game: { squad: { gender: "boys" | "girls"; age_group: string } }): string {
-  const side = game.squad.gender === "girls" ? "Girls" : "Boys";
-  return `${game.squad.age_group} ${side}`;
+  return ageSide(game.squad);
 }
 
 function teamChip(team: WeekendGame["squad"]): string {
-  const side = team.gender === "girls" ? "Girls" : "Boys";
-  return `${team.age_group} ${side} · ${team.name}`;
+  return `${ageSide(team)} · ${team.name}`;
 }
 
 function inWindow(day: string, start: string, end: string): boolean {
@@ -194,6 +197,11 @@ function venueLine(game: WeekendRecent): string {
   return game.field_name ? `${game.complex_name} · ${game.field_name}` : game.complex_name;
 }
 
+function leagueName(game: WeekendRecent): string | null {
+  const tier = game.squad.tier?.trim() ?? "";
+  return tier.length > 0 ? tier : null;
+}
+
 function tipHref(venueKey: string): string {
   return `/locations/${encodeURIComponent(venueKey)}/tip`;
 }
@@ -209,13 +217,16 @@ function RecentGames({ games }: { games: WeekendRecent[] }) {
             const score = scoreLine(game);
             const matchup = matchupLine(game);
             const venue = venueLine(game);
+            const league = leagueName(game);
             return (
               <li key={game.id}>
-                <article
-                  className="flex items-center gap-3 rounded-2xl border border-gold/80 bg-white/[0.06] px-3 py-2"
+                <Link
+                  href={tipHref(game.venue_key)}
+                  className="flex items-center gap-3 rounded-2xl border border-gold/80 bg-white/[0.06] px-3 py-2.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold"
                   data-recent-game={game.id}
                   data-result={game.result}
-                  aria-label={`${RESULT_WORD[game.result]}, ${score}, ${matchup}`}
+                  data-league={league ?? ""}
+                  aria-label={`${RESULT_WORD[game.result]}, ${score}, ${matchup}. Add a family tip for ${venue}`}
                 >
                   <div className="flex w-14 shrink-0 flex-col items-center gap-1">
                     <p className="text-xl font-bold leading-none tabular-nums text-white">{score}</p>
@@ -229,16 +240,18 @@ function RecentGames({ games }: { games: WeekendRecent[] }) {
                   <div className="min-w-0 flex-1">
                     <p className="text-xs text-bone/70">{dayLabel(game.day)}</p>
                     <p className="text-sm font-semibold leading-snug text-white">{matchup}</p>
-                    <p className="text-xs leading-snug text-bone/70">{venue}</p>
+                    <p className={`text-xs leading-snug ${league ? "text-gold/90" : "text-bone/70"}`}>
+                      {league ? (
+                        <>
+                          <span className="font-semibold text-gold">{league}</span>
+                          <span aria-hidden="true"> · </span>
+                        </>
+                      ) : null}
+                      {venue}
+                    </p>
                   </div>
-                  <Link
-                    href={tipHref(game.venue_key)}
-                    className="shrink-0 rounded-full bg-gold px-3 py-1.5 text-sm font-semibold text-navy"
-                    aria-label={`Add a tip for ${venue}`}
-                  >
-                    Add a tip
-                  </Link>
-                </article>
+                  <ChevronRight className="size-5 shrink-0 text-gold" aria-hidden="true" />
+                </Link>
               </li>
             );
           })}
@@ -372,7 +385,7 @@ export function FavoritesHome() {
             </h1>
             {payload?.club_games ? <p className="text-sm font-semibold text-gold">Club games</p> : null}
             <div className="ml-auto flex flex-wrap gap-x-4 gap-y-1 text-sm font-medium">
-              <Link href="/profile/favorites" className="text-white underline underline-offset-4">
+              <Link href="/profile/favorites" className="text-white/60 no-underline md:text-white md:underline md:underline-offset-4">
                 Edit club and teams
               </Link>
             </div>
@@ -400,7 +413,7 @@ export function FavoritesHome() {
             {payload.teams.length > 0 ? (
               <section className="mb-6" aria-label="Teams" data-team-count={payload.teams.length} data-enabled-count={enabledTeams.length}>
                 <h2 className="text-xl font-semibold text-navy">Teams</h2>
-                <div className="mt-3 flex flex-wrap gap-2">
+                <div className="mt-3 flex flex-wrap items-center gap-2">
                   {payload.teams.map((team) => {
                     const on = enabledTeams.includes(team.id);
                     return (
@@ -410,21 +423,22 @@ export function FavoritesHome() {
                         aria-pressed={on}
                         data-team-id={team.id}
                         onClick={() => toggleTeam(team.id)}
-                        className={`rounded-full px-3 py-1.5 text-sm font-medium ${on ? "bg-navy text-white" : "border border-stone-300 bg-white text-stone-500"}`}
+                        className={`inline-flex w-fit max-w-full shrink-0 rounded-full px-4 py-2 text-sm font-semibold md:px-3 md:py-1.5 md:font-medium ${on ? "bg-navy text-white" : "border border-stone-300 bg-white text-stone-500"}`}
                       >
-                        {teamChip(team)}
+                        <span className="md:hidden">{ageSide(team)}</span>
+                        <span className="hidden md:inline">{teamChip(team)}</span>
                       </button>
                     );
                   })}
                 </div>
               </section>
             ) : null}
-            <section aria-label="Upcoming opponents" data-opponent-count={opponents.length}>
+            <section className="min-w-0" aria-label="Upcoming opponents" data-opponent-count={opponents.length}>
               <h2 className="text-xl font-semibold text-navy">Upcoming opponents</h2>
               {opponents.length === 0 ? <p className="mt-3 text-sm text-stone-500">No opponents in this window.</p> : null}
-              <ul className="mt-3 flex flex-wrap gap-4">
+              <ul className="opponent-scroll mt-3 flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2 md:flex-wrap md:gap-4 md:overflow-visible md:pb-0 md:snap-none">
                 {opponents.map((opponent) => (
-                  <li key={opponent.key} className="flex w-36 flex-col items-center gap-2 text-center">
+                  <li key={opponent.key} data-opponent-card className="flex w-[72%] max-w-[15rem] shrink-0 snap-start flex-col items-center gap-2 rounded-2xl border border-stone-200 bg-white px-3 py-4 text-center shadow-sm md:w-36 md:max-w-none md:shrink md:rounded-none md:border-0 md:bg-transparent md:p-0 md:shadow-none">
                     <ClubMark name={opponent.name} src={opponent.logo} />
                     <span className="text-sm font-semibold text-navy">{opponent.name}</span>
                     <span className="text-xs text-stone-500">{dayLabel(opponent.day)}</span>
@@ -432,9 +446,12 @@ export function FavoritesHome() {
                       <Link
                         key={`${squad.teamId}-${squad.opponentId}`}
                         href={`/head-to-head?teamA=${squad.teamId}&teamB=${squad.opponentId}`}
-                        className="text-xs font-medium text-navy underline underline-offset-4"
+                        className="text-xs font-medium text-navy no-underline md:underline md:underline-offset-4"
                       >
-                        {squad.label} · {squad.side === "home" ? "vs" : "at"} · Match Up
+                        <span className="md:hidden">{squad.label}</span>
+                        <span className="hidden md:inline">
+                          {squad.label} · {squad.side === "home" ? "vs" : "at"} · Match Up
+                        </span>
                       </Link>
                     ))}
                   </li>
