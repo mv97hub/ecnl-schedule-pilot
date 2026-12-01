@@ -97,10 +97,10 @@ type Stop = {
   state: string;
   venueKey: string;
   pin: { latitude: number; longitude: number } | null;
-  pinMissing: boolean;
   note: WeekendNote;
   kickoffs: Kickoff[];
   eventLabel: string | null;
+  events: string[];
 };
 
 function stopDomId(day: string, venueKey: string): string {
@@ -128,6 +128,14 @@ function tripLabels(games: WeekendGame[]): Map<number, string> {
   return labels;
 }
 
+function showcaseEventKey(game: WeekendGame): string | null {
+  const kind = (game.competition_kind || "").toLowerCase();
+  if (kind !== "showcase" && kind !== "tournament" && kind !== "playoff") return null;
+  const label = (game.event || "").trim();
+  if (!label) return null;
+  return `${kind}|${label.toLowerCase()}`;
+}
+
 function buildStops(games: WeekendGame[]): Stop[] {
   const labels = tripLabels(games);
   const groups = new Map<string, Stop>();
@@ -148,13 +156,14 @@ function buildStops(games: WeekendGame[]): Stop[] {
       clubKey: game.opponent_club_key,
       kind: eventKind(game),
     };
+    const eventKey = showcaseEventKey(game);
     const current = groups.get(key);
     if (current) {
       current.kickoffs.push(kickoff);
       if (!current.pin && game.pin) current.pin = game.pin;
-      if (game.pin_missing) current.pinMissing = true;
       if (!noteHasFamilyInfo(current.note)) current.note = game.note;
       if (labels.has(game.id)) current.eventLabel = labels.get(game.id) ?? current.eventLabel;
+      if (eventKey && !current.events.includes(eventKey)) current.events.push(eventKey);
       continue;
     }
     groups.set(key, {
@@ -165,13 +174,44 @@ function buildStops(games: WeekendGame[]): Stop[] {
       state: game.state,
       venueKey: game.venue_key,
       pin: game.pin,
-      pinMissing: game.pin_missing,
       note: game.note,
       kickoffs: [kickoff],
       eventLabel: labels.get(game.id) ?? null,
+      events: eventKey ? [eventKey] : [],
     });
   }
   return [...groups.values()];
+}
+
+function sharedShowcaseNumbers(stops: Stop[], numbered: Map<string, number>): Map<string, number> {
+  const byEvent = new Map<string, string[]>();
+  for (const stop of stops) {
+    for (const key of stop.events) {
+      const list = byEvent.get(key) ?? [];
+      list.push(stop.id);
+      byEvent.set(key, list);
+    }
+  }
+  const shared = new Map(numbered);
+  for (const stop of stops) {
+    if (numbered.has(stop.id) || stop.events.length === 0) continue;
+    const choices = new Set<number>();
+    let agreed = true;
+    for (const key of stop.events) {
+      const found = new Set<number>();
+      for (const id of byEvent.get(key) ?? []) {
+        const number = numbered.get(id);
+        if (number != null) found.add(number);
+      }
+      if (found.size !== 1) {
+        agreed = false;
+        break;
+      }
+      choices.add([...found][0]);
+    }
+    if (agreed && choices.size === 1) shared.set(stop.id, [...choices][0]);
+  }
+  return shared;
 }
 
 type OpponentRow = {
@@ -375,7 +415,7 @@ export function FavoritesHome() {
       );
       if (match) numbers.set(stop.id, match.number);
     }
-    return numbers;
+    return sharedShowcaseNumbers(stops, numbers);
   }, [pins, stops]);
   const pinFocus = selected ? (pins.find((pin) => pin.id === selected)?.id ?? pins.find((pin) => pinNumber.get(selected) === pin.number)?.id ?? null) : null;
 
@@ -531,7 +571,6 @@ export function FavoritesHome() {
                             );
                           })}
                         </ul>
-                        {!stop.pin && stop.pinMissing ? <p className="mt-2 text-sm text-stone-500">Map pin not stored</p> : null}
                         <div className="mt-3 flex flex-col gap-2">
                           {stop.kickoffs.map((kick) => {
                             const matchup = `/head-to-head?teamA=${kick.teamId}&teamB=${kick.opponentId}`;
