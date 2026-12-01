@@ -490,6 +490,11 @@ def _upsert_catalog(
 ) -> object:
     from app.models import LeagueEvent
 
+    # SessionLocal leaves autoflush off, so a SELECT cannot see a LeagueEvent
+    # added earlier in this transaction. Shared events such as 4414 are listed
+    # on more than one schedule page; flush before the lookup so the second
+    # listing updates that row instead of inserting a duplicate source_event_id.
+    session.flush()
     name = " ".join(str(parsed["name"]).split())[:200]
     existing = None
     if source_event_id is not None:
