@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
 import { ClubMark } from "@/components/ClubMark";
+import { KindBadge, eventKind } from "@/components/KindBadge";
 import { HomeFieldMap, type HomePin } from "@/components/HomeFieldMap";
 import { RatingLine, TipCounts } from "@/components/TipMarks";
 import { fetchWeekendMap } from "@/lib/api";
@@ -85,6 +86,7 @@ type Kickoff = {
   teamId: number;
   opponentId: number;
   clubKey: string | null;
+  kind: string | null;
 };
 
 type Stop = {
@@ -144,6 +146,7 @@ function buildStops(games: WeekendGame[]): Stop[] {
       teamId: game.squad.id,
       opponentId: game.opponent_id,
       clubKey: game.opponent_club_key,
+      kind: eventKind(game),
     };
     const current = groups.get(key);
     if (current) {
@@ -265,6 +268,7 @@ function RecentGames({ games }: { games: WeekendRecent[] }) {
                   <div className="min-w-0 flex-1">
                     <p className="text-xs text-bone/70">{dayLabel(game.day)}</p>
                     <p className="text-sm font-semibold leading-snug text-white">{matchup}</p>
+                    <KindBadge kind={eventKind(game)} />
                     <p className={`text-xs leading-snug ${league ? "text-gold/90" : "text-bone/70"}`}>
                       {league ? (
                         <>
@@ -520,6 +524,7 @@ export function FavoritesHome() {
                                     <span className="font-semibold text-navy">{kick.clock}</span>
                                     {kick.field ? ` · ${kick.field}` : ""} · {kick.squad} · {kick.side === "home" ? "vs" : "at"} {kick.opponent}
                                     {label ? <span className="ml-2 font-semibold text-stone-500">{label}</span> : null}
+                                    {kick.kind && kick.kind !== "conference" ? <span className="ml-2"><KindBadge kind={kick.kind} /></span> : null}
                                   </span>
                                 </button>
                               </li>
