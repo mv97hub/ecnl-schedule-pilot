@@ -152,6 +152,20 @@ def ensure_result_columns() -> None:
                         """
                     )
                 )
+        if _table_exists(connection, "game") and not _column_exists(connection, "game", "competition_kind"):
+            connection.execute(
+                text(
+                    "ALTER TABLE game ADD COLUMN competition_kind varchar(16) NOT NULL DEFAULT 'conference'"
+                )
+            )
+            connection.execute(text("UPDATE game SET competition_kind = 'showcase' WHERE is_conference_game = false"))
+        if _table_exists(connection, "game"):
+            _add_check(
+                connection,
+                "game",
+                "ck_game_competition_kind",
+                "competition_kind IN ('conference', 'showcase', 'tournament', 'playoff')",
+            )
 
 
 _GAME_CAPTURE_COLUMNS = (

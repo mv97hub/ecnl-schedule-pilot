@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict
 
 GameStatus = Literal["SCHEDULED", "COMPLETED", "POSTPONED", "CANCELLED"]
 VenueType = Literal["Home", "Away", "Showcase"]
+CompetitionKind = Literal["conference", "showcase", "tournament", "playoff"]
 TeamResult = Literal["W", "L", "D"]
 
 
@@ -45,6 +46,7 @@ class ScheduleGameOut(BaseModel):
     home_score: int | None
     away_score: int | None
     is_conference_game: bool
+    competition_kind: CompetitionKind = "conference"
     venue_type: VenueType
     team_result: TeamResult | None
 
@@ -282,6 +284,7 @@ class WeekendSquadOut(BaseModel):
     field_name: str | None = None
     venue_name: str
     played_on: date
+    competition_kind: CompetitionKind = "conference"
 
 
 class WeekendScorecardOut(BaseModel):
@@ -303,6 +306,7 @@ class NextWeekendSquadOut(BaseModel):
     gender: Literal["boys", "girls"]
     tier: str
     game_date: date
+    competition_kind: CompetitionKind = "conference"
 
 
 class NextWeekendOpponentOut(BaseModel):
@@ -397,6 +401,7 @@ class MobileGameOut(BaseModel):
     team_result: TeamResult | None = None
     latitude: float | None = None
     longitude: float | None = None
+    competition_kind: CompetitionKind = "conference"
 
 
 class MobileTeamOut(BaseModel):

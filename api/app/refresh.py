@@ -121,6 +121,17 @@ def _conference_flag(row: dict) -> bool:
     return _conference(row.get("event"))
 
 
+def _stored_kind(row: dict) -> str:
+    """Conference rows stay conference. A national row keeps showcase, tournament, or playoff."""
+
+    if _conference_flag(row):
+        return "conference"
+    kind = str(row.get("competition_kind") or "showcase").strip().casefold()
+    if kind in {"showcase", "tournament", "playoff"}:
+        return kind
+    return "showcase"
+
+
 def _optional_text(row: dict, key: str, limit: int) -> str | None:
     if key not in row or row[key] is None:
         return None
@@ -337,6 +348,7 @@ def _assign_game(
         ("timezone", timezone),
         ("event", event),
         ("is_conference_game", conference),
+        ("competition_kind", _stored_kind(row)),
     ):
         if getattr(game, key) != value:
             setattr(game, key, value)
@@ -489,26 +501,48 @@ def _squads(teams: list[ScheduleTeam]) -> dict[tuple[int, str, str], list[Schedu
     return grouped
 
 
+def _national_side(
+    squads: dict[tuple[int, str, str], list[ScheduleTeam]],
+    row: dict,
+    side: str,
+) -> ScheduleTeam | None:
+    """Attach a national game to a squad that already exists. Never insert one."""
+
+    club_id = row.get(f"{side}_club_id")
+    age = row.get("age_group")
+    if club_id is None or not age:
+        print(f"National game skipped match={row.get('source_id')} side={side}", flush=True)
+        return None
+    tier = str(row.get(f"{side}_tier") or row.get("tier") or "ECNL")[:16]
+    gender = _gender_value(row.get("gender"))
+    matches = [
+        team
+        for team in squads.get((int(club_id), str(age), gender), [])
+        if (team.tier or "ECNL") == tier
+    ]
+    if len(matches) > 1:
+        from load_league import display_name
+
+        wanted = display_name(str(row.get(f"{side}_name") or ""))
+        named = [team for team in matches if display_name(team.name) == wanted]
+        if len(named) == 1:
+            matches = named
+    if len(matches) == 1:
+        return matches[0]
+    print(f"National game skipped match={row.get('source_id')} side={side}", flush=True)
+    return None
+
+
 def _side_team(
     source_to_team: dict[int, ScheduleTeam],
     squads: dict[tuple[int, str, str], list[ScheduleTeam]],
     row: dict,
     side: str,
 ) -> ScheduleTeam | None:
+    if not _conference_flag(row):
+        return _national_side(squads, row, side)
     source_id = int(row[f"{side}_source_id"])
-    found = source_to_team.get(source_id)
-    if found is not None:
-        return found
-    if _conference_flag(row):
-        return None
-    club_id = row.get(f"{side}_club_id")
-    age_group = row.get("age_group")
-    if club_id is None or not age_group:
-        return None
-    matches = squads.get((int(club_id), str(age_group), _gender_value(row.get("gender"))), [])
-    if len(matches) == 1:
-        return matches[0]
-    return None
+    return source_to_team.get(source_id)
 
 
 def _rewrite_stored_names(session: Session) -> None:
@@ -587,6 +621,7 @@ def upsert_published(payload: dict, *, refresh_standings: bool = True, full_pass
                         home_score=home_score,
                         away_score=away_score,
                         is_conference_game=_conference_flag(row),
+                        competition_kind=_stored_kind(row),
                         source_id=int(row["source_id"]),
                     )
                     _apply_place(game, row)

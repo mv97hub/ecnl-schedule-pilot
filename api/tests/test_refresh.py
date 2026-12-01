@@ -360,6 +360,102 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual((full.games, full.scores), (1, 1))
         self.assertEqual(_game_row_state(910000461), ("Probe Updated", "COMPLETED", 9, 0))
 
+    def test_old_completed_national_game_stays_unless_full_pass(self) -> None:
+        now = datetime.now(UTC)
+        old_kickoff = now - timedelta(days=8)
+        recent_kickoff = now - timedelta(days=1)
+        with Session(engine) as session:
+            home = ScheduleTeam(
+                name="Probe Refresh National Home",
+                age_group="U13",
+                tier="ECNL",
+                conference="Probe Conference",
+                city="Jacksonville",
+                state="FL",
+                source_id=910000481,
+                club_id=910000491,
+            )
+            away = ScheduleTeam(
+                name="Probe Refresh National Away",
+                age_group="U13",
+                tier="ECNL",
+                conference="Probe Conference",
+                city="Tampa",
+                state="FL",
+                source_id=910000482,
+                club_id=910000492,
+            )
+            session.add_all((home, away))
+            session.flush()
+            session.add(
+                ScheduleGame(
+                    home_team_id=home.id,
+                    away_team_id=away.id,
+                    starts_at=old_kickoff,
+                    venue_name="Probe National Old",
+                    city="Phoenix",
+                    state="AZ",
+                    timezone="America/Phoenix",
+                    event="ECNL Phoenix",
+                    status="COMPLETED",
+                    home_score=1,
+                    away_score=0,
+                    is_conference_game=False,
+                    competition_kind="showcase",
+                    source_id=910000483,
+                )
+            )
+            session.commit()
+
+        def row(source_id: int, kickoff: datetime, venue: str) -> dict:
+            return {
+                "source_id": source_id,
+                "home_source_id": source_id + 10,
+                "away_source_id": source_id + 20,
+                "home_club_id": 910000491,
+                "away_club_id": 910000492,
+                "home_name": "Probe Refresh National Home",
+                "away_name": "Probe Refresh National Away",
+                "home_tier": "ECNL",
+                "away_tier": "ECNL",
+                "age_group": "U13",
+                "gender": "boys",
+                "starts_at": kickoff.isoformat(),
+                "timezone": "America/Phoenix",
+                "venue_name": venue,
+                "city": "Phoenix",
+                "state": "AZ",
+                "event": "ECNL Phoenix",
+                "status": "COMPLETED",
+                "home_score": 4,
+                "away_score": 0,
+                "is_conference_game": False,
+                "competition_kind": "showcase",
+            }
+
+        teams = [
+            _team_row(910000481, "Probe Refresh National Home", "Probe Conference"),
+            _team_row(910000482, "Probe Refresh National Away", "Probe Conference", city="Tampa"),
+        ]
+        teams[0]["club_id"] = 910000491
+        teams[1]["club_id"] = 910000492
+        upsert_published({"teams": teams, "games": [row(910000483, old_kickoff, "Probe National New")]}, refresh_standings=False)
+        self.assertEqual(_game_row_state(910000483)[0], "Probe National Old")
+        self.assertEqual(_game_row_state(910000483)[2], 1)
+        upsert_published(
+            {"teams": teams, "games": [row(910000483, old_kickoff, "Probe National New")]},
+            refresh_standings=False,
+            full_pass=True,
+        )
+        self.assertEqual(_game_row_state(910000483)[0], "Probe National New")
+        first = upsert_published({"teams": teams, "games": [row(910000484, recent_kickoff, "Probe National Recent")]}, refresh_standings=False)
+        second = upsert_published({"teams": teams, "games": [row(910000484, recent_kickoff, "Probe National Recent")]}, refresh_standings=False)
+        self.assertEqual(first.games, 1)
+        self.assertEqual(second.games, 0)
+        with engine.connect() as connection:
+            count = connection.execute(text("SELECT count(*) FROM game WHERE source_id = 910000484")).scalar()
+        self.assertEqual(count, 1)
+
 
 def _kickoff_pair(prefix: str, home_source: int, away_source: int) -> tuple[ScheduleTeam, ScheduleTeam]:
     return (

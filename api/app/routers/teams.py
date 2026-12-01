@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.clubs import public_club_keys
 from app.database import get_session
-from app.ingestion.normalizer import looks_like_showcase
+from app.ingestion.normalizer import public_competition_kind, public_venue_type
 from app.logos import club_logos
 from app.models import ScheduleGame as Game, ScheduleTeam as Team
 from app.schemas import OpponentOut, ScheduleGameOut, ScheduleResponse, TeamOut, TeamRecordSummary
@@ -166,8 +166,7 @@ def team_schedule(
                 conference[{"W": "wins", "D": "draws", "L": "losses"}[team_result]] += 1
                 conference["gf"] += goals_for or 0
                 conference["ga"] += goals_against or 0
-        showcase = (not game.is_conference_game) or looks_like_showcase(game.event or "")
-        venue_type = "Showcase" if showcase else ("Home" if home else "Away")
+        venue_type = public_venue_type(game.is_conference_game, game.event, side)
         if filter == "home" and not home:
             continue
         if filter == "away" and home:
@@ -194,7 +193,8 @@ def team_schedule(
                 home_score=game.home_score,
                 away_score=game.away_score,
                 is_conference_game=game.is_conference_game,
-                venue_type=venue_type,
+                competition_kind=public_competition_kind(game.is_conference_game, game.competition_kind),  # type: ignore[arg-type]
+                venue_type=venue_type,  # type: ignore[arg-type]
                 team_result=team_result,
             )
         )

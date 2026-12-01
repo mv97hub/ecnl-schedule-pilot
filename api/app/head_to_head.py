@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.ingestion.normalizer import looks_like_showcase, split_venue
+from app.ingestion.normalizer import public_venue_type, split_venue
 from app.logos import club_logo
 from app.models import ScheduleGame, ScheduleTeam
 from app.schemas import (
@@ -75,10 +75,7 @@ def _perspective(game: ScheduleGame, team_id: int) -> tuple[bool, int | None, in
 
 def _long_venue(game: ScheduleGame, team_id: int) -> str:
     home, _, _ = _perspective(game, team_id)
-    showcase = (not game.is_conference_game) or looks_like_showcase(game.event or "")
-    if showcase:
-        return "Showcase"
-    return "Home" if home else "Away"
+    return public_venue_type(game.is_conference_game, game.event, "home" if home else "away")
 
 
 def _short_venue(game: ScheduleGame, team_id: int) -> str:

@@ -152,6 +152,70 @@ class StartupSchemaTests(unittest.TestCase):
         self.assertFalse(row.indisunique)
         self.assertIn("(club_id)", row[1])
 
+    def test_competition_kind_defaults_to_conference(self) -> None:
+        Base.metadata.create_all(engine)
+        SQLModel.metadata.create_all(engine)
+        ensure_result_columns()
+        with engine.connect() as connection:
+            column = connection.execute(
+                text(
+                    """
+                    SELECT column_default
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'game' AND column_name = 'competition_kind'
+                    """
+                )
+            ).scalar()
+            self.assertIn("conference", str(column))
+            self.assertIsNotNone(connection.execute(text("SELECT to_regclass('public.league_event')")).scalar())
+            kind = connection.execute(
+                text("SELECT competition_kind FROM game WHERE source_id = :id"),
+                {"id": GAME_SOURCE},
+            ).scalar()
+        if kind is None:
+            with Session(engine) as session:
+                home = ScheduleTeam(
+                    name="Probe Startup Kind",
+                    age_group="U13",
+                    tier="ECNL",
+                    conference="Probe Startup Conference",
+                    city="Jacksonville",
+                    state="FL",
+                    source_id=HOME_SOURCE,
+                )
+                away = ScheduleTeam(
+                    name="Probe Startup Kind Away",
+                    age_group="U13",
+                    tier="ECNL",
+                    conference="Probe Startup Conference",
+                    city="Tampa",
+                    state="FL",
+                    source_id=AWAY_SOURCE,
+                )
+                session.add_all((home, away))
+                session.flush()
+                session.add(
+                    ScheduleGame(
+                        home_team_id=home.id,
+                        away_team_id=away.id,
+                        starts_at=datetime(2026, 10, 24, 17, 0, tzinfo=UTC),
+                        venue_name="Probe Park",
+                        city="Jacksonville",
+                        state="FL",
+                        timezone="America/New_York",
+                        status="SCHEDULED",
+                        is_conference_game=True,
+                        source_id=GAME_SOURCE,
+                    )
+                )
+                session.commit()
+            with engine.connect() as connection:
+                kind = connection.execute(
+                    text("SELECT competition_kind FROM game WHERE source_id = :id"),
+                    {"id": GAME_SOURCE},
+                ).scalar()
+        self.assertEqual(kind, "conference")
+
 
 if __name__ == "__main__":
     unittest.main()

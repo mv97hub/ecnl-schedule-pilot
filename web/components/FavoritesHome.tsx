@@ -98,13 +98,36 @@ type Stop = {
   pinMissing: boolean;
   note: WeekendNote;
   kickoffs: Kickoff[];
+  eventLabel: string | null;
 };
 
 function stopDomId(day: string, venueKey: string): string {
   return `${day}-${venueKey}`.replace(/[^a-zA-Z0-9_-]+/g, "-");
 }
 
+function tripLabels(games: WeekendGame[]): Map<number, string> {
+  const groups = new Map<string, WeekendGame[]>();
+  for (const game of games) {
+    const kind = (game.competition_kind || "").toLowerCase();
+    if (kind !== "showcase" && kind !== "tournament" && kind !== "playoff") continue;
+    const label = (game.event || "").trim();
+    if (!label) continue;
+    const key = `${kind}|${label.toLowerCase()}|${game.venue_key}`;
+    const list = groups.get(key) ?? [];
+    list.push(game);
+    groups.set(key, list);
+  }
+  const labels = new Map<number, string>();
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    const earliest = [...list].sort((a, b) => a.day.localeCompare(b.day) || a.starts_at.localeCompare(b.starts_at))[0];
+    labels.set(earliest.id, (earliest.event || "").trim());
+  }
+  return labels;
+}
+
 function buildStops(games: WeekendGame[]): Stop[] {
+  const labels = tripLabels(games);
   const groups = new Map<string, Stop>();
   for (const game of games) {
     const key = stopDomId(game.day, game.venue_key);
@@ -128,6 +151,7 @@ function buildStops(games: WeekendGame[]): Stop[] {
       if (!current.pin && game.pin) current.pin = game.pin;
       if (game.pin_missing) current.pinMissing = true;
       if (!noteHasFamilyInfo(current.note)) current.note = game.note;
+      if (labels.has(game.id)) current.eventLabel = labels.get(game.id) ?? current.eventLabel;
       continue;
     }
     groups.set(key, {
@@ -141,6 +165,7 @@ function buildStops(games: WeekendGame[]): Stop[] {
       pinMissing: game.pin_missing,
       note: game.note,
       kickoffs: [kickoff],
+      eventLabel: labels.get(game.id) ?? null,
     });
   }
   return [...groups.values()];
@@ -482,6 +507,7 @@ export function FavoritesHome() {
                             <p className="text-sm text-stone-500">{stop.city}, {stop.state}</p>
                           </div>
                           <p className="mt-1 font-semibold text-ink">{stop.complex}</p>
+                          {stop.eventLabel ? <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-navy" data-event-label>{stop.eventLabel}</p> : null}
                         </button>
                         <ul className="mt-2 space-y-2">
                           {stop.kickoffs.map((kick) => {
