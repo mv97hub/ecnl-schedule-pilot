@@ -28,7 +28,7 @@ def run(full_pass: bool = False) -> int:
     run_id: int | None = None
     try:
         run_id = open_refresh(started, job="schedule")
-        payload = load()
+        payload = load(full_pass=full_pass)
         counts = upsert_published(payload, full_pass=full_pass)
         try:
             capture_live(payload)

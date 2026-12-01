@@ -16,6 +16,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.clubs import accumulate_records, club_detail, public_club_keys
+from app.ingestion.normalizer import public_competition_kind
 from app.favorites import read_favorites
 from app.locations import _listed_surface, _summarize, clean_venue_for_geocoding, make_venue_key
 from app.logos import club_logos
@@ -95,6 +96,8 @@ class WeekendRecentOut(BaseModel):
     squad: WeekendSquadOut
     opponent_name: str
     opponent_club_name: str | None = None
+    event: str | None = None
+    competition_kind: Literal["conference", "showcase", "tournament", "playoff"] = "conference"
 
 
 class WeekendGameOut(BaseModel):
@@ -118,6 +121,8 @@ class WeekendGameOut(BaseModel):
     pin: WeekendPinOut | None = None
     pin_missing: bool
     note: WeekendNoteOut
+    event: str | None = None
+    competition_kind: Literal["conference", "showcase", "tournament", "playoff"] = "conference"
 
 
 class WeekendMapOut(BaseModel):
@@ -342,6 +347,8 @@ def _recent_played(session: Session, scope: list[int], now: datetime) -> list[We
                 squad=_squad(ours),
                 opponent_name=opponent.name,
                 opponent_club_name=rival.name if rival is not None else None,
+                event=game.event,
+                competition_kind=public_competition_kind(game.is_conference_game, game.competition_kind),  # type: ignore[arg-type]
             )
         )
     return packed
@@ -537,6 +544,8 @@ def weekend_map(session: Session, user_id: int, today: date | None = None) -> We
                     pin=pin,
                     pin_missing=pin_missing,
                     note=notes.get(key, WeekendNoteOut()),
+                    event=game.event,
+                    competition_kind=public_competition_kind(game.is_conference_game, game.competition_kind),  # type: ignore[arg-type]
                 )
             )
 

@@ -1,4 +1,6 @@
 export type ScheduleFilter = "all" | "home" | "away";
+export type EventFilter = "all" | "conference" | "showcase" | "tournament" | "playoff";
+export type CompetitionKind = "conference" | "showcase" | "tournament" | "playoff";
 
 export type Team = {
   id: number;
@@ -38,6 +40,7 @@ export type Game = {
   home_score: number | null;
   away_score: number | null;
   is_conference_game: boolean;
+  competition_kind?: CompetitionKind;
   venue_type: VenueType;
   team_result: TeamResult;
 };
@@ -106,6 +109,7 @@ export type WeekendSquad = {
   field_name: string | null;
   venue_name: string;
   played_on: string;
+  competition_kind?: CompetitionKind;
 };
 
 export type NextWeekendSquad = {
@@ -114,6 +118,7 @@ export type NextWeekendSquad = {
   gender: "boys" | "girls";
   tier: string;
   game_date: string;
+  competition_kind?: CompetitionKind;
 };
 
 export type NextWeekendOpponent = {
@@ -396,6 +401,8 @@ export type LocationGame = {
   home_score: number | null;
   away_score: number | null;
   field_name: string | null;
+  event?: string | null;
+  competition_kind?: CompetitionKind;
 };
 
 export type TipVote = "up" | "down";
@@ -585,6 +592,8 @@ export type WeekendRecent = {
   squad: WeekendGame["squad"];
   opponent_name: string;
   opponent_club_name: string | null;
+  event?: string | null;
+  competition_kind?: CompetitionKind;
 };
 
 export type WeekendGame = {
@@ -614,6 +623,8 @@ export type WeekendGame = {
   pin: { latitude: number; longitude: number } | null;
   pin_missing: boolean;
   note: WeekendNote;
+  event?: string | null;
+  competition_kind?: CompetitionKind;
 };
 
 export type WeekendMap = {

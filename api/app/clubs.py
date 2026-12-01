@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.ingestion.normalizer import stored_team_name
+from app.ingestion.normalizer import public_competition_kind, stored_team_name
 from app.logos import published_logo_urls
 from app.models import Club, ScheduleGame, ScheduleTeam
 from app.schemas import (
@@ -159,6 +159,7 @@ class _Appearance:
     opponent_club_id: int
     opponent_name_key: str
     local_date: date
+    competition_kind: str
 
 
 def name_key(name: str) -> str:
@@ -307,6 +308,7 @@ def _collect_appearances(
                 opponent_club_id=int(opponent_club_id),
                 opponent_name_key=opponent_key,
                 local_date=local_date,
+                competition_kind=public_competition_kind(game.is_conference_game, game.competition_kind),
             )
         )
     return rows
@@ -327,6 +329,7 @@ def _squad_out(row: _Appearance) -> WeekendSquadOut:
         field_name=row.field_name,
         venue_name=row.venue_name,
         played_on=row.local_date,
+        competition_kind=row.competition_kind,  # type: ignore[arg-type]
     )
 
 
@@ -467,6 +470,7 @@ def _upcoming_block(
                         gender=row.gender,  # type: ignore[arg-type]
                         tier=row.tier,
                         game_date=row.local_date,
+                        competition_kind=row.competition_kind,  # type: ignore[arg-type]
                     )
                     for row in _unique_squads(group)
                 ],
@@ -482,7 +486,7 @@ def home_venues(games: list[ScheduleGame], team_ids: set[int]) -> list[ClubVenue
 
     buckets: dict[tuple[str, str, str], dict[str, object]] = {}
     for game in games:
-        if game.home_team_id not in team_ids:
+        if game.home_team_id not in team_ids or not game.is_conference_game:
             continue
         venue_name = " ".join((game.venue_name or "").split())
         if not venue_name:

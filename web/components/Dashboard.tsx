@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { BreadcrumbTrail } from "@/components/BreadcrumbTrail";
 import { ConferenceSelect } from "@/components/ConferenceSelect";
-import { FilterPills } from "@/components/FilterPills";
+import { EventPills, FilterPills } from "@/components/FilterPills";
 import { GenderPills } from "@/components/GenderPills";
 import { HeaderSelect } from "@/components/HeaderSelect";
 import { CalendarView, ScheduleBoard, ViewSwitch, type ScheduleView } from "@/components/ScheduleBoard";
@@ -20,7 +20,8 @@ import { useAccount } from "@/lib/useAccount";
 import { AGE_GROUPS, TIERS, ageGroupsFor, parseLeagueGender, type LeagueGender } from "@/lib/leagues";
 import { rememberSquad, rememberedSquad, shortConference } from "@/lib/selection";
 import { publicClubKey } from "@/lib/venueKey";
-import type { Game, ScheduleFilter, Team, TeamRecordSummary } from "@/lib/types";
+import { eventKind } from "@/components/KindBadge";
+import type { EventFilter, Game, ScheduleFilter, Team, TeamRecordSummary } from "@/lib/types";
 
 function teamTier(team: Team): (typeof TIERS)[number] {
   return team.tier === "ECNL-RL" ? "ECNL-RL" : "ECNL";
@@ -70,6 +71,7 @@ export function Dashboard() {
   const [clubName, setClubName] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [filter, setFilter] = useState<ScheduleFilter>("all");
+  const [eventFilter, setEventFilter] = useState<EventFilter>("all");
   const [view, setView] = useState<ScheduleView>("scorecard");
   const [games, setGames] = useState<Game[]>([]);
   const [summary, setSummary] = useState<TeamRecordSummary | null>(null);
@@ -248,7 +250,12 @@ export function Dashboard() {
   const selected = teams.find((team) => team.id === selectedId) ?? null;
   const visible = selected && teamTier(selected) === tier && selected.conference === conference && selected.age_group === ageGroup ? selected : null;
   const ageLabel = ageOptions.find((item) => item.value === ageGroup)?.label ?? ageGroup;
-  const shownGames = games.filter((game) => (filter === "all" ? true : game.side === filter));
+  const shownGames = games.filter((game) => {
+    if (filter !== "all" && game.side !== filter) return false;
+    if (eventFilter !== "all" && eventKind(game) !== eventFilter) return false;
+    return true;
+  });
+  const conferenceGames = games.filter((game) => game.is_conference_game);
   const clubKeys = useMemo(() => {
     const map = new Map<number, string>();
     for (const team of teams) {
@@ -428,7 +435,7 @@ export function Dashboard() {
         {visible && summary && (
           <TeamHero team={visible} summary={summary} games={games} ageLabel={ageLabel} logoUrl={teamLogo} clubId={clubId} gender={gender} />
         )}
-        {visible && games.length > 0 && <SeasonTimeline games={games} />}
+        {visible && conferenceGames.length > 0 && <SeasonTimeline games={conferenceGames} />}
 
         {error && (
           <div className="mt-4 rounded-xl border border-stone-300 bg-stone-50 px-4 py-3 text-sm text-ink">
@@ -439,13 +446,22 @@ export function Dashboard() {
         {visible && (
           <div className="mt-4 grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_26rem]">
             <div className="min-w-0">
-              <div className="mb-3 flex flex-nowrap items-center gap-1.5 overflow-x-auto">
-                <ViewSwitch value={view} onChange={setView} />
-                <FilterPills
-                  value={filter}
+              <div className="mb-3 flex flex-col gap-2">
+                <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto">
+                  <ViewSwitch value={view} onChange={setView} />
+                  <FilterPills
+                    value={filter}
+                    onChange={(next) => {
+                      if (next === filter) return;
+                      setFilter(next);
+                    }}
+                  />
+                </div>
+                <EventPills
+                  value={eventFilter}
                   onChange={(next) => {
-                    if (next === filter) return;
-                    setFilter(next);
+                    if (next === eventFilter) return;
+                    setEventFilter(next);
                   }}
                 />
               </div>

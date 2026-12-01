@@ -3,6 +3,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { ClubMark } from "@/components/ClubMark";
+import { KindBadge, eventKind } from "@/components/KindBadge";
 import { VenueGuideLink } from "@/components/VenueGuideLink";
 import { easternStamp } from "@/lib/format";
 import { clubPlacesHref } from "@/lib/venueKey";
@@ -124,6 +125,11 @@ export function ScheduleCard({
           {stamp && (
             <p className="mt-0.5 text-xs leading-tight text-stone-500">{completed || postponed ? stamp.dateLabel : `${stamp.weekday}, ${stamp.dateLabel}`}</p>
           )}
+          {eventKind(game) !== "conference" ? (
+            <div className="mt-1">
+              <KindBadge kind={eventKind(game)} />
+            </div>
+          ) : null}
           <PlaceLink
             clubKey={clubKey}
             label={`Open ${game.venue_name}${field ? `, ${field}` : ""} on Places`}

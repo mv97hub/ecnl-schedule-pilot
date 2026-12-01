@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 
 import { ClubMark } from "@/components/ClubMark";
+import { eventKind, kindWord } from "@/components/KindBadge";
 import { FieldBadge, PlaceLink, ScheduleCard, ScoutLink, fieldClubKey, fieldLabel } from "@/components/ScheduleCard";
 import { VenueGuideLink } from "@/components/VenueGuideLink";
 import { easternStamp, easternToday, teamScoreline } from "@/lib/format";
@@ -108,7 +109,7 @@ function ListView({ games, teamId, clubKeys }: { games: Game[]; teamId: number; 
                       ) : (
                         <span className="text-ink">{stamp?.clock}</span>
                       )}
-                      <span className="mt-0.5 block text-xs text-stone-400">{game.side === "home" ? "Home" : "Away"}</span>
+                      <span className="mt-0.5 block text-xs text-stone-400">{eventKind(game) === "conference" ? (game.side === "home" ? "Home" : "Away") : kindWord(eventKind(game))}</span>
                     </span>
                   </li>
                 );

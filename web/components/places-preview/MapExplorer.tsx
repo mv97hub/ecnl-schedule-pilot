@@ -6,13 +6,15 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 
 import { TermsCheckbox } from "@/components/CommentFields";
+import { KindBadge } from "@/components/KindBadge";
 import { ClubMark } from "@/components/ClubMark";
 import { TipCounts, tipCountMap, tipMark } from "@/components/TipMarks";
 import { sortTips } from "@/components/TipVotes";
 import { acceptTerms, fetchClubCatalog, fetchClubLocations, fetchClubMap, fetchFieldMap, fetchLocationDetail, postRating, voteRecommendation } from "@/lib/api";
+import { easternStamp } from "@/lib/format";
 import type { MapFieldPoint, MapTipPoint } from "@/lib/api";
 import { signInHref, useAccount, type WebsiteAccount } from "@/lib/useAccount";
-import type { ClubListItem, ClubLocationTip, LocationAggregate, LocationCard, LocationDetail, LocationScores, LocationTip, MyRating, TipCategory, TipVote } from "@/lib/types";
+import type { ClubListItem, ClubLocationTip, LocationAggregate, LocationCard, LocationDetail, LocationGame, LocationScores, LocationTip, MyRating, TipCategory, TipVote } from "@/lib/types";
 
 import { FieldMap, MapLegend, type MapPin } from "./FieldMap";
 import { PreviewBack, TipCard, scoreText } from "./bits";
@@ -696,6 +698,35 @@ export function MapExplorerDirectory() {
   );
 }
 
+function FieldGames({ games, label }: { games: LocationGame[]; label: string }) {
+  if (games.length === 0) return null;
+  return (
+    <div className="mt-4">
+      <h2 className="text-sm font-semibold uppercase tracking-[0.16em] text-stone-500">{label}</h2>
+      <ul className="mt-2 divide-y divide-stone-100 rounded-2xl border border-stone-200 bg-white">
+        {games.map((game) => {
+          const stamp = easternStamp(game.starts_at);
+          return (
+            <li key={game.id} className="px-4 py-3 text-sm" data-field-game={game.id}>
+              <div className="flex items-baseline justify-between gap-3">
+                <p className="font-medium text-navy">
+                  {game.home_team} vs {game.away_team}
+                </p>
+                <KindBadge kind={game.competition_kind} />
+              </div>
+              <p className="text-stone-500">
+                {stamp ? stamp.dateLabel : "Date TBD"}
+                {game.event ? ` · ${game.event}` : ""}
+                {game.field_name ? ` · ${game.field_name}` : ""}
+              </p>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 export function MapExplorerField({ venueKey, clubId = "" }: { venueKey: string; clubId?: string }) {
   const router = useRouter();
   const account = useAccount();
@@ -827,6 +858,10 @@ export function MapExplorerField({ venueKey, clubId = "" }: { venueKey: string; 
             <div className="mt-6">
               <FieldScorecard detail={detail} account={account} returnHref={returnHref} onDetail={setDetail} />
             </div>
+            <section aria-label="Games at this field">
+              <FieldGames games={detail.upcoming} label="Upcoming" />
+              <FieldGames games={detail.recent} label="Recent" />
+            </section>
             <div className="mt-6 grid items-start gap-4 lg:grid-cols-[minmax(18rem,24rem)_minmax(0,1fr)]">
               <section aria-label="Available tips">
                 <h2 className="text-lg font-semibold text-navy">Available tips</h2>

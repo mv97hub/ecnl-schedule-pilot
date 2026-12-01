@@ -30,7 +30,7 @@ from app.auth import author_for, bearer_token, has_current_terms, require_admin,
 from app.clubs import club_location_source
 from app.logos import published_logo_urls
 from app.database import get_session
-from app.ingestion.normalizer import split_venue
+from app.ingestion.normalizer import public_competition_kind, split_venue
 from app.models import (
     AppUser,
     Club,
@@ -447,6 +447,8 @@ class LocationGameOut(BaseModel):
     home_score: int | None
     away_score: int | None
     field_name: str | None
+    event: str | None = None
+    competition_kind: Literal["conference", "showcase", "tournament", "playoff"] = "conference"
 
 
 class RecommendationOut(BaseModel):
@@ -757,6 +759,8 @@ def _games(session: Session, game_ids: list[int], now: datetime) -> tuple[list[L
             home_score=row.home_score,
             away_score=row.away_score,
             field_name=field_name,
+            event=row.event,
+            competition_kind=public_competition_kind(row.is_conference_game, row.competition_kind),  # type: ignore[arg-type]
         )
 
     return [pack(row) for row in upcoming[:GAME_LIMIT]], [pack(row) for row in recent[:GAME_LIMIT]]

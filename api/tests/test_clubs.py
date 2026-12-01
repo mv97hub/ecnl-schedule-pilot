@@ -592,12 +592,8 @@ class ClubRouteTests(unittest.TestCase):
         self.assertIn(coming.isoformat(), upcoming_days)
 
         venue_names = [venue["venue_name"] for venue in body["venues"]]
-        self.assertEqual(venue_names, ["Probe Annex", "Probe Complex"])
-        annex = body["venues"][0]
-        self.assertEqual(annex["city"], "Orlando")
-        self.assertIsNone(annex["field_name"])
-        self.assertIsNone(annex["latitude"])
-        complex_row = body["venues"][1]
+        self.assertEqual(venue_names, ["Probe Complex"])
+        complex_row = body["venues"][0]
         self.assertEqual(complex_row["city"], "Jacksonville")
         self.assertIsNone(complex_row["field_name"])
         self.assertEqual(complex_row["latitude"], 30.5)

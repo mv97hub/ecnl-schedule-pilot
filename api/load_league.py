@@ -608,7 +608,7 @@ def write_payload(teams: list[dict], games: list[dict]) -> dict:
     return payload
 
 
-def load() -> dict:
+def load(*, full_pass: bool = False) -> dict:
     teams: list[dict] = []
     games: list[dict] = []
     flights: list[dict] = []
@@ -617,6 +617,12 @@ def load() -> dict:
         teams.extend(downloaded["teams"])
         games.extend(downloaded["games"])
         flights.extend(downloaded["flights"])
+    try:
+        from app.ingestion.national_events import merge_national_games
+
+        merge_national_games(games, full_pass=full_pass)
+    except Exception as exc:
+        print(f"National events skipped error={exc}", flush=True)
     payload = write_payload(teams, games)
     payload["flights"] = flights
     return payload

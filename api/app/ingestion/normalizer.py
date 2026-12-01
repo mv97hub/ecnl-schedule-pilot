@@ -112,6 +112,30 @@ def counts_as_conference(*parts: str) -> bool:
     return not any(_NON_CONFERENCE.search(part or "") for part in parts)
 
 
+def public_competition_kind(is_conference_game: bool, competition_kind: str | None) -> str:
+    """Conference games stay conference. Other rows use the stored national kind."""
+
+    if is_conference_game:
+        return "conference"
+    kind = (competition_kind or "showcase").strip().casefold()
+    if kind in {"showcase", "tournament", "playoff"}:
+        return kind
+    return "showcase"
+
+
+def public_venue_type(is_conference_game: bool, event: str | None, side: str) -> str:
+    """Home, Away, or Showcase. Installed clients reject any other word.
+
+    Tournament and playoff stay on competition_kind. A non-conference game,
+    and a conference row whose event text already looked like a showcase,
+    still come back as Showcase.
+    """
+
+    if (not is_conference_game) or looks_like_showcase(event or ""):
+        return "Showcase"
+    return "Home" if side == "home" else "Away"
+
+
 def split_location(raw: str) -> tuple[str, str, str]:
     """Return complex name, field number, and 'City, ST' peeled off the end."""
 

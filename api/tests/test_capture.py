@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import sys
 import unittest
+from contextlib import redirect_stdout
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -82,12 +84,15 @@ class CaptureTests(unittest.TestCase):
     def _cleanup(self) -> None:
         with Session(engine) as session:
             team_ids = select(ScheduleTeam.id).where(ScheduleTeam.source_id.in_([HOME, AWAY, BOY, GIRL, SHOW_HOME, SHOW_AWAY]))
+            national_teams = select(ScheduleTeam.id).where(ScheduleTeam.name.like("Probe National %"))
             session.execute(
                 delete(ScheduleGame).where(
                     or_(
                         ScheduleGame.source_id.in_([LEAGUE_GAME, SHOW_GAME, PLAYOFF_GAME]),
                         ScheduleGame.home_team_id.in_(team_ids),
                         ScheduleGame.away_team_id.in_(team_ids),
+                        ScheduleGame.home_team_id.in_(national_teams),
+                        ScheduleGame.away_team_id.in_(national_teams),
                     )
                 )
             )
@@ -96,7 +101,15 @@ class CaptureTests(unittest.TestCase):
                     ConferenceStanding.conference.in_(["Probe Capture Conf", "Probe Capture East", "ECNL Girls Probe Capture East"])
                 )
             )
-            session.execute(delete(ScheduleTeam).where(ScheduleTeam.source_id.in_([HOME, AWAY, BOY, GIRL, SHOW_HOME, SHOW_AWAY])))
+            session.execute(
+                delete(ScheduleTeam).where(
+                    or_(
+                        ScheduleTeam.source_id.in_([HOME, AWAY, BOY, GIRL, SHOW_HOME, SHOW_AWAY]),
+                        ScheduleTeam.name.like("Probe National %"),
+                    )
+                )
+            )
+            session.execute(delete(ConferenceStanding).where(ConferenceStanding.conference == "Probe National Conf"))
             session.execute(delete(Player).where(Player.source_id == PLAYER))
             if self.refresh_ids:
                 session.execute(delete(DataRefresh).where(DataRefresh.id.in_(self.refresh_ids)))
@@ -369,6 +382,210 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(home["games_played"], 1)
         self.assertEqual(home["goal_diff"], 1)
         self.assertIsNone(home["capped_goal_diff"])
+
+    def test_national_group_play_super_cup_and_playoffs_stay_out_of_the_table(self) -> None:
+        from app.ingestion.national_events import game_row_from_match
+        from app.predictions import predicted_table
+        from app.routers.teams import team_schedule
+
+        home_source = 910000901
+        away_source = 910000902
+        club_home = 910000911
+        club_away = 910000912
+        teams = [
+            {
+                "source_id": home_source,
+                "name": "Probe National Home",
+                "age_group": "U16",
+                "tier": "ECNL-RL",
+                "conference": "Probe National Conf",
+                "city": "Houston",
+                "state": "TX",
+                "gender": "boys",
+                "club_id": club_home,
+            },
+            {
+                "source_id": away_source,
+                "name": "Probe National Away",
+                "age_group": "U16",
+                "tier": "ECNL-RL",
+                "conference": "Probe National Conf",
+                "city": "Miami",
+                "state": "FL",
+                "gender": "boys",
+                "club_id": club_away,
+            },
+        ]
+        league = {
+            "source_id": 910000921,
+            "home_source_id": home_source,
+            "away_source_id": away_source,
+            "age_group": "U16",
+            "gender": "boys",
+            "starts_at": _kickoff(),
+            "timezone": "America/Chicago",
+            "venue_name": "Probe National Park",
+            "city": "Houston",
+            "state": "TX",
+            "event": None,
+            "status": "COMPLETED",
+            "home_score": 2,
+            "away_score": 1,
+            "is_conference_game": True,
+        }
+
+        def national(match_id: int, catalog: str, flight: str) -> dict:
+            row = game_row_from_match(
+                {
+                    "matchID": match_id,
+                    "hometeamID": match_id + 50,
+                    "awayteamID": match_id + 80,
+                    "homeTeamClubID": club_home,
+                    "awayTeamClubID": club_away,
+                    "homeTeam": "Probe National Home ECNL RL B2010",
+                    "awayTeam": "Probe National Away ECNL RL B2010",
+                    "gameDate": "2026-11-21T10:00:00",
+                    "complex": "Reach 11 Sports Complex",
+                    "venue": "Field 1",
+                    "type": "Group Play",
+                    "friendly": 0,
+                    "flagText": "box score",
+                    "hometeamscore": 9,
+                    "awayteamscore": 0,
+                },
+                catalog_name=catalog,
+                flight_name=flight,
+                age="U16",
+                gender="boys",
+                fallback_tier="ECNL",
+                city="Phoenix",
+                state="AZ",
+            )
+            self.assertIsNotNone(row)
+            assert row is not None
+            return row
+
+        showcase = national(910000931, "ECNL Phoenix", "Bomba")
+        cup = national(910000932, "ECNL Phoenix", "West Coast Super Cup")
+        playoff = national(910000933, "ECNL Playoffs", "Gold")
+        self.assertEqual(
+            (showcase["competition_kind"], cup["competition_kind"], playoff["competition_kind"]),
+            ("showcase", "tournament", "playoff"),
+        )
+        self.assertTrue(all(row["is_conference_game"] is False for row in (showcase, cup, playoff)))
+        upsert_published({"teams": teams, "games": [league, showcase, cup, playoff]}, refresh_standings=False)
+        again = upsert_published({"teams": teams, "games": [showcase]}, refresh_standings=False)
+        self.assertEqual(again.games, 0)
+        with Session(engine) as session:
+            stored = list(session.scalars(select(ScheduleTeam).where(ScheduleTeam.name.like("Probe National %"))).all())
+            self.assertEqual(sorted(team.name for team in stored), ["Probe National Away", "Probe National Home"])
+            rows = ecnl_standings(session, "Probe National Conf", "U16", "ECNL-RL", "boys")
+            home = next(row for row in rows if row["team_name"] == "Probe National Home")
+            self.assertEqual((home["games_played"], home["goal_diff"]), (1, 1))
+            predicted = predicted_table(session, "Probe National Conf", "ECNL-RL", "U16", "boys")
+            predicted_home = next(row for row in predicted["rows"] if row["team_name"] == "Probe National Home")
+            self.assertEqual((predicted_home["games_played"], predicted_home["goals_for"]), (1, 2))
+            home_id = next(team.id for team in stored if team.name == "Probe National Home")
+            schedule = team_schedule(int(home_id), session, filter="all")
+            saved = list(session.scalars(select(ScheduleGame).where(ScheduleGame.source_id == 910000931)).all())
+        self.assertEqual(len(saved), 1)
+        by_kind = {game.competition_kind: game.venue_type for game in schedule.games}
+        self.assertEqual(by_kind, {"conference": "Home", "showcase": "Showcase", "tournament": "Showcase", "playoff": "Showcase"})
+        self.assertEqual(schedule.team_record_summary.conference_record, "1-0-0")
+        self.assertEqual(schedule.team_record_summary.overall_record, "4-0-0")
+
+    def test_national_match_skips_when_the_squad_is_not_exactly_one(self) -> None:
+        club_home = 910000951
+        club_away = 910000952
+        teams = [
+            {
+                "source_id": 910000941,
+                "name": "Probe National White",
+                "age_group": "U15",
+                "tier": "ECNL",
+                "conference": "Probe National Conf",
+                "city": "San Diego",
+                "state": "CA",
+                "gender": "boys",
+                "club_id": club_home,
+            },
+            {
+                "source_id": 910000942,
+                "name": "Probe National Black",
+                "age_group": "U15",
+                "tier": "ECNL",
+                "conference": "Probe National Conf",
+                "city": "San Diego",
+                "state": "CA",
+                "gender": "boys",
+                "club_id": club_home,
+            },
+            {
+                "source_id": 910000943,
+                "name": "Probe National Solo",
+                "age_group": "U15",
+                "tier": "ECNL",
+                "conference": "Probe National Conf",
+                "city": "Irvine",
+                "state": "CA",
+                "gender": "boys",
+                "club_id": club_away,
+            },
+        ]
+
+        def game(match_id: int, home_name: str) -> dict:
+            return {
+                "source_id": match_id,
+                "home_source_id": match_id + 10,
+                "away_source_id": match_id + 20,
+                "home_club_id": club_home,
+                "away_club_id": club_away,
+                "home_name": home_name,
+                "away_name": "Probe National Solo",
+                "home_tier": "ECNL",
+                "away_tier": "ECNL",
+                "age_group": "U15",
+                "gender": "boys",
+                "starts_at": _kickoff(),
+                "timezone": "America/Los_Angeles",
+                "venue_name": "Probe National Complex",
+                "city": "Phoenix",
+                "state": "AZ",
+                "event": "ECNL Phoenix",
+                "status": "SCHEDULED",
+                "home_score": None,
+                "away_score": None,
+                "is_conference_game": False,
+                "competition_kind": "showcase",
+            }
+
+        upsert_published({"teams": teams, "games": []}, refresh_standings=False)
+        with redirect_stdout(io.StringIO()) as stdout:
+            kept = upsert_published(
+                {"teams": teams, "games": [game(910000961, "Probe National White ECNL B2011")]},
+                refresh_standings=False,
+            )
+        self.assertEqual(kept.games, 1)
+        with redirect_stdout(io.StringIO()) as stdout:
+            skipped = upsert_published(
+                {"teams": teams, "games": [game(910000962, "Someone Else ECNL B2011")]},
+                refresh_standings=False,
+            )
+        printed = stdout.getvalue()
+        self.assertEqual(skipped.games, 0)
+        self.assertIn("National game skipped match=910000962 side=home", printed)
+        with Session(engine) as session:
+            white = session.scalar(select(ScheduleTeam).where(ScheduleTeam.source_id == 910000941))
+            black = session.scalar(select(ScheduleTeam).where(ScheduleTeam.source_id == 910000942))
+            assert white is not None and black is not None and white.id is not None
+            attached = session.scalar(select(ScheduleGame).where(ScheduleGame.source_id == 910000961))
+            missing = session.scalar(select(ScheduleGame).where(ScheduleGame.source_id == 910000962))
+            self.assertIsNotNone(attached)
+            assert attached is not None
+            self.assertEqual(attached.home_team_id, white.id)
+            self.assertNotEqual(attached.home_team_id, black.id)
+            self.assertIsNone(missing)
+            self.assertEqual(session.scalar(select(ScheduleTeam).where(ScheduleTeam.source_id == 910000961)), None)
 
     def test_schedule_refresh_ignores_a_reference_job(self) -> None:
         schedule_at = datetime(2099, 1, 2, 3, 4, 5, tzinfo=UTC)

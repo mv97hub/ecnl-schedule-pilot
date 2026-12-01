@@ -4,7 +4,7 @@ from datetime import date as DateValue
 from datetime import UTC, datetime
 from datetime import time as TimeValue
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlmodel import Field, SQLModel
 
@@ -63,6 +63,10 @@ class ScheduleGame(Base):
             "status IN ('SCHEDULED', 'COMPLETED', 'POSTPONED', 'CANCELLED')",
             name="ck_game_status",
         ),
+        CheckConstraint(
+            "competition_kind IN ('conference', 'showcase', 'tournament', 'playoff')",
+            name="ck_game_competition_kind",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -78,6 +82,9 @@ class ScheduleGame(Base):
     home_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     away_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     is_conference_game: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    competition_kind: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="conference", server_default="conference"
+    )
     source_id: Mapped[int | None] = mapped_column(Integer, nullable=True, unique=True)
     venue_address: Mapped[str | None] = mapped_column(Text, nullable=True)
     venue_zip: Mapped[str | None] = mapped_column(String(16), nullable=True)
@@ -90,6 +97,42 @@ class ScheduleGame(Base):
 
     home_team: Mapped[ScheduleTeam] = relationship(back_populates="home_games", foreign_keys=[home_team_id])
     away_team: Mapped[ScheduleTeam] = relationship(back_populates="away_games", foreign_keys=[away_team_id])
+
+
+class LeagueEvent(Base):
+    """One national showcase, tournament, or playoff on the 2026-27 calendar.
+
+    `source_event_id` stays empty until a feature page links an AthleteOne event.
+    Games are not invented for a row that has no id.
+    """
+
+    __tablename__ = "league_event"
+    __table_args__ = (
+        UniqueConstraint("season", "org_id", "name", name="uq_league_event_name"),
+        CheckConstraint(
+            "kind IN ('showcase', 'tournament', 'playoff')",
+            name="ck_league_event_kind",
+        ),
+        CheckConstraint(
+            "gender IN ('boys', 'girls')",
+            name="ck_league_event_gender",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_event_id: Mapped[int | None] = mapped_column(Integer, nullable=True, unique=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    season: Mapped[str] = mapped_column(String(16), nullable=False)
+    org_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    gender: Mapped[str] = mapped_column(String(8), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    start_date: Mapped[DateValue | None] = mapped_column(Date, nullable=True)
+    end_date: Mapped[DateValue | None] = mapped_column(Date, nullable=True)
+    feature_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    city: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    state: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    venue_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    last_game_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class DataRefresh(Base):

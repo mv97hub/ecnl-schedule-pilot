@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.clubs import accumulate_records, club_detail
 from app.database import get_session
+from app.ingestion.normalizer import public_competition_kind
 from app.logos import club_logos
 from app.models import ScheduleGame as Game, ScheduleTeam as Team
 from app.routers.teams import parse_team_ids
@@ -74,6 +75,7 @@ def _game_out(game: Game, team_id: int, logos: dict[int, str | None]) -> MobileG
         team_result=_marker(goals_for, goals_against) if completed else None,  # type: ignore[arg-type]
         latitude=game.venue_lat,
         longitude=game.venue_lng,
+        competition_kind=public_competition_kind(game.is_conference_game, game.competition_kind),  # type: ignore[arg-type]
     )
 
 

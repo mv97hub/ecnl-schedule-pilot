@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { ClubMark } from "@/components/ClubMark";
+import { KindBadge, kindWord } from "@/components/KindBadge";
 import { fetchClub, fetchClubs } from "@/lib/api";
 import { goalDifference, mapsUrl } from "@/lib/format";
 import type { ClubDetail, ClubListItem, ClubRecord, ClubSquad, ClubVenue, WeekendScorecard, WeekendSquad } from "@/lib/types";
@@ -160,6 +161,7 @@ function WeekendCard({ card }: { card: WeekendScorecard }) {
             </Link>{" "}
             {resultRest(row)}
             <span className="text-stone-500"> · {formatDay(row.played_on)}</span>
+            {kindWord(row.competition_kind) ? <span className="ml-2"><KindBadge kind={row.competition_kind} /></span> : null}
           </li>
         ))}
       </ul>
@@ -192,6 +194,7 @@ function UpcomingBox({ club }: { club: ClubDetail }) {
                             {squadPhrase(squad)}
                           </Link>
                           <span className="text-stone-500"> · {formatDay(squad.game_date)}</span>
+                          {kindWord(squad.competition_kind) ? <span className="ml-2"><KindBadge kind={squad.competition_kind} /></span> : null}
                         </span>
                       ))}
                     </p>
@@ -360,7 +363,7 @@ export function ClubBoard({ clubId }: { clubId: string }) {
                   </div>
                   <div>
                     <dt className="text-[10px] font-medium uppercase tracking-wide text-stone-400">Goal difference</dt>
-                    <dd className="text-lg font-semibold leading-tight text-navy">{goalDifference(club.record.goal_diff, 0)}</dd>
+                    <dd data-goal-difference className="text-lg font-semibold leading-tight text-navy">{goalDifference(club.conference_record.goal_diff, 0)}</dd>
                   </div>
                 </dl>
               </div>
