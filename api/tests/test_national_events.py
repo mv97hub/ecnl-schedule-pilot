@@ -190,6 +190,46 @@ class NationalEventTests(unittest.TestCase):
                 session.execute(delete(LeagueEvent).where(LeagueEvent.name == "Probe National Playoffs"))
                 session.commit()
 
+    def test_same_source_event_id_in_one_session_updates_the_pending_row(self) -> None:
+        from app.ingestion.national_events import _upsert_catalog
+
+        ensure_refresh_tables()
+        source_event_id = 88004414
+        boys = {
+            "name": "Probe Shared New Jersey",
+            "feature_url": "https://theecnl.com/feature/PROBE-NJ",
+            "start_date": date(2026, 8, 21),
+            "end_date": date(2026, 8, 23),
+            "city": "Wayne",
+            "state": "NJ",
+            "venue_name": "Probe Complex",
+        }
+        girls = {
+            **boys,
+            "name": "Probe Shared New Jersey Girls",
+        }
+        try:
+            with Session(engine) as session:
+                first = _upsert_catalog(
+                    session, org_id=12, gender="boys", parsed=boys, source_event_id=source_event_id
+                )
+                second = _upsert_catalog(
+                    session, org_id=9, gender="girls", parsed=girls, source_event_id=source_event_id
+                )
+                session.commit()
+                rows = list(
+                    session.scalars(select(LeagueEvent).where(LeagueEvent.source_event_id == source_event_id)).all()
+                )
+            self.assertIs(first, second)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0].org_id, 12)
+            self.assertEqual(rows[0].gender, "boys")
+            self.assertEqual(rows[0].name, "Probe Shared New Jersey")
+        finally:
+            with Session(engine) as session:
+                session.execute(delete(LeagueEvent).where(LeagueEvent.source_event_id == source_event_id))
+                session.commit()
+
 
 if __name__ == "__main__":
     unittest.main()
