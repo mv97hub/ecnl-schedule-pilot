@@ -37,25 +37,25 @@ EASTERN = ZoneInfo("America/New_York")
 KIND_VALUES = ("showcase", "tournament", "playoff")
 SCHEDULE_PAGES = (
     {
-        "url": "https://theecnl.com/sports/2026-27-ecnl-boys-schedule",
+        "url": "https://theecnl.com/sports/ecnl-boys/schedule/2026-27",
         "org_id": 12,
         "gender": "boys",
         "tier": "ECNL",
     },
     {
-        "url": "https://theecnl.com/sports/2026-27-ecnl-girls-schedule",
+        "url": "https://theecnl.com/sports/ecnl-girls/schedule/2026-27",
         "org_id": 9,
         "gender": "girls",
         "tier": "ECNL",
     },
     {
-        "url": "https://theecnl.com/sports/2026-27-ecnl-regional-league-boys-schedule",
+        "url": "https://theecnl.com/sports/ecnl-regional-league-boys/schedule/2026-27",
         "org_id": 16,
         "gender": "boys",
         "tier": "ECNL-RL",
     },
     {
-        "url": "https://theecnl.com/sports/2026-27-ecnl-regional-league-girls-schedule",
+        "url": "https://theecnl.com/sports/ecnl-regional-league-girls/schedule/2026-27",
         "org_id": 13,
         "gender": "girls",
         "tier": "ECNL-RL",

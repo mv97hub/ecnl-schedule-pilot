@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.database import engine
 from app.ingestion.national_events import (
+    SCHEDULE_PAGES,
     competition_kind,
     event_id_from_feature,
     flights_from_schedule,
@@ -102,6 +103,17 @@ class NationalEventTests(unittest.TestCase):
         assert playoff is not None
         self.assertEqual(playoff["competition_kind"], "playoff")
         self.assertFalse(playoff["is_conference_game"])
+
+    def test_schedule_pages_use_the_current_season_paths(self) -> None:
+        self.assertEqual(
+            [page["url"] for page in SCHEDULE_PAGES],
+            [
+                "https://theecnl.com/sports/ecnl-boys/schedule/2026-27",
+                "https://theecnl.com/sports/ecnl-girls/schedule/2026-27",
+                "https://theecnl.com/sports/ecnl-regional-league-boys/schedule/2026-27",
+                "https://theecnl.com/sports/ecnl-regional-league-girls/schedule/2026-27",
+            ],
+        )
 
     def test_schedule_page_keeps_feature_links_and_skips_conference_names(self) -> None:
         html = (FIXTURES / "national_schedule.html").read_text()
