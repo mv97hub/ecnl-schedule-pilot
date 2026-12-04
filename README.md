@@ -123,6 +123,7 @@ api/
   app/schemas.py           Response models
   app/routers/             HTTP routes listed above
   app/refresh.py           In-place upsert of team, game, and standings; data_refresh rows
+  app/score_refresh.py     Today's status and score update from stored flights
   app/capture.py           Clubs, coaches, players, ratings, playoff, weather, live events
   app/standings.py         Official and calculated conference tables
   app/predictions.py       Predicted conference table
@@ -138,6 +139,7 @@ api/
   refresh_league.py        Schedule cron entrypoint
   refresh_people.py        People cron entrypoint
   refresh_reference.py     Reference cron entrypoint
+  refresh_scores.py        Today's status and scores only
   seed.py                  Drop and reload team, game, and conference_standing from the JSON file
   data/ecnl_boys_2026_27.json
   tests/                   unittest modules
@@ -157,6 +159,7 @@ Tests, all under `api/tests/`:
 | Module | Covers |
 | --- | --- |
 | `test_refresh.py` | In-place league upsert, the seven-day skip, and `data_refresh` success and failure. |
+| `test_score_refresh.py` | Today's score update from stored flights, with AthleteOne HTTP mocked. |
 | `test_capture.py` | People and reference pulls, and that `/data-refresh` ignores a reference job. |
 | `test_ingestion.py` | Ingest parsing, ingest endpoints, and the scouting meter. |
 | `test_startup_schema.py` | Columns added on startup. |
@@ -176,7 +179,7 @@ Tests, all under `api/tests/`:
 
 ## Batch jobs
 
-Three jobs write a `data_refresh` row: `schedule`, `people`, and `reference`. Two more scripts download or reload data and do not write `data_refresh`. None of these scripts drop the database except `seed.py`, which drops three tables and is not a cron job.
+Three job names write a `data_refresh` row: `schedule`, `people`, and `reference`. `refresh_scores.py` writes a row with `job` `schedule`, because that column only allows those three values. `load_league.py` and `seed.py` do not write `data_refresh`. None of these scripts drop the database except `seed.py`, which drops three tables and is not a cron job.
 
 Every refresh opens a `data_refresh` row with `status` `running`, then sets `success` or `failure` and `finished_at`. A failure updates only that row. Older success rows stay. `error` is truncated to 4000 characters, and a Postgres URL in the message is redacted. Counts on a success row are `teams_count`, `games_count`, and `scores_count`. The people and reference jobs reuse those three columns for different counts. The log line is the one to read.
 
@@ -257,6 +260,22 @@ For each of the four orgs it upserts `club` from the org club list. `club.id` is
 `data_refresh.teams_count` is club rows upserted, including updates. `games_count` is new `team_event` rows only. `scores_count` is 0. The log prints `clubs=<n> squads=<n>`.
 
 Success is `Reference refresh success <UTC time>` and a `data_refresh` row with `job` `reference` and `status` `success`. Failure is `Reference refresh failure <UTC time> <error>`.
+
+### Scores: `refresh_scores.py`
+
+Writes today's status and scores onto games that are already stored. It does not download the season, insert teams or games, rebuild standings, or change `refresh_league.py`.
+
+```bash
+cd api && python refresh_scores.py
+```
+
+A game is included when its kickoff's local date is today. Local date is `starts_at` in `game.timezone`, or `America/New_York` when that zone is missing or invalid. That set includes a kickoff later today and a row still `SCHEDULED` after an earlier kickoff on the same local day.
+
+Conference flights come from `team_event` rows with `kind` `league` for the clubs in those conference games. When both clubs share a flight, that shared flight is the one requested. National events come from `league_event.source_event_id` when `start_date` and `end_date` cover today. Today for the catalog is the current date in `America/New_York`, plus the local date of a selected game. Each distinct flight is one `Event/get-schedules-by-flight` request. `get-event-schedule-or-standings` runs only when that event has no stored `team_event` flight id. `matchID` is matched to `game.source_id`. Only `status`, `home_score`, and `away_score` change. A conference game with no stored flight is not passed to `download_league`. It changes only when a national event schedule fetched for today contains its `matchID`.
+
+This command does not call `load()`, theecnl.com, zip lookup, `capture_live`, or `replace_ecnl_standings`.
+
+`data_refresh.job` is `schedule`. The check constraint does not allow another job name. `teams_count` and `games_count` are 0. `scores_count` is the number of games whose status or score changed. Success ends with `Score refresh success <UTC time>`. Failure ends with `Score refresh failure <UTC time> <error>` and does not change scores. A successful row is a `schedule` success, so `GET /data-refresh` returns that finish time.
 
 ### Download and one-time load
 
@@ -390,19 +409,19 @@ The people job, the reference job, and `capture_live` (the end of the schedule j
 
 ## Cron setup
 
-Nothing in this repository schedules a refresh. There is no `render.yaml`, crontab, or other start command. The only invocations are the three scripts below, run by hand or by a Render cron service you configure in the dashboard. `refresh_league.py` then calls `capture_live`. That is not a fourth job. Tests call the Python functions directly and do not name a schedule.
+Nothing in this repository schedules a refresh. There is no `render.yaml`, crontab, or other start command. The invocations are the scripts in the table below, run by hand or by a Render cron service you configure in the dashboard. `refresh_league.py` then calls `capture_live`. That is not its own job. `refresh_scores.py` is a separate command and reuses the `schedule` job name. Tests call the Python functions directly and do not name a schedule.
 
 No code, comment, or test names a 12-hour league refresh. The schedule interval is set in Render and is not in the repo. The cron command for that job omits `--full`. The people and reference module docstrings say weekly and monthly. They do not name a day or an hour, and they do not name a Render schedule expression.
 
-The running API and each cron job read the same five environment variables. `api/app/database.py` opens Postgres with `build_database_url()` in `api/app/config.py`. `refresh_league.py`, `refresh_people.py`, and `refresh_reference.py` import that engine. The names are `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT`, and `POSTGRES_DB`. If all five are set in the process environment, those values are used. If any one is missing, the same five keys are read from the repository `.env`, which a Render cron service will not have. `.env.example` also contains `DATABASE_URL`. The API and the cron scripts do not read `DATABASE_URL`.
+The running API and each refresh command read the same five environment variables. `api/app/database.py` opens Postgres with `build_database_url()` in `api/app/config.py`. `refresh_league.py`, `refresh_people.py`, `refresh_reference.py`, and `refresh_scores.py` import that engine. The names are `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT`, and `POSTGRES_DB`. If all five are set in the process environment, those values are used. If any one is missing, the same five keys are read from the repository `.env`, which a Render cron service will not have. `.env.example` also contains `DATABASE_URL`. The API and the cron scripts do not read `DATABASE_URL`.
 
 | Variable | Read by |
 | --- | --- |
-| `POSTGRES_USER` | API process and all three cron jobs. |
-| `POSTGRES_PASSWORD` | API process and all three cron jobs. |
-| `POSTGRES_HOST` | API process and all three cron jobs. |
-| `POSTGRES_PORT` | API process and all three cron jobs. |
-| `POSTGRES_DB` | API process and all three cron jobs. |
+| `POSTGRES_USER` | API process and the refresh commands. |
+| `POSTGRES_PASSWORD` | API process and the refresh commands. |
+| `POSTGRES_HOST` | API process and the refresh commands. |
+| `POSTGRES_PORT` | API process and the refresh commands. |
+| `POSTGRES_DB` | API process and the refresh commands. |
 
 `ALLOWED_ORIGINS` is read by the API process only. `NEXT_PUBLIC_API_URL` is read by the Next.js app only. Neither is read by a cron job.
 
@@ -411,10 +430,11 @@ The running API and each cron job read the same five environment variables. `api
 | Schedule | `schedule` | `cd api && python refresh_league.py` | Interval is set in Render and is not in the repo. Do not add `--full`. | Log ends with `League refresh success <UTC time>`. The new `data_refresh` row has `status` `success` and `finished_at` set. `GET /data-refresh` returns that `finished_at`. |
 | People | `people` | `cd api && python refresh_people.py` | Weekly, from the module docstring. No day or hour is named. | Log ends with `People refresh success <UTC time>`. The row has `job` `people` and `status` `success`. |
 | Reference | `reference` | `cd api && python refresh_reference.py` | Monthly, from the module docstring. No day or hour is named. | Log ends with `Reference refresh success <UTC time>`. The row has `job` `reference` and `status` `success`. |
+| Scores | `schedule` | `cd api && python refresh_scores.py` | Not named in this repo. | Log ends with `Score refresh success <UTC time>`. `teams_count` and `games_count` are 0. `scores_count` is games whose status or score changed. |
 
-A run that failed ends with `League refresh failure`, `People refresh failure`, or `Reference refresh failure`, and that row's `status` is `failure`. The previous success row for the same job is left in place.
+A run that failed ends with `League refresh failure`, `People refresh failure`, `Reference refresh failure`, or `Score refresh failure`, and that row's `status` is `failure`. The previous success row for the same job is left in place.
 
-The three commands write different tables for scores: only the schedule command changes `game` scores and rebuilds `conference_standing`. People and reference do not. The code does not take a lock between them, and it does not say they must not overlap.
+`refresh_league.py` changes scores and rebuilds `conference_standing`. `refresh_scores.py` changes today's status and scores and does not rebuild standings. People and reference do not change `game` scores. The code does not take a lock between them, and it does not say they must not overlap.
 
 ## Local use
 
