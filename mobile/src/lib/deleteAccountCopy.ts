@@ -1,3 +1,3 @@
-/** Shown before a signed-in delete. Family tips stay, and this text does not name them. The Google or Apple account is left in place. */
+/** Shown before a signed-in delete. Ratings, votes, and family tips stay. The Google or Apple account is left in place. */
 export const DELETE_ACCOUNT_CONFIRM =
-  "Your profile, favorites, and home address are removed. Your Google or Apple account is not deleted.";
+  "Your profile, favorites, home address, and calendar links are removed. Your ratings, votes, and family tips stay. Your Google or Apple account is not deleted.";

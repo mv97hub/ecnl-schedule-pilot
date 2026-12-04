@@ -7,9 +7,8 @@ import { DELETE_ACCOUNT_CONFIRM } from "./deleteAccountCopy.ts";
 test("delete account tells the person what is removed and what stays", () => {
   assert.equal(
     DELETE_ACCOUNT_CONFIRM,
-    "Your profile, favorites, and home address are removed. Your Google or Apple account is not deleted.",
+    "Your profile, favorites, home address, and calendar links are removed. Your ratings, votes, and family tips stay. Your Google or Apple account is not deleted.",
   );
-  assert.doesNotMatch(DELETE_ACCOUNT_CONFIRM, /family tip/i);
   assert.doesNotMatch(DELETE_ACCOUNT_CONFIRM, /type your email/i);
 });
 
