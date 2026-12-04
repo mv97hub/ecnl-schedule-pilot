@@ -1,0 +1,210 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+import { assembleDeviceWeekend, easternDay, homeKind, homeWindowEnd, sliderRangeEnd } from "./homeScreen.ts";
+import type { WeekendTeam } from "./types.ts";
+
+const boys: WeekendTeam = { id: 1, name: "Surf", age_group: "U15", gender: "boys", tier: "ECNL" };
+
+test("android uses the weekend home without a session and ios keeps the dashboard", () => {
+  assert.equal(homeKind("android", null), "weekend");
+  assert.equal(homeKind("ios", null), "dashboard");
+  assert.equal(homeKind("android", "session"), "weekend");
+  assert.equal(homeKind("ios", "session"), "weekend");
+  const index = readFileSync(new URL("../app/(tabs)/index.tsx", import.meta.url), "utf8");
+  const home = readFileSync(new URL("../components/SignedInHome.tsx", import.meta.url), "utf8");
+  const androidMap = readFileSync(new URL("../components/FieldMap.android.tsx", import.meta.url), "utf8");
+  assert.match(index, /homeKind\(Platform\.OS, token\)/);
+  assert.match(home, /FieldMap/);
+  assert.match(home, /loadDeviceWeekend/);
+  assert.match(androidMap, /osmMapHtml/);
+  assert.doesNotMatch(`${index}\n${home}\n${androidMap}`, /react-native-maps|PROVIDER_GOOGLE|googleapis/);
+});
+
+test("a stored field pin is drawn and a schedule coordinate cannot be", () => {
+  const map = assembleDeviceWeekend({
+    today: "2026-11-28",
+    clubName: "Surf",
+    clubLogo: null,
+    record: { wins: 4, draws: 1, losses: 2 },
+    clubGames: false,
+    teams: [boys],
+    games: [
+      {
+        id: 7,
+        starts_at: "2026-11-28T18:00:00Z",
+        timezone: "America/New_York",
+        status: "SCHEDULED",
+        side: "away",
+        venue_name: "Bartram",
+        city: "Jacksonville",
+        state: "FL",
+        field_name: "Field 1",
+        squad: boys,
+        opponent_id: 9,
+        opponent_name: "U15",
+        opponent_logo_url: null,
+        opponent_club_name: "Parkland",
+      },
+      {
+        id: 8,
+        starts_at: "2026-11-29T18:00:00Z",
+        timezone: "America/New_York",
+        status: "POSTPONED",
+        side: "home",
+        venue_name: "Bartram",
+        city: "Jacksonville",
+        state: "FL",
+        field_name: null,
+        squad: boys,
+        opponent_id: 10,
+        opponent_name: "U16",
+        opponent_logo_url: null,
+        opponent_club_name: "Other",
+      },
+      {
+        id: 9,
+        starts_at: "2026-11-30T18:00:00Z",
+        timezone: "America/New_York",
+        status: "SCHEDULED",
+        side: "away",
+        venue_name: "TBD",
+        city: "Jacksonville",
+        state: "FL",
+        field_name: null,
+        squad: boys,
+        opponent_id: 11,
+        opponent_name: "U15",
+        opponent_logo_url: null,
+        opponent_club_name: "Away",
+      },
+      {
+        id: 10,
+        starts_at: "2026-12-01T18:00:00Z",
+        timezone: "America/New_York",
+        status: "SCHEDULED",
+        side: "away",
+        venue_name: "Other Complex",
+        city: "Savannah",
+        state: "GA",
+        field_name: null,
+        squad: boys,
+        opponent_id: 12,
+        opponent_name: "U15",
+        opponent_logo_url: null,
+        opponent_club_name: "Guess",
+      },
+    ],
+    fields: [
+      {
+        venue_key: "bartram",
+        venue_name: "Bartram",
+        city: "Jacksonville",
+        state: "FL",
+        status: "found",
+        latitude: 30.2,
+        longitude: -81.6,
+      },
+      {
+        venue_key: "guess",
+        venue_name: "Other Complex",
+        city: "Savannah",
+        state: "GA",
+        status: "miss",
+        latitude: 32.1,
+        longitude: -81.1,
+      },
+    ],
+  });
+  const scheduled = map.games.find((game) => game.id === 7);
+  const postponed = map.games.find((game) => game.id === 8);
+  const tbd = map.games.find((game) => game.id === 9);
+  assert.deepEqual(scheduled?.pin, { latitude: 30.2, longitude: -81.6 });
+  assert.equal(scheduled?.pin_missing, false);
+  assert.equal(scheduled?.venue_key, "bartram");
+  assert.equal(postponed?.pin, null);
+  assert.equal(postponed?.pin_missing, false);
+  assert.equal(tbd?.pin, null);
+  assert.equal(tbd?.pin_missing, true);
+  assert.equal(map.home, null);
+  assert.equal(map.window_start, "2026-11-28");
+  assert.equal(map.window_end, "2027-02-28");
+  assert.equal(map.games.some((game) => game.pin?.latitude === 32.1), false);
+});
+
+test("games before today are left out and the slider range reaches the last game", () => {
+  const map = assembleDeviceWeekend({
+    today: "2026-11-28",
+    clubName: null,
+    clubLogo: null,
+    record: null,
+    clubGames: false,
+    teams: [boys],
+    games: [
+      {
+        id: 1,
+        starts_at: "2026-11-20T18:00:00Z",
+        timezone: "America/New_York",
+        status: "COMPLETED",
+        side: "home",
+        venue_name: "Old",
+        city: "Jacksonville",
+        state: "FL",
+        field_name: null,
+        squad: boys,
+        opponent_id: 2,
+        opponent_name: "Old",
+        opponent_logo_url: null,
+        opponent_club_name: null,
+      },
+      {
+        id: 3,
+        starts_at: "2027-04-02T16:00:00Z",
+        timezone: "America/New_York",
+        status: "SCHEDULED",
+        side: "away",
+        venue_name: "Spring",
+        city: "Orlando",
+        state: "FL",
+        field_name: null,
+        squad: boys,
+        opponent_id: 4,
+        opponent_name: "Spring",
+        opponent_logo_url: null,
+        opponent_club_name: null,
+      },
+    ],
+    fields: [],
+  });
+  assert.deepEqual(map.games.map((game) => game.id), [3]);
+  assert.equal(map.range_end, "2027-04-02");
+  assert.equal(map.games[0]?.pin_missing, true);
+});
+
+test("the home slider defaults to three months and still reaches a later game", () => {
+  assert.equal(homeWindowEnd("2026-11-28"), "2027-02-28");
+  assert.equal(homeWindowEnd("2026-01-31"), "2026-04-30");
+  assert.equal(homeWindowEnd("2024-11-30"), "2025-02-28");
+  assert.equal(sliderRangeEnd("2026-11-28", "2026-12-15"), "2027-02-28");
+  assert.equal(sliderRangeEnd("2026-11-28", "2027-04-02"), "2027-04-02");
+  const home = readFileSync(new URL("../components/SignedInHome.tsx", import.meta.url), "utf8");
+  const summary = readFileSync(new URL("../components/FieldFamilySummary.tsx", import.meta.url), "utf8");
+  assert.match(home, /three months/);
+  assert.doesNotMatch(home, /six weeks/);
+  assert.match(home, /FieldFamilySummary/);
+  assert.match(summary, /<TipCounts/);
+  assert.doesNotMatch(summary, /No Family Tips Yet/);
+});
+
+test("home team buttons are capped so two fit on one row", () => {
+  const home = readFileSync(new URL("../components/SignedInHome.tsx", import.meta.url), "utf8");
+  assert.match(home, /teamChip\(team, payload\.teams\)/);
+  assert.match(home, /maxWidth: teamButtonWidth/);
+  assert.match(home, /flexWrap: "wrap"/);
+});
+
+test("an eastern kickoff keeps the New York calendar day", () => {
+  assert.equal(easternDay(new Date("2026-11-28T04:30:00Z")), "2026-11-27");
+  assert.equal(easternDay(new Date("2026-11-28T16:00:00Z")), "2026-11-28");
+});

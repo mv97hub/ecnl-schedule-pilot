@@ -59,17 +59,20 @@ export function Hit({
   children,
   style,
   disabled,
+  pressed,
 }: {
   label: string;
   onPress: () => void;
   children: ReactNode;
   style?: StyleProp<ViewStyle>;
   disabled?: boolean;
+  pressed?: boolean;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={{ disabled: !!disabled, selected: !!pressed }}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [{ minHeight: 44, justifyContent: "center", opacity: disabled ? 0.4 : pressed ? 0.7 : 1 }, style]}
@@ -116,15 +119,19 @@ export function Segmented<T extends string>({ value, options, onChange }: { valu
   );
 }
 
-export function Chip({ label, selected, onPress }: { label: string; selected?: boolean; onPress: () => void }) {
+export function Chip({ label, selected, onPress, style }: { label: string; selected?: boolean; onPress: () => void; style?: StyleProp<ViewStyle> }) {
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={label}
       accessibilityState={{ selected: !!selected }}
       onPress={onPress}
-      style={{ minHeight: 44, paddingHorizontal: 14, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: selected ? colors.navy : colors.white, borderWidth: 1, borderColor: selected ? colors.navy : colors.line }}
+      style={[
+        { minHeight: 44, paddingHorizontal: 14, borderRadius: 22, alignItems: "center", justifyContent: "center", flexDirection: "row", backgroundColor: selected ? colors.navy : colors.white, borderWidth: 1, borderColor: selected ? colors.navy : colors.line },
+        style,
+      ]}
     >
-      <Text style={{ color: selected ? colors.white : colors.ink, fontWeight: "700" }}>{label}</Text>
+      <Text numberOfLines={1} style={{ color: selected ? colors.white : colors.ink, fontWeight: "700", flexShrink: 1 }}>{label}</Text>
     </Pressable>
   );
 }
@@ -156,7 +163,7 @@ export function Notice({ title, body, action, onAction }: { title: string; body:
   );
 }
 
-function openSitePage(path: string): void {
+export function openSitePage(path: string): void {
   Linking.openURL(`${websiteOrigin()}${path}`).catch(() => undefined);
 }
 

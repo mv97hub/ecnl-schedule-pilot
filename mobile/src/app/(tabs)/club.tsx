@@ -100,7 +100,7 @@ export default function ClubScreen() {
       </View>
 
       <SavedDataNote query={club} style={{ paddingHorizontal: 20, paddingTop: 12 }} />
-      {!clubKey && !resolvingTeamClub ? <View style={{ padding: 20 }}><Notice title="No club yet" body="Pick a favorite club, or search for any club. Ratings and tips are not in this app." action="Edit favorites" onAction={() => router.push("/favorites")} /></View> : null}
+      {!clubKey && !resolvingTeamClub ? <View style={{ padding: 20 }}><Notice title="No club yet" body="Pick a favorite club, or search for any club." action="Edit favorites" onAction={() => router.push("/favorites")} /></View> : null}
       {resolvingTeamClub || (club.isPending && clubKey) ? <Loading /> : null}
       {club.isError && !club.data ? <View style={{ padding: 20 }}><Notice title="Club unavailable" body="That club was not found." action="Try again" onAction={() => void club.refetch()} /></View> : null}
       {club.data ? (

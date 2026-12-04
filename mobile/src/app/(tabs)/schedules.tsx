@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { useRouter } from "expo-router";
+import FontAwesome from "@expo/vector-icons/FontAwesome";
+import { useRouter, type Href } from "expo-router";
 import { useMemo, useState } from "react";
 import { Modal, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -8,12 +9,11 @@ import { Chip, Crest, GoldButton, Hit, Loading, Notice, OutlineButton, Preferenc
 import { fetchSchedule, fetchTeams } from "@/lib/api";
 import { formatKickoff, scheduleChipLabel } from "@/lib/format";
 import { CONFERENCES, TIERS, ageGroupsFor, type LeagueGender } from "@/lib/leagues";
-import { openMaps } from "@/lib/maps";
 import { countdown, kickoffStillAhead, placeLabel, shortConference, teamScoreline, wdlFromSummary } from "@/lib/present";
 import { useFavorites } from "@/store/favorites";
 import { useSession } from "@/store/session";
 import { colors } from "@/theme";
-import type { Game, ScheduleFilter } from "@/lib/types";
+import type { Game, ScheduleFilter, Team } from "@/lib/types";
 
 export default function SchedulesScreen() {
   const insets = useSafeAreaInsets();
@@ -81,6 +81,15 @@ export default function SchedulesScreen() {
     setMatchup("a", teamId);
     setMatchup("b", game.opponent.id);
     router.push("/matchup");
+  }
+
+  function openFieldClub(game: Game) {
+    const ownerId = game.side === "away" ? game.opponent.id : teamId;
+    if (ownerId == null) return;
+    void clubKeyFor(ownerId, team).then((club) => {
+      if (!club) return;
+      router.push(`/places?club=${encodeURIComponent(club)}` as Href);
+    });
   }
 
   return (
@@ -155,26 +164,26 @@ export default function SchedulesScreen() {
           <Text style={{ color: colors.ink, fontSize: 22, fontWeight: "800" }}>Upcoming</Text>
           {upcoming.length === 0 && !schedule.isPending ? <Text style={{ color: colors.secondary }}>No upcoming games in this filter.</Text> : null}
           {upcoming.map((game, index) => (
-            <Hit key={game.id} label={`Open matchup against ${game.opponent.name}`} onPress={() => openMatchup(game)} style={{ flexDirection: "row", gap: 12 }}>
+            <View key={game.id} style={{ flexDirection: "row", gap: 12 }}>
               <View style={{ width: 16, alignItems: "center" }}>
                 <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: colors.navy, marginTop: 6 }} />
                 {index < upcoming.length - 1 ? <View style={{ width: 2, flex: 1, backgroundColor: colors.line }} /> : null}
               </View>
               <View style={{ flex: 1, paddingBottom: 12, gap: 4 }}>
-                <Text style={{ color: colors.secondary }}>{formatKickoff(game.starts_at, game.timezone).day} · {formatKickoff(game.starts_at, game.timezone).clock}</Text>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                  <Crest uri={game.opponent.logo_url} name={game.opponent.name} size={28} />
-                  <Text style={{ color: colors.ink, fontWeight: "800", flex: 1 }}>{game.side === "home" ? "Home" : "Away"} · {game.opponent.name}</Text>
-                </View>
-                <Text
-                  style={{ color: colors.navy, fontWeight: "700" }}
-                  onPress={() => openMaps({ name: game.venue_name, city: game.city, state: game.state })}
-                >
-                  {placeLabel(game.venue_name, game.city, game.state, game.field_name)}
-                </Text>
+                <Hit label={`Open matchup against ${game.opponent.name}`} onPress={() => openMatchup(game)}>
+                  <Text style={{ color: colors.secondary }}>{formatKickoff(game.starts_at, game.timezone).day} · {formatKickoff(game.starts_at, game.timezone).clock}</Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <Crest uri={game.opponent.logo_url} name={game.opponent.name} size={28} />
+                    <Text style={{ color: colors.ink, fontWeight: "800", flex: 1 }}>{game.side === "home" ? "Home" : "Away"} · {game.opponent.name}</Text>
+                    <FontAwesome name="exchange" size={14} color={colors.navy} />
+                  </View>
+                </Hit>
+                <Hit label={`Open ${game.venue_name} on Places`} onPress={() => openFieldClub(game)}>
+                  <Text style={{ color: colors.navy, fontWeight: "700" }}>{placeLabel(game.venue_name, game.city, game.state, game.field_name)}</Text>
+                </Hit>
                 {game.status === "POSTPONED" ? <Text style={{ color: colors.draw, fontWeight: "800" }}>Postponed</Text> : null}
               </View>
-            </Hit>
+            </View>
           ))}
 
           {awaitingScore.length > 0 ? (
@@ -185,7 +194,10 @@ export default function SchedulesScreen() {
                 <Hit key={game.id} label={`Open matchup against ${game.opponent.name}`} onPress={() => openMatchup(game)} style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
                   <Crest uri={game.opponent.logo_url} name={game.opponent.name} size={28} />
                   <View style={{ flex: 1 }}>
-                    <Text style={{ color: colors.ink, fontWeight: "800" }}>{game.side === "home" ? "Home" : "Away"} · {game.opponent.name}</Text>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                      <Text style={{ color: colors.ink, fontWeight: "800", flex: 1 }}>{game.side === "home" ? "Home" : "Away"} · {game.opponent.name}</Text>
+                      <FontAwesome name="exchange" size={14} color={colors.navy} />
+                    </View>
                     <Text style={{ color: colors.secondary }}>{formatKickoff(game.starts_at, game.timezone).day}</Text>
                   </View>
                 </Hit>
@@ -204,7 +216,10 @@ export default function SchedulesScreen() {
                 <ResultBadge result={mark} score={teamScoreline(game)} />
                 <Crest uri={game.opponent.logo_url} name={game.opponent.name} size={32} />
                 <View style={{ flex: 1 }}>
-                  <Text style={{ color: colors.ink, fontWeight: "800" }}>{game.opponent.name}</Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <Text style={{ color: colors.ink, fontWeight: "800", flex: 1 }}>{game.opponent.name}</Text>
+                  <FontAwesome name="exchange" size={14} color={colors.navy} />
+                </View>
                   <Text style={{ color: colors.secondary }}>{game.side === "home" ? "Home" : "Away"} · {formatKickoff(game.starts_at, game.timezone).day}</Text>
                 </View>
               </Hit>
@@ -224,6 +239,17 @@ export default function SchedulesScreen() {
       />
     </View>
   );
+}
+
+async function clubKeyFor(id: number, known: Team | null | undefined): Promise<string | null> {
+  if (known && known.id === id) {
+    if (known.club_key) return known.club_key;
+    if (known.club_id != null) return String(known.club_id);
+  }
+  const rows = await fetchTeams({ ids: [id] });
+  const row = rows[0];
+  if (!row) return null;
+  return row.club_key ?? (row.club_id != null ? String(row.club_id) : null);
 }
 
 function BrowseSheet({ visible, onClose, onPick }: { visible: boolean; onClose: () => void; onPick: (id: number) => void }) {

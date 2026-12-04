@@ -1,26 +1,42 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { FlatList, RefreshControl, ScrollView, Text, useWindowDimensions, View } from "react-native";
+import { FlatList, Platform, RefreshControl, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { Card, Crest, GoldButton, Hit, Loading, Notice, OutlineButton, PreferencesButton, ResultBadge, SavedDataNote } from "@/components/ui";
+import { SignedInHome } from "@/components/SignedInHome";
+import { VenueLine } from "@/components/VenueLine";
+import { GameLinks } from "@/components/GameLinks";
+import { Card, Crest, Hit, Loading, Notice, PreferencesButton, ResultBadge, SavedDataNote } from "@/components/ui";
 import { fetchDashboard } from "@/lib/api";
+import { homeKind } from "@/lib/homeScreen";
 import { formatKickoff } from "@/lib/format";
-import { openMaps } from "@/lib/maps";
-import { countdown, placeLabel, ppg, squadBadge, teamScoreline, wdl } from "@/lib/present";
+import { countdown, ppg, squadBadge, teamScoreline, wdl } from "@/lib/present";
+import { useAccount } from "@/store/account";
 import { useFavorites } from "@/store/favorites";
-import { useSession } from "@/store/session";
 import { colors } from "@/theme";
 import type { MobileGame, MobileTeamCard } from "@/lib/types";
 
 export default function HomeScreen() {
+  const token = useAccount((state) => state.token);
+  const ready = useAccount((state) => state.ready);
+  if (!ready) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bone, justifyContent: "center" }}>
+        <Loading />
+      </View>
+    );
+  }
+  if (homeKind(Platform.OS, token) === "weekend") return <SignedInHome token={token} />;
+  return <UnsignedHome />;
+}
+
+function UnsignedHome() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const width = useWindowDimensions().width;
   const teamIds = useFavorites((state) => state.favoriteTeamIds);
   const clubId = useFavorites((state) => state.favoriteClubId);
-  const setMatchup = useSession((state) => state.setMatchup);
   const [now, setNow] = useState(Date.now());
   const dashboard = useQuery({
     queryKey: ["dashboard", teamIds, clubId],
@@ -36,12 +52,6 @@ export default function HomeScreen() {
     (sum, card) => ({ wins: sum.wins + card.wins, draws: sum.draws + card.draws, losses: sum.losses + card.losses }),
     { wins: 0, draws: 0, losses: 0 },
   );
-
-  function openScout(team: MobileTeamCard) {
-    setMatchup("a", team.id);
-    setMatchup("b", team.next_game?.opponent.id ?? null);
-    router.push("/matchup");
-  }
 
   return (
     <ScrollView
@@ -68,7 +78,6 @@ export default function HomeScreen() {
             <Crest uri={club.logo_url} name={club.name} size={64} />
             <View style={{ flex: 1, gap: 4 }}>
               <Text style={{ color: colors.white, fontSize: 28, fontWeight: "800" }}>{club.name}</Text>
-              <Text style={{ color: colors.white, fontSize: 18, fontVariant: ["tabular-nums"], fontWeight: "700" }}>{wdl(club.record)} W-D-L</Text>
               <Text style={{ color: "rgba(255,255,255,0.75)" }}>
                 Last 10 days {last.wins}-{last.draws}-{last.losses}
               </Text>
@@ -118,7 +127,7 @@ export default function HomeScreen() {
               decelerationRate="fast"
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={{ gap: 12 }}
-              renderItem={({ item }) => <TeamMatchCard team={item} width={cardWidth} now={now} onScout={() => openScout(item)} />}
+              renderItem={({ item }) => <TeamMatchCard team={item} width={cardWidth} now={now} />}
             />
           </View>
         ) : null}
@@ -144,7 +153,7 @@ export default function HomeScreen() {
   );
 }
 
-function TeamMatchCard({ team, width, now, onScout }: { team: MobileTeamCard; width: number; now: number; onScout: () => void }) {
+function TeamMatchCard({ team, width, now }: { team: MobileTeamCard; width: number; now: number }) {
   const game = team.next_game;
   const when = game ? formatKickoff(game.starts_at, game.timezone) : null;
   const score = team.last_result ? teamScoreline(team.last_result) : null;
@@ -185,28 +194,26 @@ function TeamMatchCard({ team, width, now, onScout }: { team: MobileTeamCard; wi
           </View>
         </View>
       ) : null}
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        <View style={{ flex: 1 }}>
-          <GoldButton label="Scout" onPress={onScout} disabled={!game} />
-        </View>
-        <View style={{ flex: 1 }}>
-          <OutlineButton
-            label="Directions"
-            onPress={() => game && openMaps({ name: game.venue_name, city: game.city, state: game.state, latitude: game.latitude, longitude: game.longitude })}
-          />
-        </View>
-      </View>
+      {game ? (
+        <GameLinks
+          place={{ venueName: game.venue_name, city: game.city, state: game.state }}
+          teamId={team.id}
+          opponentId={game.opponent.id}
+        />
+      ) : null}
     </View>
   );
 }
 
 function FieldLink({ game }: { game: MobileGame }) {
   return (
-    <Hit
-      label={`Open ${game.venue_name} in Maps`}
-      onPress={() => openMaps({ name: game.venue_name, city: game.city, state: game.state, latitude: game.latitude, longitude: game.longitude })}
-    >
-      <Text style={{ color: colors.navy, fontWeight: "700" }}>{placeLabel(game.venue_name, game.city, game.state, game.field_name)}</Text>
-    </Hit>
+    <VenueLine
+      name={game.venue_name}
+      city={game.city}
+      state={game.state}
+      field={game.field_name}
+      latitude={game.latitude}
+      longitude={game.longitude}
+    />
   );
 }

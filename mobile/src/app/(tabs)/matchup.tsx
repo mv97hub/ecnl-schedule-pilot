@@ -135,9 +135,7 @@ export default function MatchupScreen() {
               {report.data.scouting_report.projected_tempo}
             </Text>
           </View>
-        ) : (
-          <Text style={{ color: colors.white }}>Tap either side to choose teams of the same gender.</Text>
-        )}
+        ) : null}
       </View>
       <View style={{ padding: 16, gap: 12 }}>
         <SavedDataNote query={report} />

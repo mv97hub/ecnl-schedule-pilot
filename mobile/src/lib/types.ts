@@ -386,6 +386,7 @@ export type MyRating = {
   comment: string | null;
   author_name: string | null;
   updated_at: string;
+  edited?: boolean;
 };
 
 export type LocationGame = {
@@ -415,6 +416,56 @@ export type LocationTip = {
   my_vote: TipVote | null;
   created_at: string;
   map_url: string;
+  edited?: boolean;
+  matched_name?: string | null;
+  formatted_address?: string | null;
+  place_provider?: string | null;
+};
+
+export type MapField = {
+  venue_key: string;
+  venue_name: string;
+  city: string;
+  state: string;
+  status: string;
+  latitude: number | null;
+  longitude: number | null;
+  formatted_address: string | null;
+};
+
+export type MapTip = {
+  id: number;
+  venue_key: string;
+  category: string;
+  title: string;
+  rating: number;
+  formatted_address: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  distance_miles: number | null;
+  map_url: string;
+};
+
+export type FieldMap = MapField & {
+  tips: MapTip[];
+};
+
+export type ClubMap = {
+  club_id: number | string;
+  club_name: string;
+  fields: MapField[];
+};
+
+export type PlaceSuggestion = {
+  place_id: string;
+  name: string;
+  formatted_address: string;
+  street: string;
+  city: string;
+  state: string;
+  postal_code: string;
+  latitude: number | null;
+  longitude: number | null;
 };
 
 export type LocationAggregate = {
@@ -529,4 +580,100 @@ export type MobileClub = {
 export type MobileDashboard = {
   teams: MobileTeamCard[];
   club: MobileClub | null;
+};
+
+export type AccountProfile = {
+  id: number;
+  display_name: string;
+  email: string | null;
+  providers: string[];
+  club_id: string | null;
+  team_ids: number[];
+};
+
+export type ProviderSession = {
+  token: string;
+  user: {
+    id: number;
+    display_name: string;
+    email: string | null;
+    providers: string[];
+  };
+};
+
+export type AccountHomeAddress = {
+  street: string;
+  unit: string;
+  city: string;
+  state: string;
+  postal_code: string;
+};
+
+export type AccountCalendar = {
+  team_id: number;
+  source: "playmetrics" | "teamsnap";
+  url: string;
+};
+
+export type WeekendPin = {
+  latitude: number;
+  longitude: number;
+};
+
+export type WeekendNote = {
+  surface: string | null;
+  parking: number | null;
+  line: string | null;
+};
+
+export type WeekendTeam = {
+  id: number;
+  name: string;
+  age_group: string;
+  gender: "boys" | "girls";
+  tier: string;
+};
+
+export type WeekendGame = {
+  id: number;
+  starts_at: string;
+  timezone: string;
+  status: GameStatus;
+  side: "home" | "away";
+  day: string;
+  complex_name: string;
+  field_name: string | null;
+  city: string;
+  state: string;
+  venue_key: string;
+  squad: WeekendTeam;
+  opponent_id: number;
+  opponent_name: string;
+  opponent_logo_url: string | null;
+  opponent_club_name: string | null;
+  pin: WeekendPin | null;
+  pin_missing: boolean;
+  note: WeekendNote;
+};
+
+export type WeekendRecord = {
+  wins: number;
+  draws: number;
+  losses: number;
+};
+
+export type WeekendMap = {
+  has_favorites: boolean;
+  club_name: string | null;
+  club_logo_url: string | null;
+  record: WeekendRecord | null;
+  club_games: boolean;
+  lead_team_id: number | null;
+  range_start: string;
+  range_end: string;
+  window_start: string;
+  window_end: string;
+  home: WeekendPin | null;
+  teams: WeekendTeam[];
+  games: WeekendGame[];
 };
