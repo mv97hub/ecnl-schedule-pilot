@@ -845,7 +845,7 @@ def list_club_locations(
     home_lat: float | None = None,
     home_lng: float | None = None,
 ) -> ClubLocationsOut:
-    """Home complexes for one club, with scores and tips pooled across those fields."""
+    """Conference home complexes for one club, with scores and tips pooled across those fields."""
 
     author_key = _reader_key(session, token, author_key)
     source = club_location_source(session, club)
@@ -1580,7 +1580,7 @@ def read_club_map(
     session: Annotated[Session, Depends(get_session)],
     club: str = Query(description="Club id, or the split id used on the club page"),
 ) -> ClubMapOut:
-    """Saved pins for one club's home fields. Fields with no saved point are looked up once."""
+    """Saved pins for one club's conference home fields. Fields with no saved point are looked up once."""
 
     source = club_location_source(session, club)
     if source is None:
