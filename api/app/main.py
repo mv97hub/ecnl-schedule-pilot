@@ -30,6 +30,7 @@ from app.routers.mobile import router as mobile_router
 from app.routers.standings import router as standings_router
 from app.routers.teams import router as teams_router
 from app.routers.users import router as users_router
+from app.telemetry import configure
 
 
 @asynccontextmanager
@@ -89,3 +90,6 @@ app.include_router(ingest_router)
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+configure(app)

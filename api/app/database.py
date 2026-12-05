@@ -4,8 +4,10 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import build_database_url
+from app.telemetry import instrument_engine
 
 engine = create_engine(build_database_url(), pool_pre_ping=True)
+instrument_engine(engine)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 _RESULT_COLUMNS = (
