@@ -747,7 +747,7 @@ def _squad_key(team: ScheduleTeam) -> tuple:
 
 @dataclass(frozen=True)
 class ClubLocationSource:
-    """Identity and home games for the locations directory. No records or ranks."""
+    """Identity and conference home games for the locations directory. No records or ranks."""
 
     id: int | str
     name: str
@@ -789,7 +789,11 @@ def _club_page(session: Session, club_key: str) -> tuple[Club, list[ScheduleTeam
 
 
 def club_location_source(session: Session, club_key: str) -> ClubLocationSource | None:
-    """Home games for one club page, without standings, weekends, or opponent clubs."""
+    """Conference home games for one club page, without standings, weekends, or opponent clubs.
+
+    Same field rule as home_venues. A showcase, tournament, or playoff game stays
+    off this list even when the club is the listed home side.
+    """
 
     page = _club_page(session, club_key)
     if page is None:
@@ -798,7 +802,14 @@ def club_location_source(session: Session, club_key: str) -> ClubLocationSource 
     team_ids = [int(team.id) for team in teams if team.id is not None]
     games: list[ScheduleGame] = []
     if team_ids:
-        games = list(session.scalars(select(ScheduleGame).where(ScheduleGame.home_team_id.in_(team_ids))).all())
+        games = list(
+            session.scalars(
+                select(ScheduleGame).where(
+                    ScheduleGame.home_team_id.in_(team_ids),
+                    ScheduleGame.is_conference_game.is_(True),
+                )
+            ).all()
+        )
     return ClubLocationSource(
         id=_public_id(club.id, name_slug(page_key) if split else None, split=split),
         name=canonical_name([team.name for team in teams]) if split else club.name,

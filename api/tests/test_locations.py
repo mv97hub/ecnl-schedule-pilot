@@ -110,7 +110,9 @@ class LocationGuideTests(unittest.TestCase):
                     )
                 )
             if connection.execute(text("SELECT to_regclass('public.venue_field_point')")).scalar() is not None:
-                connection.execute(text("DELETE FROM venue_field_point WHERE city = 'Probeville'"))
+                connection.execute(
+                    text("DELETE FROM venue_field_point WHERE city = 'Probeville' OR venue_name LIKE 'Probe Places %'")
+                )
             if connection.execute(text("SELECT to_regclass('public.game')")).scalar() is not None:
                 connection.execute(
                     text(
@@ -125,7 +127,9 @@ class LocationGuideTests(unittest.TestCase):
             if connection.execute(text("SELECT to_regclass('public.team')")).scalar() is not None:
                 connection.execute(text("DELETE FROM team WHERE name LIKE 'Probe Location %'"))
             if connection.execute(text("SELECT to_regclass('public.club')")).scalar() is not None:
-                connection.execute(text("DELETE FROM club WHERE id IN (8803301, 8803302) OR name LIKE 'Probe Location %'"))
+                connection.execute(
+                    text("DELETE FROM club WHERE id IN (8803301, 8803302, 8803303, 8803304) OR name LIKE 'Probe Location %'")
+                )
             if connection.execute(text("SELECT to_regclass('public.auth_identity')")).scalar() is not None:
                 connection.execute(
                     text(
@@ -578,6 +582,123 @@ class LocationGuideTests(unittest.TestCase):
             self.assertEqual(mapped.status_code, 200, mapped.text)
             self.assertEqual(sorted(tip["title"] for tip in mapped.json()["tips"]), ["Annex Inn", "Davis Inn"])
             self.assertTrue(all(tip["category"] == "HOTEL" for tip in mapped.json()["tips"]))
+
+    def test_places_match_conference_home_fields(self) -> None:
+        """Places lists the same home fields as the club page. Showcase sites stay off both."""
+
+        now = datetime.now(UTC)
+        conference = (
+            ("Probe Places Veterans Park", "Probeville", "FL", True, "conference"),
+            ("Probe Places Indian Trails", "Probecoast", "FL", True, "conference"),
+            ("Probe Places Clay County", "Probemiddle", "FL", True, "conference"),
+        )
+        neutral = (
+            ("Probe Places Reach 11", "Probephx", "AZ", False, "showcase"),
+            ("Probe Places MeSA", "Probegreer", "SC", False, "showcase"),
+            ("Probe Places Georgia Sports Park", "Probeatl", "GA", False, "showcase"),
+            ("Probe Places North Collier", "Probenaples", "FL", False, "showcase"),
+            ("Probe Places Premier", "Probebrad", "FL", False, "showcase"),
+        )
+        with Session(engine) as session:
+            session.add_all(
+                (
+                    Club(id=8803303, name="Probe Location Places FC"),
+                    Club(id=8803304, name="Probe Location Places Rival"),
+                )
+            )
+            home = ScheduleTeam(
+                name="Probe Location Places",
+                age_group="U15",
+                tier="ECNL",
+                conference="Probe Location East",
+                city="Probeville",
+                state="FL",
+                gender="boys",
+                club_id=8803303,
+            )
+            away = ScheduleTeam(
+                name="Probe Location Places Away",
+                age_group="U15",
+                tier="ECNL",
+                conference="Probe Location East",
+                city="Rivalton",
+                state="GA",
+                gender="boys",
+                club_id=8803304,
+            )
+            session.add_all((home, away))
+            session.flush()
+            for index, (venue, city, state, league, kind) in enumerate((*conference, *neutral)):
+                session.add(
+                    ScheduleGame(
+                        home_team_id=home.id,
+                        away_team_id=away.id,
+                        starts_at=now + timedelta(days=2, hours=index),
+                        venue_name=venue,
+                        city=city,
+                        state=state,
+                        timezone="America/New_York",
+                        status="SCHEDULED",
+                        is_conference_game=league,
+                        competition_kind=kind,
+                    )
+                )
+                session.add(
+                    VenueFieldPoint(
+                        venue_key=make_venue_key(venue, city, state),
+                        venue_name=venue,
+                        city=city,
+                        state=state,
+                        status="found",
+                        latitude=30.0 + index,
+                        longitude=-81.0,
+                        formatted_address=f"{venue}, {city}, {state}",
+                        pin_rule=PIN_RULE_MATCH,
+                        fetched_at=now,
+                    )
+                )
+            session.commit()
+
+        kept = sorted(row[0] for row in conference)
+        dropped = [row[0] for row in neutral]
+        with TestClient(app) as client:
+            club = client.get("/clubs/8803303")
+            self.assertEqual(club.status_code, 200, club.text)
+            self.assertEqual([row["venue_name"] for row in club.json()["venues"]], kept)
+
+            listed = client.get("/locations/club", params={"club": "8803303"})
+            self.assertEqual(listed.status_code, 200, listed.text)
+            body = listed.json()
+            self.assertEqual(set(body), {"club_id", "club_name", "logo_url", "fields", "aggregate", "tips"})
+            self.assertEqual([row["venue_name"] for row in body["fields"]], kept)
+            self.assertTrue(set(dropped).isdisjoint(row["venue_name"] for row in body["fields"]))
+            field_keys = {
+                "venue_key",
+                "venue_name",
+                "city",
+                "state",
+                "field_quality",
+                "referees",
+                "parent_vibe",
+                "parking_access",
+                "amenities",
+                "overall",
+                "ratings_count",
+                "dominant_surface",
+                "listed_surface",
+                "recommendations_count",
+                "upcoming_games",
+                "total_games",
+                "drive_minutes",
+            }
+            self.assertEqual(set(body["fields"][0]), field_keys)
+
+            mapped = client.get("/locations/map/club", params={"club": "8803303"})
+            self.assertEqual(mapped.status_code, 200, mapped.text)
+            map_body = mapped.json()
+            self.assertEqual(set(map_body), {"club_id", "club_name", "fields", "tips"})
+            self.assertEqual([row["venue_name"] for row in map_body["fields"]], kept)
+            self.assertTrue(all(row["latitude"] is not None for row in map_body["fields"]))
 
 
 if __name__ == "__main__":
