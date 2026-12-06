@@ -17,14 +17,14 @@ import { TeamSelector } from "@/components/TeamSelector";
 import { fetchDataRefresh, fetchSchedule, fetchTeams, fetchTeamsByIds } from "@/lib/api";
 import { formatDataAsOf } from "@/lib/format";
 import { useAccount } from "@/lib/useAccount";
-import { AGE_GROUPS, TIERS, ageGroupsFor, parseLeagueGender, type LeagueGender } from "@/lib/leagues";
+import { AGE_GROUPS, ageGroupsFor, leagueQuery, parseCompetition, parseLeagueGender, storedTier, tierLabel, tiersFor, type CompetitionLeague, type LeagueGender, type TierName } from "@/lib/leagues";
 import { rememberSquad, rememberedSquad, shortConference } from "@/lib/selection";
 import { publicClubKey } from "@/lib/venueKey";
 import { eventKind } from "@/components/KindBadge";
 import type { EventFilter, Game, ScheduleFilter, Team, TeamRecordSummary } from "@/lib/types";
 
-function teamTier(team: Team): (typeof TIERS)[number] {
-  return team.tier === "ECNL-RL" ? "ECNL-RL" : "ECNL";
+function teamTier(team: Team): TierName {
+  return storedTier(team.tier);
 }
 
 function otherGender(gender: LeagueGender): LeagueGender {
@@ -38,7 +38,7 @@ function positiveTeamId(value: string | null): number | null {
 
 function pickSquad(
   data: Team[],
-  kept: { tier: (typeof TIERS)[number]; conference: string | null; ageGroup: string },
+  kept: { tier: TierName; conference: string | null; ageGroup: string },
   name: string | null,
 ): Team | undefined {
   const pool = data.filter((team) => teamTier(team) === kept.tier);
@@ -59,13 +59,14 @@ export function Dashboard() {
   const account = useAccount();
   const teamParam = searchParams.get("team");
   const [gender, setGender] = useState<LeagueGender>(() => parseLeagueGender(searchParams.get("gender")) ?? "boys");
+  const [league, setLeague] = useState<CompetitionLeague>(() => parseCompetition(searchParams.get("league")));
   const userSwitchRef = useRef(false);
   const bootedRef = useRef(false);
-  const ageOptions = ageGroupsFor(gender);
+  const ageOptions = ageGroupsFor(gender, league);
   const genderWord = gender === "girls" ? "Girls" : "Boys";
   const [teams, setTeams] = useState<Team[]>([]);
   const [teamsLoading, setTeamsLoading] = useState(true);
-  const [tier, setTier] = useState<(typeof TIERS)[number]>("ECNL");
+  const [tier, setTier] = useState<TierName>(() => tiersFor(parseCompetition(searchParams.get("league")))[0]);
   const [conference, setConference] = useState<string | null>(null);
   const [ageGroup, setAgeGroup] = useState<string>(AGE_GROUPS[0].value);
   const [clubName, setClubName] = useState<string | null>(null);
@@ -85,7 +86,7 @@ export function Dashboard() {
   const filtersRef = useRef({ tier, conference, ageGroup });
   const clubRef = useRef(clubName);
   const selectedRef = useRef(selectedId);
-  const teamCache = useRef<{ gender: LeagueGender; teams: Team[] } | null>(null);
+  const teamCache = useRef<{ gender: LeagueGender; league: CompetitionLeague; teams: Team[] } | null>(null);
   filtersRef.current = { tier, conference, ageGroup };
   clubRef.current = clubName;
   selectedRef.current = selectedId;
@@ -126,19 +127,19 @@ export function Dashboard() {
           }
         }
       }
-      const cached = teamCache.current?.gender === active ? teamCache.current.teams : null;
+      const cached = teamCache.current?.gender === active && teamCache.current.league === league ? teamCache.current.teams : null;
       if (!cached) setTeamsLoading(true);
-      const data = cached ?? (await fetchTeams(undefined, active));
+      const data = cached ?? (await fetchTeams(undefined, active, leagueQuery(league)));
       if (cancelled) return;
-      teamCache.current = { gender: active, teams: data };
+      teamCache.current = { gender: active, league, teams: data };
 
       let team = requestedId == null ? undefined : data.find((item) => item.id === requestedId);
       if (requestedId != null && !team && !userSwitched) {
         const other = otherGender(active);
-        const others = await fetchTeams(undefined, other);
+        const others = await fetchTeams(undefined, other, leagueQuery(league));
         if (cancelled) return;
         if (others.some((item) => item.id === requestedId)) {
-          teamCache.current = { gender: other, teams: others };
+          teamCache.current = { gender: other, league, teams: others };
           claimState.settled = true;
           setGender(other);
           return;
@@ -181,10 +182,17 @@ export function Dashboard() {
           setScheduleLoading(true);
         }
         setSelectedId(team.id);
-        if (String(team.id) !== teamParam || parseLeagueGender(new URLSearchParams(window.location.search).get("gender")) !== active) {
+        const currentParams = new URLSearchParams(window.location.search);
+        if (
+          String(team.id) !== teamParam ||
+          parseLeagueGender(currentParams.get("gender")) !== active ||
+          parseCompetition(currentParams.get("league")) !== league
+        ) {
           const params = new URLSearchParams(window.location.search);
           params.set("team", String(team.id));
           params.set("gender", active);
+          if (league === "MLS NEXT") params.set("league", "mls-next");
+          else params.delete("league");
           const href = `/?${params.toString()}`;
           if (userSwitched) router.push(href, { scroll: false });
           else if (requestedId == null) router.replace(href, { scroll: false });
@@ -208,7 +216,7 @@ export function Dashboard() {
         if (userSwitched) userSwitchRef.current = true;
       }
     };
-  }, [gender, teamParam, router]);
+  }, [gender, league, teamParam, router]);
 
   useEffect(() => {
     if (selectedId == null) return;
@@ -322,7 +330,16 @@ export function Dashboard() {
     if (!nextTeam) return;
     const params = new URLSearchParams(window.location.search);
     params.set("gender", gender);
-    if (params.get("team") === String(nextTeam.id) && parseLeagueGender(new URLSearchParams(window.location.search).get("gender")) === gender) return;
+    if (league === "MLS NEXT") params.set("league", "mls-next");
+    else params.delete("league");
+    const currentParams = new URLSearchParams(window.location.search);
+    if (
+      currentParams.get("team") === String(nextTeam.id) &&
+      parseLeagueGender(currentParams.get("gender")) === gender &&
+      parseCompetition(currentParams.get("league")) === league
+    ) {
+      return;
+    }
     params.set("team", String(nextTeam.id));
     router.push(`/?${params.toString()}`, { scroll: false });
   }
@@ -337,9 +354,18 @@ export function Dashboard() {
     setGender(next);
   }
 
+  function chooseLeague(next: string) {
+    const chosen = parseCompetition(next);
+    if (chosen === league) return;
+    userSwitchRef.current = true;
+    setLeague(chosen);
+    setTier(tiersFor(chosen)[0]);
+    setAgeGroup(ageGroupsFor(gender, chosen)[0].value);
+  }
+
   function chooseTier(next: string) {
     if (next === tier) return;
-    const nextTier = next === "ECNL-RL" ? "ECNL-RL" : "ECNL";
+    const nextTier = storedTier(next);
     const pool = teams.filter((team) => teamTier(team) === nextTier);
     const names = [...new Set(pool.map((team) => team.conference))].sort((a, b) => a.localeCompare(b));
     const nextConference = names.length === 0 ? conference : conference && names.includes(conference) ? conference : names[0] ?? null;
@@ -372,11 +398,11 @@ export function Dashboard() {
         <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-4 sm:gap-8 sm:px-6 sm:py-8">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.22em] text-gold">
-              Elite Clubs National League
+              {league === "MLS NEXT" ? "MLS NEXT" : "Elite Clubs National League"}
             </p>
             <h1 className="mt-2 text-3xl font-semibold tracking-tight">Schedules</h1>
             <p className="mt-1 text-sm text-bone/75">
-              {tier} {genderWord} · 2026–27
+              {league === "MLS NEXT" ? (tier === "MLS-NEXT-2" ? "Academy" : "MLS NEXT") : tier} {genderWord} · 2026–27
             </p>
             {dataAsOf && <p className="mt-1 text-sm text-bone/75">{dataAsOf}</p>}
             {account === null ? (
@@ -389,15 +415,26 @@ export function Dashboard() {
             ) : null}
           </div>
           <div className="grid min-w-0 gap-2 sm:grid-cols-2 sm:gap-x-4 sm:gap-y-3">
+            <HeaderSelect
+              id="competition"
+              label="League"
+              value={league}
+              options={[
+                { value: "ECNL", label: "ECNL" },
+                { value: "MLS NEXT", label: "MLS NEXT" },
+              ]}
+              onChange={chooseLeague}
+              disabled={teamsLoading}
+            />
             <div className="flex w-full min-w-0 items-center gap-2">
-              <span className="w-[6.75rem] shrink-0 text-[11px] font-semibold uppercase leading-none tracking-wide text-bone/80 sm:text-xs">League</span>
+              <span className="w-[6.75rem] shrink-0 text-[11px] font-semibold uppercase leading-none tracking-wide text-bone/80 sm:text-xs">Gender</span>
               <GenderPills tone="navy" gender={gender} onChange={chooseGender} disabled={teamsLoading} />
             </div>
             <HeaderSelect
               id="tier"
               label="Tier"
               value={tier}
-              options={TIERS.map((item) => ({ value: item, label: item }))}
+              options={tiersFor(league).map((item) => ({ value: item, label: tierLabel(item) }))}
               onChange={chooseTier}
               disabled={teamsLoading}
             />

@@ -71,7 +71,7 @@ export function expandSeason(season: string): string {
 
 export function sheetTitle(report: Pick<PredictedStandings, "age_group" | "gender" | "tier" | "season">): string {
   const year = BIRTH_YEAR[report.age_group] ?? report.age_group;
-  const league = report.tier === "ECNL-RL" ? "ECNL RL" : "ECNL";
+  const league = report.tier === "MLS-NEXT" ? "MLS NEXT" : report.tier === "MLS-NEXT-2" ? "MLS NEXT Academy" : report.tier === "ECNL-RL" ? "ECNL RL" : "ECNL";
   const who = report.gender === "girls" ? "Girls" : "Boys";
   return `${year} ${league} ${who} ${expandSeason(report.season)} Season`;
 }
@@ -81,7 +81,7 @@ function slug(value: string): string {
 }
 
 export function sheetFilename(report: Pick<PredictedStandings, "conference" | "age_group" | "gender" | "tier">): string {
-  const tier = report.tier === "ECNL-RL" ? "ECNL-RL" : "ECNL";
+  const tier = report.tier === "ECNL-RL" || report.tier === "MLS-NEXT" || report.tier === "MLS-NEXT-2" ? report.tier : "ECNL";
   const who = report.gender === "girls" ? "Girls" : "Boys";
   return `${tier}-${who}-${slug(report.conference)}-${slug(report.age_group)}.png`;
 }

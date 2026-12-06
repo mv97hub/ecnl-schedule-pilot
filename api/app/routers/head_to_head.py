@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.database import get_session
 from app.head_to_head import compare_teams
 from app.models import ScheduleTeam
+from app.standings import tier_family
 from app.schemas import HeadToHeadOut
 
 router = APIRouter()
@@ -24,6 +25,11 @@ def head_to_head(
         raise HTTPException(status_code=400, detail="team_a_id and team_b_id must be different")
     team_a = session.get(ScheduleTeam, team_a_id)
     team_b = session.get(ScheduleTeam, team_b_id)
-    if team_a is None or team_b is None or (team_a.gender or "boys") != (team_b.gender or "boys"):
+    if (
+        team_a is None
+        or team_b is None
+        or (team_a.gender or "boys") != (team_b.gender or "boys")
+        or tier_family(team_a.tier) != tier_family(team_b.tier)
+    ):
         raise HTTPException(status_code=404, detail="Team not found")
     return compare_teams(session, team_a, team_b, conference_only)

@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.database import engine
 from app.ingestion.national_events import flights_from_schedule
+from app.mls_next import refresh_mls_scores
 from app.models import LeagueEvent, ScheduleGame, ScheduleTeam, TeamEvent
 from app.refresh import RefreshCounts, complete_refresh, fail_refresh, open_refresh, public_error
 from load_league import API, get_json, official_result
@@ -305,6 +306,13 @@ def run(now: datetime | None = None) -> int:
         with Session(engine) as session:
             updated = apply_score_updates(session, plan.game_ids, matches)
             session.commit()
+        print("MLS NEXT scores started", flush=True)
+        try:
+            mls_scores = refresh_mls_scores()
+            updated += mls_scores
+            print(f"MLS NEXT score rows={mls_scores}", flush=True)
+        except Exception as exc:
+            print(f"MLS NEXT scores skipped {public_error(exc)}", flush=True)
         finished = datetime.now(UTC)
         complete_refresh(run_id, finished, RefreshCounts(teams=0, games=0, scores=updated))
         print(

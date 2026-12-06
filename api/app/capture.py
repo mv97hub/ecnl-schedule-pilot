@@ -374,6 +374,9 @@ def _upsert_club(session: Session, record: dict) -> None:
     row.name = record["name"]
     row.parent_club_id = record["parent_club_id"]
     row.logo_url = record["logo_url"]
+    if row.source_club_id is None:
+        row.source = "athleteone"
+        row.source_club_id = int(record["id"])
 
 
 def _upsert_team_event(session: Session, flight: dict, team_row: dict, team_id: int | None) -> None:

@@ -15,10 +15,11 @@ export function fetchDataRefresh(): Promise<{ last_successful_finish: string | n
   return request("/data-refresh");
 }
 
-export function fetchTeams(q?: string, gender: LeagueGender = "boys"): Promise<Team[]> {
+export function fetchTeams(q?: string, gender: LeagueGender = "boys", league?: "mls-next"): Promise<Team[]> {
   const params = new URLSearchParams();
   if (q?.trim()) params.set("q", q.trim());
   params.set("gender", gender);
+  if (league === "mls-next") params.set("league", "mls-next");
   const query = params.toString();
   return request<Team[]>(`/teams${query ? `?${query}` : ""}`);
 }
@@ -41,25 +42,28 @@ export function fetchSchedule(teamId: number, filter: ScheduleFilter): Promise<S
   return request<ScheduleResponse>(`/teams/${teamId}/schedule?filter=${filter}`);
 }
 
-export function fetchClubs(q?: string, options?: { all?: boolean }): Promise<ClubListItem[]> {
+export function fetchClubs(q?: string, options?: { all?: boolean; league?: "mls-next" }): Promise<ClubListItem[]> {
   const params = new URLSearchParams();
   if (q?.trim()) params.set("q", q.trim());
   if (options?.all) params.set("all", "true");
+  if (options?.league === "mls-next") params.set("league", "mls-next");
   const query = params.toString();
   return request<ClubListItem[]>(`/clubs${query ? `?${query}` : ""}`);
 }
 
-let clubCatalogRequest: Promise<ClubListItem[]> | null = null;
+const clubCatalogRequests = new Map<string, Promise<ClubListItem[]>>();
 
-/** Every club, fetched once per page load. The locations filter narrows this list locally. */
-export function fetchClubCatalog(): Promise<ClubListItem[]> {
-  if (!clubCatalogRequest) {
-    clubCatalogRequest = fetchClubs(undefined, { all: true }).catch((error: unknown) => {
-      clubCatalogRequest = null;
-      throw error;
-    });
-  }
-  return clubCatalogRequest;
+/** Every club in one league, fetched once per page load. The locations filter narrows this list locally. */
+export function fetchClubCatalog(league?: "mls-next"): Promise<ClubListItem[]> {
+  const key = league ?? "ecnl";
+  const pending = clubCatalogRequests.get(key);
+  if (pending) return pending;
+  const requestPromise = fetchClubs(undefined, { all: true, league }).catch((error: unknown) => {
+    clubCatalogRequests.delete(key);
+    throw error;
+  });
+  clubCatalogRequests.set(key, requestPromise);
+  return requestPromise;
 }
 
 export function fetchClub(clubKey: string): Promise<ClubDetail> {
@@ -82,6 +86,7 @@ export function fetchPredictedStandings(
   gender: LeagueGender,
 ): Promise<PredictedStandings> {
   const params = new URLSearchParams({ conference, tier, age_group: ageGroup, gender });
+  if (tier === "MLS-NEXT" || tier === "MLS-NEXT-2") params.set("league", "mls-next");
   return request<PredictedStandings>(`/standings/predicted?${params.toString()}`);
 }
 
@@ -93,6 +98,7 @@ export function fetchStandings(
   gender: LeagueGender = "boys",
 ): Promise<StandingRow[]> {
   const params = new URLSearchParams({ conference, tier, age_group: ageGroup, mode, gender });
+  if (tier === "MLS-NEXT" || tier === "MLS-NEXT-2") params.set("league", "mls-next");
   return request<StandingRow[]>(`/standings?${params.toString()}`);
 }
 

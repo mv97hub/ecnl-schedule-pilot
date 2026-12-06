@@ -179,6 +179,8 @@ def geocode_street_address(street: str, unit: str, city: str, state: str, postal
 def geocode_complex(name: str, city: str, state: str) -> GeocodeHit | None:
     """One point for a complex name, city, and state. None when Geoapify has no match."""
 
+    if not str(city or "").strip() or not str(state or "").strip():
+        return None
     payload = _get(
         GEOCODE_URL,
         {
@@ -202,8 +204,11 @@ def geocode_venue(name: str, city: str, state: str) -> GeocodeHit | None:
     """Saved map pin for one field. None when no result passes the field checks.
 
     The tip form still uses ``geocode_complex``. A miss is not a verified absence.
+    A venue with no city or no state is not sent to Geoapify.
     """
 
+    if not str(city or "").strip() or not str(state or "").strip():
+        return None
     return lookup_field_pin(name, city, state).hit
 
 

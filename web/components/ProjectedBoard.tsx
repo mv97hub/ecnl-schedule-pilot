@@ -13,7 +13,7 @@ const POINTS_LINE = "Predicted points are current points plus max(0, 3 − oppon
 
 export type ProjectedFilters = {
   conference: string;
-  tier: "ECNL" | "ECNL-RL";
+  tier: string;
   ageGroup: string;
   gender: LeagueGender;
   team: number | null;
@@ -32,6 +32,7 @@ function scheduleHref(filters: ProjectedFilters, teamId: number): string {
   params.set("conference", filters.conference);
   params.set("age_group", filters.ageGroup);
   params.set("tier", filters.tier);
+  if (filters.tier === "MLS-NEXT" || filters.tier === "MLS-NEXT-2") params.set("league", "mls-next");
   return `/?${params.toString()}`;
 }
 

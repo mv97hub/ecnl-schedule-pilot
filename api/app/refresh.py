@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlmodel import SQLModel
 
-from app.database import engine, ensure_capture_columns, ensure_result_columns, ensure_source_columns
+from app.database import engine, ensure_capture_columns, ensure_mls_columns, ensure_result_columns, ensure_source_columns
 from app.ingestion.normalizer import counts_as_conference, has_published_trailing_dash, standardize_team_name, stored_team_name
 from app.models import Base, Club, DataRefresh, ScheduleGame, ScheduleTeam
 from app.standings import replace_ecnl_standings
@@ -48,6 +48,7 @@ def ensure_refresh_tables() -> None:
     ensure_result_columns()
     ensure_source_columns()
     ensure_capture_columns()
+    ensure_mls_columns()
 
 
 def open_refresh(started: datetime, job: str = "schedule") -> int:

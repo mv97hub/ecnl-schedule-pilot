@@ -9,13 +9,12 @@ import { GenderPills } from "@/components/GenderPills";
 import { ProjectedBoard } from "@/components/ProjectedBoard";
 import { ResultMark } from "@/components/ResultMark";
 import { fetchStandings, fetchTeams } from "@/lib/api";
-import { PLAYOFF_SPOTS, TIERS, ageGroupsFor, parseLeagueGender, type LeagueGender } from "@/lib/leagues";
+import { PLAYOFF_SPOTS, ageGroupsFor, leagueQuery, parseCompetition, parseLeagueGender, storedTier, tierLabel, tiersFor, type CompetitionLeague, type LeagueGender, type TierName } from "@/lib/leagues";
 import { rememberedSquad, shortConference } from "@/lib/selection";
 import type { StandingRow, StandingsMode, Team } from "@/lib/types";
 
 const AGES = new Set(["U13", "U14", "U15", "U16", "U17", "U18/19"]);
-
-type TierName = (typeof TIERS)[number];
+const MLS_AGES = new Set(["U13", "U14", "U15", "U16", "U17", "U19"]);
 
 type BoardView = "current" | "projected";
 
@@ -26,25 +25,31 @@ type StandingsFilters = {
   mode: StandingsMode;
   view: BoardView;
   gender: LeagueGender;
+  league: CompetitionLeague;
   team: number | null;
 };
 
 function readQuery(params: URLSearchParams) {
+  const league = parseCompetition(params.get("league"));
+  const ages = league === "MLS NEXT" ? MLS_AGES : AGES;
   const age = params.get("age_group");
   const team = Number(params.get("team"));
+  const tier: TierName =
+    league === "MLS NEXT" ? (params.get("tier") === "MLS-NEXT-2" ? "MLS-NEXT-2" : "MLS-NEXT") : params.get("tier") === "ECNL-RL" ? "ECNL-RL" : "ECNL";
   return {
     conference: params.get("conference") ?? "",
-    tier: params.get("tier") === "ECNL-RL" ? "ECNL-RL" : "ECNL",
-    ageGroup: age && AGES.has(age) ? age : "U13",
+    tier,
+    ageGroup: age && ages.has(age) ? age : "U13",
     mode: params.get("mode") === "calculated" ? "calculated" : "official",
     view: params.get("view") === "projected" ? "projected" : "current",
     team: Number.isInteger(team) && team > 0 ? team : null,
     gender: parseLeagueGender(params.get("gender")),
+    league,
   } as const;
 }
 
 function conferencesFor(teams: Team[], tier: TierName): string[] {
-  return [...new Set(teams.filter((team) => (team.tier === "ECNL-RL" ? "ECNL-RL" : "ECNL") === tier).map((team) => shortConference(team.conference)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  return [...new Set(teams.filter((team) => storedTier(team.tier) === tier).map((team) => shortConference(team.conference)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
 }
 
 function standingsSearch(filters: StandingsFilters): string {
@@ -55,6 +60,7 @@ function standingsSearch(filters: StandingsFilters): string {
   params.set("mode", filters.mode);
   params.set("gender", filters.gender);
   params.set("view", filters.view === "projected" ? "projected" : "current");
+  if (filters.league === "MLS NEXT") params.set("league", "mls-next");
   if (filters.team != null) params.set("team", String(filters.team));
   return params.toString();
 }
@@ -73,6 +79,7 @@ function queryMatches(params: URLSearchParams, filters: StandingsFilters): boole
     params.get("age_group") === filters.ageGroup &&
     params.get("mode") === filters.mode &&
     params.get("gender") === filters.gender &&
+    parseCompetition(params.get("league")) === filters.league &&
     viewMatches(params, filters.view) &&
     (params.get("team") ?? null) === team
   );
@@ -90,12 +97,15 @@ function resolveFilters(params: URLSearchParams, teams: Team[], gender: LeagueGe
   if (!params.has("conference")) {
     const remembered = rememberedSquad();
     const usable = remembered && remembered.gender === gender ? remembered : null;
-    if (usable && (usable.tier === "ECNL" || usable.tier === "ECNL-RL")) {
+    const sameLeague =
+      usable != null &&
+      (read.league === "MLS NEXT" ? usable.tier === "MLS-NEXT" || usable.tier === "MLS-NEXT-2" : usable.tier === "ECNL" || usable.tier === "ECNL-RL");
+    if (usable && sameLeague) {
       conference = usable.conference;
       tier = usable.tier;
-      ageGroup = AGES.has(usable.ageGroup) ? usable.ageGroup : ageGroup;
+      ageGroup = (read.league === "MLS NEXT" ? MLS_AGES : AGES).has(usable.ageGroup) ? usable.ageGroup : ageGroup;
       if (team == null) team = usable.id;
-    } else if (!conference) {
+    } else if (!conference && read.league !== "MLS NEXT") {
       conference = "Southeast";
     }
   }
@@ -104,7 +114,7 @@ function resolveFilters(params: URLSearchParams, teams: Team[], gender: LeagueGe
   if (options.length === 0) return null;
   if (!options.includes(conference)) conference = options[0];
 
-  const filters: StandingsFilters = { conference, tier, ageGroup, mode, view, gender, team };
+  const filters: StandingsFilters = { conference, tier, ageGroup, mode, view, gender, league: read.league, team };
   if (queryMatches(params, filters)) return { filters, history: "none" };
   return { filters, history: userSwitched ? "push" : "replace" };
 }
@@ -114,9 +124,11 @@ export function StandingsBoard() {
   const searchParams = useSearchParams();
   const [gender, setGender] = useState<LeagueGender>(() => parseLeagueGender(searchParams.get("gender")) ?? "boys");
   const [genderReady, setGenderReady] = useState(false);
-  const ages = ageGroupsFor(gender);
+  const competition = parseCompetition(searchParams.get("league"));
+  const ages = ageGroupsFor(gender, competition);
   const [leagueTeams, setLeagueTeams] = useState<Team[]>([]);
   const [loadedGender, setLoadedGender] = useState<LeagueGender | null>(null);
+  const [loadedLeague, setLoadedLeague] = useState<CompetitionLeague | null>(null);
   const [applied, setApplied] = useState<StandingsFilters | null>(null);
   const [rows, setRows] = useState<StandingRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -125,7 +137,7 @@ export function StandingsBoard() {
   const userSwitchRef = useRef(false);
   const urlGenderRef = useRef<LeagueGender | null | undefined>(undefined);
   const navId = useRef(0);
-  const teamsReady = genderReady && loadedGender === gender;
+  const teamsReady = genderReady && loadedGender === gender && loadedLeague === competition;
   const roster = useMemo(() => (teamsReady ? leagueTeams : []), [teamsReady, leagueTeams]);
 
   useEffect(() => {
@@ -157,21 +169,23 @@ export function StandingsBoard() {
   useEffect(() => {
     if (!genderReady) return;
     let cancelled = false;
-    fetchTeams(undefined, gender)
+    fetchTeams(undefined, gender, leagueQuery(competition))
       .then((teams: Team[]) => {
         if (cancelled) return;
         setLeagueTeams(teams);
         setLoadedGender(gender);
+        setLoadedLeague(competition);
       })
       .catch(() => {
         if (cancelled) return;
         setLeagueTeams([]);
         setLoadedGender(gender);
+        setLoadedLeague(competition);
       });
     return () => {
       cancelled = true;
     };
-  }, [genderReady, gender]);
+  }, [genderReady, gender, competition]);
 
   useEffect(() => {
     if (!teamsReady) return;
@@ -249,6 +263,7 @@ export function StandingsBoard() {
     mode: read.mode,
     view: read.view,
     gender,
+    league: read.league,
     team: read.team,
   };
   const projected = view.view === "projected";
@@ -266,7 +281,10 @@ export function StandingsBoard() {
   function update(patch: Partial<StandingsFilters>) {
     const current = applied ?? view;
     let next: StandingsFilters = { ...current, ...patch, gender };
-    if (patch.tier) {
+    if (patch.league && patch.league !== current.league) {
+      next = { ...next, tier: tiersFor(patch.league)[0], ageGroup: ageGroupsFor(gender, patch.league)[0].value, conference: "" };
+    }
+    if (patch.tier || patch.league) {
       const options = conferencesFor(roster, next.tier);
       if (options.length > 0 && !options.includes(next.conference)) next = { ...next, conference: options[0] };
     }
@@ -283,7 +301,11 @@ export function StandingsBoard() {
     <div className="min-h-full bg-bone">
       <main className="mx-auto max-w-6xl px-6 py-8">
         <h1 className="text-3xl font-semibold tracking-tight text-slate-900">Standings</h1>
-        {projected ? null : <p className="mt-1 text-sm text-slate-500">Sorted by points per game, then goal difference and goals for.</p>}
+        {projected ? null : (
+          <p className="mt-1 text-sm text-slate-500">
+            {view.league === "MLS NEXT" ? "Official published order." : "Sorted by points per game, then goal difference and goals for."}
+          </p>
+        )}
 
         <div className="mt-6 inline-flex items-center gap-0.5 rounded-lg bg-white p-1 ring-1 ring-stone-200" role="group" aria-label="Current or projected">
           {([
@@ -308,9 +330,25 @@ export function StandingsBoard() {
           })}
         </div>
 
-        <div className={`mt-4 grid gap-3 sm:grid-cols-2 ${projected ? "lg:grid-cols-4" : "lg:grid-cols-5"}`}>
+        <div className={`mt-4 grid gap-3 sm:grid-cols-2 ${projected ? "lg:grid-cols-5" : "lg:grid-cols-6"}`}>
           <div className="text-sm font-medium text-slate-700">
             <span className="block">League</span>
+            <select
+              aria-label="League"
+              value={view.league}
+              onChange={(event) => {
+                const next = parseCompetition(event.target.value);
+                if (next === view.league) return;
+                update({ league: next });
+              }}
+              className="mt-1 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
+            >
+              <option value="ECNL">ECNL</option>
+              <option value="MLS NEXT">MLS NEXT</option>
+            </select>
+          </div>
+          <div className="text-sm font-medium text-slate-700">
+            <span className="block">Gender</span>
             <div className="mt-1">
               <GenderPills gender={gender} onChange={chooseGender} disabled={!genderReady} />
             </div>
@@ -321,14 +359,16 @@ export function StandingsBoard() {
               aria-label="Tier"
               value={view.tier}
               onChange={(event) => {
-                const next = event.target.value === "ECNL-RL" ? "ECNL-RL" : "ECNL";
+                const next = storedTier(event.target.value);
                 if (next === view.tier) return;
                 update({ tier: next });
               }}
               className="mt-1 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
             >
-              {TIERS.map((item) => (
-                <option key={item}>{item}</option>
+              {tiersFor(view.league).map((item) => (
+                <option key={item} value={item}>
+                  {tierLabel(item)}
+                </option>
               ))}
             </select>
           </label>
@@ -386,7 +426,7 @@ export function StandingsBoard() {
           )}
         </div>
 
-        {projected ? null : <p className="mt-4 text-xs text-stone-500">A bar on the left marks the top {PLAYOFF_SPOTS} playoff spots.</p>}
+        {projected || view.league === "MLS NEXT" ? null : <p className="mt-4 text-xs text-stone-500">A bar on the left marks the top {PLAYOFF_SPOTS} playoff spots.</p>}
 
         {!projected && error && <p className="mt-4 rounded-xl border border-stone-300 bg-stone-50 px-4 py-3 text-sm text-ink">{error}</p>}
 
@@ -428,7 +468,7 @@ export function StandingsBoard() {
               </thead>
               <tbody>
                 {rows.map((row) => {
-                  const qualifying = row.rank <= PLAYOFF_SPOTS;
+                  const qualifying = view.league !== "MLS NEXT" && row.rank <= PLAYOFF_SPOTS;
                   const selected = view.team != null && row.team_id === view.team;
                   const diff = row.goal_diff > 0 ? `+${row.goal_diff}` : String(row.goal_diff);
                   return (

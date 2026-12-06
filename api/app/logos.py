@@ -26,6 +26,11 @@ LOGO_CACHE_CONTROL = "public, max-age=604800"
 PLACEHOLDER_LOGO = "/assets/img/club-account.svg"
 CREST_HOST = "s3.amazonaws.com"
 CREST_PREFIX = "/images.totalglobalsports.com/"
+_CREST_HOSTS = {
+    "s3.amazonaws.com": "/images.totalglobalsports.com/",
+    "kitman.imgix.net": "/",
+}
+_LEAGUE_MARKS = ("mls-next", "mls-crest", "mls_crest", "mlslogo")
 _MIN_LOGO_BYTES = 24
 _MAX_LOGO_BYTES = 1_000_000
 
@@ -56,14 +61,20 @@ def club_logo(session: Session, team: ScheduleTeam) -> str | None:
 
 
 def copyable_crest_url(value: str | None) -> str | None:
-    """An https crest on the shared image host, or None when this value is not one."""
+    """An https club crest, or None for a placeholder, a league mark, or a foreign host."""
 
     text = (value or "").strip()
     if not text:
         return None
     parsed = urlsplit(text)
     host = (parsed.hostname or "").lower()
-    if parsed.scheme != "https" or host != CREST_HOST or not parsed.path.startswith(CREST_PREFIX):
+    prefix = _CREST_HOSTS.get(host)
+    if parsed.scheme != "https" or prefix is None or not parsed.path.startswith(prefix):
+        return None
+    path = parsed.path.casefold()
+    if not path.endswith((".png", ".jpg", ".jpeg")):
+        return None
+    if any(mark in path for mark in _LEAGUE_MARKS):
         return None
     return text
 

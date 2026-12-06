@@ -23,6 +23,7 @@ class TeamOut(BaseModel):
     club_id: int | None = None
     club_key: str | None = None
     logo_url: str | None = None
+    league: str = "ecnl"
 
 
 class OpponentOut(BaseModel):

@@ -8,10 +8,11 @@ import { useEffect, useState } from "react";
 import { ClubMark } from "@/components/ClubMark";
 import { KindBadge, kindWord } from "@/components/KindBadge";
 import { fetchClub, fetchClubs } from "@/lib/api";
+import { leagueQuery, parseCompetition, type CompetitionLeague } from "@/lib/leagues";
 import { goalDifference, mapsUrl } from "@/lib/format";
 import type { ClubDetail, ClubListItem, ClubRecord, ClubSquad, ClubVenue, WeekendScorecard, WeekendSquad } from "@/lib/types";
 
-const AGE_ORDER = ["U13", "U14", "U15", "U16", "U17", "U18/19"];
+const AGE_ORDER = ["U13", "U14", "U15", "U16", "U17", "U19", "U18/19"];
 
 const RANK_ROWS: { gender: "boys" | "girls"; tier: string; title: string }[][] = [
   [
@@ -21,6 +22,14 @@ const RANK_ROWS: { gender: "boys" | "girls"; tier: string; title: string }[][] =
   [
     { gender: "girls", tier: "ECNL", title: "Girls ECNL" },
     { gender: "girls", tier: "ECNL-RL", title: "Girls ECNL-RL" },
+  ],
+  [
+    { gender: "boys", tier: "MLS-NEXT", title: "Boys MLS NEXT" },
+    { gender: "boys", tier: "MLS-NEXT-2", title: "Boys Academy" },
+  ],
+  [
+    { gender: "girls", tier: "MLS-NEXT", title: "Girls MLS NEXT" },
+    { gender: "girls", tier: "MLS-NEXT-2", title: "Girls Academy" },
   ],
 ];
 
@@ -211,6 +220,7 @@ function UpcomingBox({ club }: { club: ClubDetail }) {
 
 export function ClubSearch() {
   const [query, setQuery] = useState("");
+  const [league, setLeague] = useState<CompetitionLeague>("ECNL");
   const [clubs, setClubs] = useState<ClubListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -219,7 +229,7 @@ export function ClubSearch() {
     let active = true;
     const timer = setTimeout(() => {
       setLoading(true);
-      fetchClubs(query)
+      fetchClubs(query, { league: leagueQuery(league) })
         .then((rows) => {
           if (!active) return;
           setClubs(rows);
@@ -238,14 +248,26 @@ export function ClubSearch() {
       active = false;
       clearTimeout(timer);
     };
-  }, [query]);
+  }, [query, league]);
 
   return (
     <div className="min-h-full bg-bone">
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
         <h1 className="text-3xl font-semibold tracking-tight text-navy">Clubs</h1>
         <p className="mt-1 text-sm text-stone-500">Search by club name. A club page shows boys and girls together.</p>
-        <div className="relative mt-6 max-w-xl">
+        <label className="mt-6 block max-w-xs text-sm font-medium text-navy">
+          League
+          <select
+            aria-label="League"
+            value={league}
+            onChange={(event) => setLeague(parseCompetition(event.target.value))}
+            className="mt-1 h-11 w-full rounded-xl border border-stone-200 bg-white px-3 text-sm"
+          >
+            <option value="ECNL">ECNL</option>
+            <option value="MLS NEXT">MLS NEXT</option>
+          </select>
+        </label>
+        <div className="relative mt-4 max-w-xl">
           <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-stone-400" />
           <input
             type="search"

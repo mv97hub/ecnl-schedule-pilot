@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.ingestion.normalizer import public_competition_kind, stored_team_name
 from app.logos import published_logo_urls
+from app.standings import league_tiers
 from app.models import Club, ScheduleGame, ScheduleTeam
 from app.schemas import (
     ClubDetailOut,
@@ -489,10 +490,10 @@ def home_venues(games: list[ScheduleGame], team_ids: set[int]) -> list[ClubVenue
         if game.home_team_id not in team_ids or not game.is_conference_game:
             continue
         venue_name = " ".join((game.venue_name or "").split())
-        if not venue_name:
-            continue
         city = " ".join((game.city or "").split())
         state = " ".join((game.state or "").split())
+        if not venue_name or not city or not state:
+            continue
         key = (venue_name.casefold(), city.casefold(), state.casefold())
         latitude = game.venue_lat
         longitude = game.venue_lng
@@ -699,7 +700,7 @@ def _expand_clubs(session: Session, clubs: list[Club]) -> list[ClubListItemOut]:
     return items
 
 
-def search_clubs(session: Session, q: str | None, *, limit: int | None = None) -> list[ClubListItemOut]:
+def search_clubs(session: Session, q: str | None, *, limit: int | None = None, league: str | None = None) -> list[ClubListItemOut]:
     """Clubs that have at least one squad.
 
     A missing limit uses CLUB_LIST_LIMIT at call time, which is the clubs page.
@@ -709,7 +710,7 @@ def search_clubs(session: Session, q: str | None, *, limit: int | None = None) -
 
     counts = (
         select(ScheduleTeam.club_id.label("club_id"), func.count(ScheduleTeam.id).label("team_count"))
-        .where(ScheduleTeam.club_id.is_not(None))
+        .where(ScheduleTeam.club_id.is_not(None), ScheduleTeam.tier.in_(league_tiers(league)))
         .group_by(ScheduleTeam.club_id)
         .subquery()
     )
@@ -802,14 +803,16 @@ def club_location_source(session: Session, club_key: str) -> ClubLocationSource 
     team_ids = [int(team.id) for team in teams if team.id is not None]
     games: list[ScheduleGame] = []
     if team_ids:
-        games = list(
-            session.scalars(
+        games = [
+            game
+            for game in session.scalars(
                 select(ScheduleGame).where(
                     ScheduleGame.home_team_id.in_(team_ids),
                     ScheduleGame.is_conference_game.is_(True),
                 )
             ).all()
-        )
+            if " ".join((game.city or "").split()) and " ".join((game.state or "").split())
+        ]
     return ClubLocationSource(
         id=_public_id(club.id, name_slug(page_key) if split else None, split=split),
         name=canonical_name([team.name for team in teams]) if split else club.name,
