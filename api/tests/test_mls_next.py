@@ -367,7 +367,9 @@ class MlsApiTests(unittest.TestCase):
         order = [row["team_name"] for row in mls_table.json()]
         self.assertEqual(order, [AWAY_TEAM, MLS_TEAM])
         self.assertEqual(mls_table.json()[0]["rank"], 1)
+        self.assertEqual(mls_table.json()[0]["points"], 9)
         self.assertEqual(mls_table.json()[1]["rank"], 2)
+        self.assertEqual(mls_table.json()[1]["games_played"], 3)
 
         self.assertEqual(places.status_code, 200)
         self.assertFalse(any(row["venue_name"] == "Probe MLS Field" for row in places.json()))
@@ -377,6 +379,55 @@ class MlsApiTests(unittest.TestCase):
         self.assertEqual(same_family.status_code, 200)
         self.assertEqual(cross.status_code, 404)
         self.assertEqual(cross.json()["detail"], "Team not found")
+
+    def test_blank_official_counts_come_from_league_games(self) -> None:
+        payload = _payload()
+        standings = payload["competition_season"]["competition_season_stages"][0]["competition_brackets"][0]["standings"]
+        for row in standings:
+            row.pop("tiebreaker_values", None)
+        played = payload["competition_season"]["events"][0]
+        played["home_score"] = 3
+        played["away_score"] = 0
+        upsert_parsed(parse_standings(payload, "MLS-NEXT"))
+        with TestClient(app) as client:
+            table = client.get(
+                "/standings",
+                params={"league": "mls-next", "conference": "Northeast", "tier": "MLS-NEXT", "age_group": "U19", "gender": "boys"},
+            )
+        self.assertEqual(table.status_code, 200)
+        rows = table.json()
+        self.assertEqual([row["team_name"] for row in rows], [MLS_TEAM, AWAY_TEAM])
+        self.assertEqual(rows[0]["games_played"], 1)
+        self.assertEqual(rows[0]["wins"], 1)
+        self.assertEqual(rows[0]["points"], 3)
+        self.assertEqual(rows[1]["games_played"], 1)
+        self.assertEqual(rows[1]["points"], 0)
+
+    def test_stored_zero_table_falls_back_to_played_games(self) -> None:
+        self._seed()
+        with Session(engine) as session:
+            for row in session.scalars(select(ConferenceStanding).where(ConferenceStanding.tier == "MLS-NEXT")).all():
+                row.games_played = 0
+                row.wins = 0
+                row.losses = 0
+                row.draws = 0
+                row.goals_for = 0
+                row.goals_against = 0
+                row.goal_diff = 0
+                row.points = 0
+                row.points_per_game = 0
+                row.table_rank = 1 if row.team_name == MLS_TEAM else 2
+            session.commit()
+        with TestClient(app) as client:
+            table = client.get(
+                "/standings",
+                params={"league": "mls-next", "conference": "Northeast", "tier": "MLS-NEXT", "age_group": "U19", "gender": "boys", "mode": "official"},
+            )
+        self.assertEqual(table.status_code, 200)
+        rows = table.json()
+        self.assertEqual([row["team_name"] for row in rows], [AWAY_TEAM, MLS_TEAM])
+        self.assertEqual([row["games_played"] for row in rows], [1, 1])
+        self.assertEqual([row["points"] for row in rows], [1, 1])
 
     def test_flex_and_blank_city_stay_off_home_fields(self) -> None:
         ids = self._seed()

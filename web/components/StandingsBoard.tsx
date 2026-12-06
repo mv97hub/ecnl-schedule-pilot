@@ -303,7 +303,9 @@ export function StandingsBoard() {
         <h1 className="text-3xl font-semibold tracking-tight text-slate-900">Standings</h1>
         {projected ? null : (
           <p className="mt-1 text-sm text-slate-500">
-            {view.league === "MLS NEXT" ? "Official published order." : "Sorted by points per game, then goal difference and goals for."}
+            {view.league === "MLS NEXT"
+              ? "Published points when the feed includes them. Otherwise the record from completed league games."
+              : "Sorted by points per game, then goal difference and goals for."}
           </p>
         )}
 
