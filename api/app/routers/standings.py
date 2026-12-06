@@ -100,6 +100,10 @@ def list_standings(
         return _ranked(ecnl_standings(session, short, age, tier_name, chosen_gender), form_by_team)
 
     records = official_standings(session, short, tier_name, age, chosen_gender)
+    if records and all(record.games_played == 0 for record in records):
+        played = ecnl_standings(session, short, age, tier_name, chosen_gender)
+        if any(int(row["games_played"]) > 0 for row in played):
+            return _ranked(played, form_by_team)
     return _ranked(
         [
             {

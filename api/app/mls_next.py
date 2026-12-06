@@ -280,7 +280,16 @@ def _upsert_clubs(session: Session, clubs: list[dict]) -> dict[int, Club]:
     return found
 
 
-def _standing_numbers(values: dict, rank: int) -> dict[str, int | float]:
+def _published_table(values: dict) -> bool:
+    """True when the feed sent the counting columns, not only a quality rank."""
+
+    return any(
+        _number(values, key) is not None
+        for key in ("matches_played", "points_penalty_shootout", "won_penalty_shootout", "loss_penalty_shootout")
+    )
+
+
+def _standing_numbers(values: dict, rank: int) -> dict[str, int | float | None]:
     played = int(_number(values, "matches_played") or 0)
     wins = int(_number(values, "won_penalty_shootout") or 0)
     losses = int(_number(values, "loss_penalty_shootout") or 0)
@@ -303,6 +312,43 @@ def _standing_numbers(values: dict, rank: int) -> dict[str, int | float]:
         "points": points,
         "points_per_game": (points / played) if played else 0.0,
         "table_rank": rank,
+    }
+
+
+def _numbers_from_games(squad_id: int, games: list[dict]) -> dict[str, int | float | None]:
+    """Record from completed league games when the feed has a rank and no points."""
+
+    played = wins = losses = draws = goals_for = goals_against = 0
+    for game in games:
+        home = game.get("home_squad_id")
+        away = game.get("away_squad_id")
+        if squad_id not in (home, away):
+            continue
+        status, home_score, away_score = _status(game)
+        if status != "COMPLETED" or home_score is None or away_score is None:
+            continue
+        scored_for, scored_against = (home_score, away_score) if home == squad_id else (away_score, home_score)
+        played += 1
+        goals_for += scored_for
+        goals_against += scored_against
+        if scored_for > scored_against:
+            wins += 1
+        elif scored_for < scored_against:
+            losses += 1
+        else:
+            draws += 1
+    points = wins * 3 + draws
+    return {
+        "games_played": played,
+        "wins": wins,
+        "losses": losses,
+        "draws": draws,
+        "goals_for": goals_for,
+        "goals_against": goals_against,
+        "goal_diff": goals_for - goals_against,
+        "points": points,
+        "points_per_game": (points / played) if played else 0.0,
+        "table_rank": None,
     }
 
 
@@ -517,7 +563,10 @@ def upsert_parsed(parsed: dict, *, scores_only: bool = False) -> dict[str, int]:
             team = by_squad.get(row["squad_id"])
             if team is None or team.id is None:
                 continue
-            numbers = _standing_numbers(row["values"], int(row["table_rank"]))
+            if _published_table(row["values"]):
+                numbers = _standing_numbers(row["values"], int(row["table_rank"]))
+            else:
+                numbers = _numbers_from_games(int(row["squad_id"]), parsed["conference_games"])
             team_name = row["team_name"][:160]
             identity = (row["conference"].casefold(), row["gender"], row["age_group"], team_name.casefold())
             if identity in used_names:

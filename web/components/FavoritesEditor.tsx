@@ -11,6 +11,8 @@ import type { ClubDetail, ClubListItem, ClubSquad, Team } from "@/lib/types";
 
 const MAX_TEAMS = 4;
 
+type ClubChoice = ClubListItem & { league: CompetitionLeague };
+
 type NamedTeam = Team & { gender?: "boys" | "girls"; tier?: string; logo_url?: string | null };
 
 function useDebounced(value: string): string {
@@ -48,7 +50,7 @@ export function FavoritesEditor({ signedIn }: { signedIn: boolean }) {
   const [teamQuery, setTeamQuery] = useState("");
   const [gender, setGender] = useState<LeagueGender>("boys");
   const [league, setLeague] = useState<CompetitionLeague>("ECNL");
-  const [clubs, setClubs] = useState<ClubListItem[]>([]);
+  const [clubs, setClubs] = useState<ClubChoice[]>([]);
   const [fetchedClub, setFetchedClub] = useState<{ id: string; club: ClubDetail } | null>(null);
   const [missingClubId, setMissingClubId] = useState<string | null>(null);
   const [fetchedTeams, setFetchedTeams] = useState<{ key: string; teams: NamedTeam[] } | null>(null);
@@ -89,9 +91,20 @@ export function FavoritesEditor({ signedIn }: { signedIn: boolean }) {
 
   useEffect(() => {
     let active = true;
-    fetchClubs(clubText, { league: leagueQuery(league) })
-      .then((rows) => {
-        if (active) setClubs(rows);
+    const requests = clubText
+      ? [fetchClubs(clubText), fetchClubs(clubText, { league: "mls-next" })]
+      : league === "MLS NEXT"
+        ? [Promise.resolve([] as ClubListItem[]), fetchClubs("", { league: "mls-next" })]
+        : [fetchClubs(""), Promise.resolve([] as ClubListItem[])];
+    Promise.all(requests)
+      .then(([ecnlRows, mlsRows]) => {
+        if (!active) return;
+        const choices: ClubChoice[] = [
+          ...ecnlRows.map((item) => ({ ...item, league: "ECNL" as const })),
+          ...mlsRows.map((item) => ({ ...item, league: "MLS NEXT" as const })),
+        ];
+        choices.sort((left, right) => left.name.localeCompare(right.name) || left.league.localeCompare(right.league));
+        setClubs(choices);
       })
       .catch(() => {
         if (active) setClubs([]);
@@ -245,9 +258,12 @@ export function FavoritesEditor({ signedIn }: { signedIn: boolean }) {
         </label>
         <ul className="mt-2 divide-y divide-stone-100">
           {clubs.slice(0, 8).map((item) => (
-            <li key={String(item.id)} className="flex items-center gap-3 py-2">
+            <li key={`${item.league}-${String(item.id)}`} className="flex items-center gap-3 py-2">
               <ClubMark name={item.name} src={item.logo_url} size="sm" />
-              <span className="min-w-0 flex-1 text-sm font-medium text-navy">{item.name}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium text-navy">{item.name}</span>
+                {clubText ? <span className="block text-xs text-stone-500">{item.league}</span> : null}
+              </span>
               {signedIn ? (
                 <button
                   type="button"
