@@ -15,8 +15,15 @@ def list_clubs(
     session: Annotated[Session, Depends(get_session)],
     q: str | None = Query(default=None, description="Case-insensitive substring of the club name"),
     include_all: bool = Query(default=False, alias="all", description="Return every matching club instead of the short list"),
+    league: str | None = Query(default=None, description="ecnl or mls-next. Omitted stays on ECNL and ECNL-RL."),
 ) -> list[ClubListItemOut]:
-    return search_clubs(session, q, limit=-1 if include_all else None)
+    try:
+        from app.standings import league_key
+
+        league_key(league)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return search_clubs(session, q, limit=-1 if include_all else None, league=league)
 
 
 @router.get("/clubs/{club_key}", response_model=ClubDetailOut)

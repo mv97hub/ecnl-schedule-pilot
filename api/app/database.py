@@ -341,6 +341,96 @@ def ensure_location_columns() -> None:
             )
 
 
+def ensure_mls_columns() -> None:
+    """Widen tier and age checks and add MLS source columns. Existing AthleteOne ids stay."""
+
+    with engine.begin() as connection:
+        if _table_exists(connection, "team"):
+            if not _column_exists(connection, "team", "source"):
+                connection.execute(text("ALTER TABLE team ADD COLUMN source varchar(16) NOT NULL DEFAULT 'athleteone'"))
+            if not _column_exists(connection, "team", "external_id"):
+                connection.execute(text("ALTER TABLE team ADD COLUMN external_id integer"))
+            _replace_check(
+                connection,
+                "team",
+                "ck_team_tier",
+                "tier IN ('ECNL', 'ECNL-RL', 'MLS-NEXT', 'MLS-NEXT-2')",
+                "MLS-NEXT-2",
+            )
+            _replace_check(
+                connection,
+                "team",
+                "ck_team_age_group",
+                "age_group IN ('U13', 'U14', 'U15', 'U16', 'U17', 'U18/19', 'U19')",
+                "U19",
+            )
+            if not _unique_index_exists(connection, "team", "uq_team_source_external"):
+                connection.execute(
+                    text(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS uq_team_source_external ON team (source, external_id)"
+                    )
+                )
+        if _table_exists(connection, "game"):
+            if not _column_exists(connection, "game", "source"):
+                connection.execute(text("ALTER TABLE game ADD COLUMN source varchar(16) NOT NULL DEFAULT 'athleteone'"))
+            if not _column_exists(connection, "game", "external_id"):
+                connection.execute(text("ALTER TABLE game ADD COLUMN external_id integer"))
+            if not _column_exists(connection, "game", "home_penalty_score"):
+                connection.execute(text("ALTER TABLE game ADD COLUMN home_penalty_score integer"))
+            if not _column_exists(connection, "game", "away_penalty_score"):
+                connection.execute(text("ALTER TABLE game ADD COLUMN away_penalty_score integer"))
+            if not _unique_index_exists(connection, "game", "uq_game_source_external"):
+                connection.execute(
+                    text(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS uq_game_source_external ON game (source, external_id)"
+                    )
+                )
+        if _table_exists(connection, "club"):
+            if not _column_exists(connection, "club", "source"):
+                connection.execute(text("ALTER TABLE club ADD COLUMN source varchar(16) NOT NULL DEFAULT 'athleteone'"))
+            if not _column_exists(connection, "club", "source_club_id"):
+                connection.execute(text("ALTER TABLE club ADD COLUMN source_club_id integer"))
+            connection.execute(
+                text(
+                    """
+                    UPDATE club
+                    SET source_club_id = id
+                    WHERE source = 'athleteone' AND source_club_id IS NULL
+                    """
+                )
+            )
+            if not _unique_index_exists(connection, "club", "uq_club_source_id"):
+                connection.execute(
+                    text(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS uq_club_source_id ON club (source, source_club_id)"
+                    )
+                )
+            connection.execute(text("CREATE SEQUENCE IF NOT EXISTS club_internal_id_seq"))
+            connection.execute(
+                text(
+                    """
+                    SELECT setval(
+                        'club_internal_id_seq',
+                        GREATEST((SELECT COALESCE(MAX(id), 1) FROM club), 1)
+                    )
+                    """
+                )
+            )
+        if _table_exists(connection, "conference_standing") and not _column_exists(connection, "conference_standing", "table_rank"):
+            connection.execute(text("ALTER TABLE conference_standing ADD COLUMN table_rank integer"))
+
+
+def _replace_check(connection, table: str, name: str, expression: str, marker: str) -> None:
+    if not _table_exists(connection, table):
+        return
+    definition = _constraint_definition(connection, table, name) or ""
+    if marker in definition:
+        return
+    if definition:
+        connection.execute(text(f"ALTER TABLE {table} DROP CONSTRAINT {name}"))
+    _add_check(connection, table, name, expression)
+
+
 def ensure_source_columns() -> None:
     """Keep external league ids. Skip ALTER TABLE and CREATE UNIQUE INDEX when they already exist."""
 

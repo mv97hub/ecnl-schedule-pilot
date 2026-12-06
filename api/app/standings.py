@@ -15,6 +15,9 @@ from app.models import ConferenceStanding, ScheduleGame, ScheduleTeam
 
 AGE_GROUPS = ("U13", "U14", "U15", "U16", "U17", "U18/19")
 TIERS = ("ECNL", "ECNL-RL")
+MLS_TIERS = ("MLS-NEXT", "MLS-NEXT-2")
+MLS_AGE_GROUPS = ("U13", "U14", "U15", "U16", "U17", "U19")
+ECNL_FAMILY = ("ECNL", "ECNL-RL")
 
 _AGE_ALIASES = {
     "U13": "U13",
@@ -88,6 +91,51 @@ def normalize_tier(value: str) -> str:
     if compact in {"ECNL-RL", "ECNLRL", "RL"}:
         return "ECNL-RL"
     raise ValueError("tier must be ECNL or ECNL-RL")
+
+
+def league_key(value: str | None) -> str:
+    """Omitted league is ECNL. Only an explicit mls-next value selects MLS NEXT."""
+
+    text = (value or "").strip().casefold().replace(" ", "-")
+    if text in {"", "ecnl"}:
+        return "ecnl"
+    if text == "mls-next":
+        return "mls-next"
+    raise ValueError("league must be ecnl or mls-next")
+
+
+def league_tiers(value: str | None) -> tuple[str, ...]:
+    return MLS_TIERS if league_key(value) == "mls-next" else ECNL_FAMILY
+
+
+def tier_family(tier: str) -> str:
+    return "mls-next" if tier in MLS_TIERS else "ecnl"
+
+
+def public_league(tier: str) -> str:
+    return "mls-next" if tier in MLS_TIERS else "ecnl"
+
+
+def normalize_tier_for_league(value: str, league: str | None) -> str:
+    if league_key(league) != "mls-next":
+        return normalize_tier(value)
+    compact = "".join((value or "").split()).upper().replace("_", "-")
+    if compact in {"MLS-NEXT", "MLSNEXT"}:
+        return "MLS-NEXT"
+    if compact in {"MLS-NEXT-2", "MLSNEXT2"}:
+        return "MLS-NEXT-2"
+    raise ValueError("tier must be MLS-NEXT or MLS-NEXT-2")
+
+
+def normalize_age_for_league(value: str, league: str | None) -> str:
+    """U19 stays U19 for MLS NEXT. The ECNL path still maps U19 to U18/19."""
+
+    if league_key(league) != "mls-next":
+        return normalize_age_group(value)
+    compact = " ".join((value or "").split()).upper()
+    if compact in MLS_AGE_GROUPS:
+        return compact
+    raise ValueError("age_group must be U13, U14, U15, U16, U17, or U19")
 
 
 def _canonical_name(name: str) -> str:
@@ -173,6 +221,8 @@ def _row_from_parts(
 
 
 def sort_standings(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    if rows and all(row.get("table_rank") is not None for row in rows):
+        return sorted(rows, key=lambda row: (int(row["table_rank"]), str(row["team_name"]).casefold()))
     return sorted(
         rows,
         key=lambda row: (
@@ -398,13 +448,15 @@ def conference_rank(session: Session, team: ScheduleTeam) -> int | None:
                 "points_per_game": peer.points_per_game,
                 "goal_diff": peer.goal_diff,
                 "goals_for": peer.goals_for,
+                "table_rank": peer.table_rank,
             }
             for peer in peers
         ]
     )
+    published = all(row.get("table_rank") is not None for row in ordered)
     for index, row in enumerate(ordered, start=1):
         if row["team_id"] == team.id or _canonical_name(str(row["team_name"])) == _canonical_name(team.name):
-            return index
+            return int(row["table_rank"]) if published else index
     return None
 
 

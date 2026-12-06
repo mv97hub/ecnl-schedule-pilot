@@ -14,6 +14,7 @@ import sys
 from datetime import UTC, datetime
 
 from app.capture import capture_live
+from app.mls_next import ingest_mls
 from app.refresh import complete_refresh, fail_refresh, open_refresh, public_error, upsert_published
 from load_league import load
 
@@ -34,6 +35,15 @@ def run(full_pass: bool = False) -> int:
             capture_live(payload)
         except Exception as exc:
             print(f"League context skipped {public_error(exc)}", flush=True)
+        try:
+            mls_counts = ingest_mls()
+            print(
+                f"MLS NEXT clubs={mls_counts['clubs']} teams={mls_counts['teams']} "
+                f"games={mls_counts['games']} standings={mls_counts['standings']} skipped={mls_counts['skipped']}",
+                flush=True,
+            )
+        except Exception as exc:
+            print(f"MLS NEXT skipped {public_error(exc)}", flush=True)
         finished = datetime.now(UTC)
         complete_refresh(run_id, finished, counts)
         print(f"teams={counts.teams} games={counts.games} scores={counts.scores}", flush=True)

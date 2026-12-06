@@ -11,6 +11,7 @@ import { ClubMark } from "@/components/ClubMark";
 import { TipCounts, tipCountMap, tipMark } from "@/components/TipMarks";
 import { sortTips } from "@/components/TipVotes";
 import { acceptTerms, fetchClubCatalog, fetchClubLocations, fetchClubMap, fetchFieldMap, fetchLocationDetail, postRating, voteRecommendation } from "@/lib/api";
+import { leagueQuery, parseCompetition, type CompetitionLeague } from "@/lib/leagues";
 import { easternStamp } from "@/lib/format";
 import type { MapFieldPoint, MapTipPoint } from "@/lib/api";
 import { signInHref, useAccount, type WebsiteAccount } from "@/lib/useAccount";
@@ -415,6 +416,7 @@ export function MapExplorerDirectory() {
   const account = useAccount();
   const clubId = (searchParams.get("club") ?? "").trim();
   const [clubs, setClubs] = useState<ClubListItem[]>([]);
+  const [league, setLeague] = useState<CompetitionLeague>("ECNL");
   const [clubQuery, setClubQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [fields, setFields] = useState<LocationCard[]>([]);
@@ -431,7 +433,7 @@ export function MapExplorerDirectory() {
 
   useEffect(() => {
     let active = true;
-    fetchClubCatalog()
+    fetchClubCatalog(leagueQuery(league))
       .then((list) => {
         if (active) setClubs(list);
       })
@@ -441,7 +443,7 @@ export function MapExplorerDirectory() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [league]);
 
   useEffect(() => {
     if (!clubId) return;
@@ -549,6 +551,18 @@ export function MapExplorerDirectory() {
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
         <h1 className="text-3xl font-semibold tracking-tight text-navy">Places</h1>
         <p className="mt-1 max-w-2xl text-sm text-stone-500">Pick a club. Its fields are listed from the schedule right away. Saved pins fill in on the map. A pin is a saved lookup, not a verified location.</p>
+        <label className="mt-4 block max-w-xs text-sm font-medium text-navy">
+          League
+          <select
+            aria-label="League"
+            value={league}
+            onChange={(event) => setLeague(parseCompetition(event.target.value))}
+            className="mt-1 h-10 w-full rounded-xl border border-stone-200 bg-white px-3 text-sm"
+          >
+            <option value="ECNL">ECNL</option>
+            <option value="MLS NEXT">MLS NEXT</option>
+          </select>
+        </label>
         <div className="relative mt-4 max-w-sm">
           <button
             type="button"

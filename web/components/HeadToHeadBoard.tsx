@@ -10,20 +10,20 @@ import { GenderPills } from "@/components/GenderPills";
 import { ResultMark } from "@/components/ResultMark";
 import { ShareMatchup } from "@/components/ShareMatchup";
 import { fetchHeadToHead, fetchTeams, fetchTeamsByIds } from "@/lib/api";
-import { TIERS, ageGroupsFor, parseLeagueGender, type LeagueGender } from "@/lib/leagues";
+import { ageGroupsFor, leagueQuery, parseCompetition, parseLeagueGender, storedTier, tierLabel, tiersFor, type CompetitionLeague, type LeagueGender, type TierName } from "@/lib/leagues";
 import type { CommonGame, CommonOpponent, CountRecord, DirectMatch, HeadToHeadReport, OpponentMini, Rollup, ScoutingReport, SplitRecord, Team, TeamTape } from "@/lib/types";
 
 type Side = "a" | "b" | null;
 
 type Filters = {
-  tier: (typeof TIERS)[number];
+  tier: TierName;
   conference: string;
   ageGroup: string;
   teamId: number | null;
 };
 
-function teamTier(team: Team): (typeof TIERS)[number] {
-  return team.tier === "ECNL-RL" ? "ECNL-RL" : "ECNL";
+function teamTier(team: Team): TierName {
+  return storedTier(team.tier);
 }
 
 function filtersFrom(teams: Team[], id: number): Filters | null {
@@ -95,7 +95,7 @@ function withClub(side: Filters, pool: Team[], teams: Team[]): Filters {
   return { ...side, teamId: next?.id ?? null };
 }
 
-function chooseTier(side: Filters, nextTier: (typeof TIERS)[number], teams: Team[]): Filters {
+function chooseTier(side: Filters, nextTier: TierName, teams: Team[]): Filters {
   if (nextTier === side.tier) return side;
   const pool = teams.filter((team) => teamTier(team) === nextTier);
   const names = [...new Set(pool.map((team) => team.conference))].sort((a, b) => a.localeCompare(b));
@@ -129,6 +129,7 @@ function SideSelect({
   side,
   teams,
   ages,
+  league,
   prefer,
   onChange,
   onGender,
@@ -139,7 +140,8 @@ function SideSelect({
   side: Filters;
   teams: Team[];
   ages: { value: string; label: string }[];
-  prefer: { tier: (typeof TIERS)[number]; ageGroup: string } | null;
+  league: CompetitionLeague;
+  prefer: { tier: TierName; ageGroup: string } | null;
   onChange: (next: Filters) => void;
   onGender?: { gender: LeagueGender; setGender: (next: LeagueGender) => void };
   lockedGender?: LeagueGender | null;
@@ -164,7 +166,7 @@ function SideSelect({
       <legend className="mb-1 text-sm font-semibold text-ink">{legend}</legend>
       {onGender ? (
         <div className={row}>
-          <span className={title}>League</span>
+          <span className={title}>Gender</span>
           <GenderPills gender={onGender.gender} onChange={onGender.setGender} />
         </div>
       ) : lockedGender ? (
@@ -172,10 +174,10 @@ function SideSelect({
       ) : null}
       <label htmlFor={`${prefix}-tier`} className={row}>
         <span className={title}>Tier</span>
-        <select id={`${prefix}-tier`} value={side.tier} onChange={(event) => onChange(chooseTier(side, event.target.value === "ECNL-RL" ? "ECNL-RL" : "ECNL", teams))} className={field}>
-          {TIERS.map((tier) => (
+        <select id={`${prefix}-tier`} value={side.tier} onChange={(event) => onChange(chooseTier(side, storedTier(event.target.value), teams))} className={field}>
+          {tiersFor(league).map((tier) => (
             <option key={tier} value={tier}>
-              {tier}
+              {tierLabel(tier)}
             </option>
           ))}
         </select>
@@ -427,11 +429,12 @@ export function HeadToHeadBoard() {
   const search = useSearchParams();
   const dictated = genderFromSearch(new URLSearchParams(search.toString()));
   const [gender, setGenderState] = useState<LeagueGender>(dictated ?? "boys");
+  const [league, setLeague] = useState<CompetitionLeague>(() => parseCompetition(search.get("league")));
   const queryA = search.get("teamA");
   const queryB = search.get("teamB");
   const queryOnly = search.get("conferenceOnly") === "1" || search.get("conference_only") === "true";
   const activeGender: LeagueGender = gender;
-  const ages = ageGroupsFor(activeGender ?? "boys");
+  const ages = ageGroupsFor(activeGender ?? "boys", league);
   const [teams, setTeams] = useState<Team[]>([]);
   const [sideA, setSideA] = useState<Filters>(EMPTY_SIDE);
   const [sideB, setSideB] = useState<Filters>(EMPTY_SIDE);
@@ -462,6 +465,23 @@ export function HeadToHeadBoard() {
   useEffect(() => {
     sideRef.current = { a: teamA, b: teamB, conferenceA: sideA.conference, conferenceB: sideB.conference, only: conferenceOnly };
   }, [teamA, teamB, sideA.conference, sideB.conference, conferenceOnly]);
+
+  useEffect(() => {
+    setLeague(parseCompetition(search.get("league")));
+  }, [search]);
+
+  function chooseLeague(next: CompetitionLeague) {
+    if (next === league) return;
+    const params = new URLSearchParams(search.toString());
+    if (next === "MLS NEXT") params.set("league", "mls-next");
+    else params.delete("league");
+    params.delete("teamA");
+    params.delete("teamB");
+    const tier = tiersFor(next)[0];
+    setSideA({ tier, conference: "", ageGroup: ages[0]?.value ?? "U13", teamId: null });
+    setSideB({ tier, conference: "", ageGroup: ages[0]?.value ?? "U13", teamId: null });
+    router.push(`/head-to-head?${params.toString()}`, { scroll: false });
+  }
 
   useEffect(() => {
     const key = search.toString();
@@ -522,7 +542,7 @@ export function HeadToHeadBoard() {
   useEffect(() => {
     if (!activeGender) return;
     let cancelled = false;
-    fetchTeams(undefined, activeGender)
+    fetchTeams(undefined, activeGender, leagueQuery(league))
       .then((data) => {
         if (!cancelled) setTeams(data);
       })
@@ -532,7 +552,7 @@ export function HeadToHeadBoard() {
     return () => {
       cancelled = true;
     };
-  }, [activeGender]);
+  }, [activeGender, league]);
 
   useEffect(() => {
     const a = parseTeamId(queryA);
@@ -773,12 +793,25 @@ export function HeadToHeadBoard() {
 
         {(!finished || editingMatchup) && (
         <div className="mt-3 grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+          <label className="text-sm font-medium text-slate-700 lg:col-span-3">
+            League
+            <select
+              aria-label="League"
+              value={league}
+              onChange={(event) => chooseLeague(parseCompetition(event.target.value))}
+              className="mt-1 h-9 w-full max-w-xs rounded-lg border border-stone-200 bg-white px-2 text-sm text-navy"
+            >
+              <option value="ECNL">ECNL</option>
+              <option value="MLS NEXT">MLS NEXT</option>
+            </select>
+          </label>
           <SideSelect
             prefix="team-a"
             legend="Team A"
             side={formA}
             teams={teams}
             ages={ages}
+            league={league}
             prefer={null}
             onGender={activeGender ? { gender: activeGender, setGender: (next) => setGender(next, "user") } : undefined}
             onChange={(next) => (editingMatchup ? setDraftA(next) : commit(setSideA, sideA, next, teamB))}
@@ -816,6 +849,7 @@ export function HeadToHeadBoard() {
             side={formB}
             teams={teams}
             ages={ages}
+            league={league}
             prefer={{ tier: formA.tier, ageGroup: formA.ageGroup }}
             lockedGender={activeGender}
             onChange={(next) => (editingMatchup ? setDraftB(next) : commit(setSideB, sideB, next, teamA))}

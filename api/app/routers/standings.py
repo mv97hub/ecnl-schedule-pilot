@@ -6,19 +6,31 @@ from sqlalchemy.orm import Session
 from app.database import get_session
 from app.predictions import predicted_table
 from app.schemas import PredictedStandingsOut, StandingOut
-from app.standings import ecnl_standings, normalize_age_group, normalize_gender, normalize_tier, official_standings, recent_form, short_conference, sort_standings
+from app.standings import (
+    ecnl_standings,
+    league_key,
+    normalize_age_for_league,
+    normalize_gender,
+    normalize_tier_for_league,
+    official_standings,
+    recent_form,
+    short_conference,
+    sort_standings,
+)
 
 router = APIRouter()
 
 
 def _ranked(rows: list[dict[str, object]], form_by_team: dict[int, list[str]]) -> list[StandingOut]:
     ranked: list[StandingOut] = []
-    for index, row in enumerate(sort_standings(rows), start=1):
+    ordered = sort_standings(rows)
+    published = bool(rows) and all(row.get("table_rank") is not None for row in rows)
+    for index, row in enumerate(ordered, start=1):
         team_id = row["team_id"] if isinstance(row["team_id"], int) else None
         form = [mark for mark in form_by_team.get(team_id or -1, []) if mark in {"W", "L", "D"}]
         ranked.append(
             StandingOut(
-                rank=index,
+                rank=int(row["table_rank"]) if published else index,
                 team_id=team_id,
                 team_name=str(row["team_name"]),
                 games_played=int(row["games_played"]),
@@ -43,11 +55,13 @@ def list_predicted_standings(
     tier: str = Query(),
     age_group: str = Query(),
     gender: str = Query(default="boys"),
+    league: str | None = Query(default=None),
 ) -> PredictedStandingsOut:
     try:
-        tier_name = normalize_tier(tier)
-        age = normalize_age_group(age_group)
+        tier_name = normalize_tier_for_league(tier, league)
+        age = normalize_age_for_league(age_group, league)
         chosen_gender = normalize_gender(gender)
+        league_key(league)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     short = short_conference(conference)
@@ -65,11 +79,13 @@ def list_standings(
     age_group: str = Query(),
     mode: str = Query(default="official"),
     gender: str = Query(default="boys"),
+    league: str | None = Query(default=None),
 ) -> list[StandingOut]:
     try:
-        tier_name = normalize_tier(tier)
-        age = normalize_age_group(age_group)
+        tier_name = normalize_tier_for_league(tier, league)
+        age = normalize_age_for_league(age_group, league)
         chosen_gender = normalize_gender(gender)
+        league_key(league)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     chosen = mode.strip().casefold()
@@ -98,6 +114,7 @@ def list_standings(
                 "goal_diff": record.goal_diff,
                 "points": record.points,
                 "points_per_game": record.points_per_game,
+                "table_rank": record.table_rank,
             }
             for record in records
         ],

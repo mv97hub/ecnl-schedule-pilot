@@ -11,6 +11,7 @@ from app.database import (
     ensure_account_columns,
     ensure_capture_columns,
     ensure_location_columns,
+    ensure_mls_columns,
     ensure_result_columns,
     ensure_source_columns,
 )
@@ -40,6 +41,7 @@ async def lifespan(_app: FastAPI):
     ensure_result_columns()
     ensure_source_columns()
     ensure_capture_columns()
+    ensure_mls_columns()
     ensure_location_columns()
     ensure_account_columns()
     try:

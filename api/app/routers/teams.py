@@ -11,12 +11,13 @@ from app.ingestion.normalizer import public_competition_kind, public_venue_type
 from app.logos import club_logos
 from app.models import ScheduleGame as Game, ScheduleTeam as Team
 from app.schemas import OpponentOut, ScheduleGameOut, ScheduleResponse, TeamOut, TeamRecordSummary
-from app.standings import conference_rank, normalize_gender, short_conference
+from app.standings import conference_rank, league_key, league_tiers, normalize_gender, public_league, short_conference
 
 router = APIRouter()
 
 EASTERN = ZoneInfo("America/New_York")
 AGE_GROUPS = {"U13", "U14", "U15", "U16", "U17", "U18/19"}
+MLS_AGE_GROUPS = {"U13", "U14", "U15", "U16", "U17", "U19"}
 FILTERS = {"all", "home", "away"}
 MAX_TEAM_IDS = 100
 
@@ -69,9 +70,20 @@ def list_teams(
     age_group: Annotated[str | None, Query(description="U13, U14, U15, U16, U17, or U18/19")] = None,
     gender: Annotated[str | None, Query(description="boys or girls. Defaults to boys unless ids is set.")] = None,
     ids: Annotated[str | None, Query(description="Comma-separated team ids, for example 53,108")] = None,
+    league: Annotated[str | None, Query(description="ecnl or mls-next. Omitted stays on ECNL and ECNL-RL.")] = None,
 ) -> list[TeamOut]:
-    if age_group is not None and age_group not in AGE_GROUPS:
-        raise HTTPException(status_code=400, detail="age_group must be U13, U14, U15, U16, U17, or U18/19")
+    try:
+        chosen_league = league_key(league)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    ages = MLS_AGE_GROUPS if chosen_league == "mls-next" else AGE_GROUPS
+    if age_group is not None and age_group not in ages:
+        detail = (
+            "age_group must be U13, U14, U15, U16, U17, or U19"
+            if chosen_league == "mls-next"
+            else "age_group must be U13, U14, U15, U16, U17, or U18/19"
+        )
+        raise HTTPException(status_code=400, detail=detail)
     requested = parse_team_ids(ids, limit=MAX_TEAM_IDS)
     chosen: str | None
     if gender is not None and gender.strip():
@@ -90,6 +102,8 @@ def list_teams(
         statement = statement.where(Team.age_group == age_group)
     if requested:
         statement = statement.where(Team.id.in_(requested))
+    else:
+        statement = statement.where(Team.tier.in_(league_tiers(league)))
     statement = statement.order_by(Team.age_group, Team.name, Team.id)
     teams = list(session.scalars(statement).all())
     if requested:
@@ -110,6 +124,7 @@ def list_teams(
             club_id=team.club_id,
             club_key=keys.get(team.id),
             logo_url=logos.get(team.id),
+            league=public_league(team.tier),
         )
         for team in teams
     ]

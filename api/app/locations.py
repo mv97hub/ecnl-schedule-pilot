@@ -284,7 +284,14 @@ def _collapsed(column: object, *, upper: bool):
     return func.upper(trimmed) if upper else func.lower(trimmed)
 
 
-def _game_rows(session: Session, *, city: str | None = None, state: str | None = None):
+def _game_rows(
+    session: Session,
+    *,
+    city: str | None = None,
+    state: str | None = None,
+    tiers: tuple[str, ...] | None = None,
+    require_city: bool = False,
+):
     statement = select(
         ScheduleGame.id,
         ScheduleGame.venue_name,
@@ -296,6 +303,10 @@ def _game_rows(session: Session, *, city: str | None = None, state: str | None =
         ScheduleGame.venue_lng,
         ScheduleGame.field_surface,
     )
+    if tiers is not None:
+        statement = statement.join(ScheduleTeam, ScheduleTeam.id == ScheduleGame.home_team_id).where(ScheduleTeam.tier.in_(tiers))
+    if require_city:
+        statement = statement.where(func.length(func.trim(ScheduleGame.city)) > 0, func.length(func.trim(ScheduleGame.state)) > 0)
     if state:
         statement = statement.where(_collapsed(ScheduleGame.state, upper=True) == _display_state(state))
     if city:
@@ -337,8 +348,16 @@ def _buckets_from_rows(rows, now: datetime, *, require_name: bool = False) -> di
     return grouped
 
 
-def _complexes(session: Session, now: datetime, *, city: str | None = None, state: str | None = None) -> dict[str, ComplexBucket]:
-    return _buckets_from_rows(_game_rows(session, city=city, state=state), now)
+def _complexes(
+    session: Session,
+    now: datetime,
+    *,
+    city: str | None = None,
+    state: str | None = None,
+    tiers: tuple[str, ...] | None = None,
+    require_city: bool = False,
+) -> dict[str, ComplexBucket]:
+    return _buckets_from_rows(_game_rows(session, city=city, state=state, tiers=tiers, require_city=require_city), now)
 
 
 def _ratings_for_keys(session: Session, keys: set[str]) -> dict[str, list[VenueRating]]:
@@ -797,9 +816,22 @@ def list_locations(
     state: str | None = Query(default=None),
     home_lat: float | None = None,
     home_lng: float | None = None,
+    league: str | None = Query(default=None, description="ecnl or mls-next. Omitted stays on ECNL and ECNL-RL."),
 ) -> list[LocationCard]:
+    from app.standings import league_key, league_tiers
+
+    try:
+        chosen = league_key(league)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     origin_lat, origin_lng = _home_pair(home_lat, home_lng)
-    grouped = _complexes(session, datetime.now(UTC), state=state)
+    grouped = _complexes(
+        session,
+        datetime.now(UTC),
+        state=state,
+        tiers=league_tiers(league),
+        require_city=chosen == "mls-next",
+    )
     ratings = _ratings_by_key(session)
     tips = _recommendation_counts(session)
     cards = [

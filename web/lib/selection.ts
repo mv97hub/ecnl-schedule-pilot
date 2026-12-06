@@ -1,8 +1,8 @@
-import type { LeagueGender } from "@/lib/leagues";
+import type { LeagueGender, TierName } from "@/lib/leagues";
 
 export type RememberedSquad = {
   id: number;
-  tier: "ECNL" | "ECNL-RL";
+  tier: TierName;
   conference: string;
   ageGroup: string;
   gender: LeagueGender;
@@ -10,13 +10,15 @@ export type RememberedSquad = {
 
 const KEY = "ecnl-selected-squad";
 
-const SELECTION_KEYS = ["team", "gender", "conference", "age_group", "tier"] as const;
+const SELECTION_KEYS = ["team", "gender", "conference", "age_group", "tier", "league"] as const;
 
 export function selectionQuery(params: { get(name: string): string | null }): string {
   const next = new URLSearchParams();
   for (const key of SELECTION_KEYS) {
     const value = params.get(key);
-    if (value) next.set(key, value);
+    if (!value) continue;
+    if (key === "league" && value !== "mls-next") continue;
+    next.set(key, value);
   }
   const query = next.toString();
   return query ? `?${query}` : "";
@@ -36,7 +38,7 @@ export function rememberedSquad(): RememberedSquad | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<RememberedSquad>;
     if (typeof parsed.id !== "number" || !parsed.conference || !parsed.ageGroup) return null;
-    if (parsed.tier !== "ECNL" && parsed.tier !== "ECNL-RL") return null;
+    if (parsed.tier !== "ECNL" && parsed.tier !== "ECNL-RL" && parsed.tier !== "MLS-NEXT" && parsed.tier !== "MLS-NEXT-2") return null;
     return {
       id: parsed.id,
       tier: parsed.tier,

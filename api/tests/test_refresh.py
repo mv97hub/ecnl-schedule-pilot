@@ -180,6 +180,7 @@ class RefreshTests(unittest.TestCase):
         with (
             patch("refresh_league.load", return_value={"teams": [], "games": []}),
             patch("refresh_league.upsert_published", return_value=RefreshCounts(4, 5, 6)),
+            patch("refresh_league.ingest_mls", return_value={"clubs": 0, "teams": 0, "games": 0, "standings": 0, "skipped": 0}),
             redirect_stdout(io.StringIO()) as stdout,
         ):
             self.assertEqual(refresh_league.run(), 0)

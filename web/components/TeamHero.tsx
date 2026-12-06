@@ -41,13 +41,15 @@ export function TeamHero({
   const upcomingStamp = upcoming ? easternStamp(upcoming.starts_at) : null;
   const showConference = summary.conference_record !== summary.overall_record;
   const rank = summary.conference_rank == null ? "—" : `#${summary.conference_rank}`;
-  const tableQuery = new URLSearchParams({
+  const tableParams = new URLSearchParams({
     conference: summary.conference,
     age_group: team.age_group,
-    tier: team.tier === "ECNL-RL" ? "ECNL-RL" : "ECNL",
+    tier: team.tier === "ECNL-RL" || team.tier === "MLS-NEXT" || team.tier === "MLS-NEXT-2" ? team.tier : "ECNL",
     team: String(team.id),
     gender,
-  }).toString();
+  });
+  if (team.tier === "MLS-NEXT" || team.tier === "MLS-NEXT-2") tableParams.set("league", "mls-next");
+  const tableQuery = tableParams.toString();
   const standingsHref = `/standings?${tableQuery}`;
   const projectedHref = `/standings?${tableQuery}&view=projected`;
 
@@ -74,7 +76,7 @@ export function TeamHero({
               <span className="ml-2 text-sm font-medium text-stone-500">{ageLabel}</span>
             </h2>
             <p className="text-xs text-stone-500">
-              {team.city}, {team.state}
+              {team.city ? `${team.city}${team.state ? `, ${team.state}` : ""}` : null}
             </p>
           </div>
         </div>

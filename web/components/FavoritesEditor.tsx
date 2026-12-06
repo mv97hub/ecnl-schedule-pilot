@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { ClubMark } from "@/components/ClubMark";
 import { SETUP_ADDRESS, isAccountSetup } from "@/lib/accountSetup";
 import { fetchAccountFavorites, fetchClub, fetchClubs, fetchTeams, fetchTeamsByIds, saveAccountFavorites } from "@/lib/api";
-import type { LeagueGender } from "@/lib/leagues";
+import { leagueQuery, parseCompetition, type CompetitionLeague, type LeagueGender } from "@/lib/leagues";
 import type { ClubDetail, ClubListItem, ClubSquad, Team } from "@/lib/types";
 
 const MAX_TEAMS = 4;
@@ -47,6 +47,7 @@ export function FavoritesEditor({ signedIn }: { signedIn: boolean }) {
   const [clubQuery, setClubQuery] = useState("");
   const [teamQuery, setTeamQuery] = useState("");
   const [gender, setGender] = useState<LeagueGender>("boys");
+  const [league, setLeague] = useState<CompetitionLeague>("ECNL");
   const [clubs, setClubs] = useState<ClubListItem[]>([]);
   const [fetchedClub, setFetchedClub] = useState<{ id: string; club: ClubDetail } | null>(null);
   const [missingClubId, setMissingClubId] = useState<string | null>(null);
@@ -62,7 +63,7 @@ export function FavoritesEditor({ signedIn }: { signedIn: boolean }) {
   const club = fetchedClub && fetchedClub.id === clubId ? fetchedClub.club : null;
   const teamKey = teamIds.join(",");
   const savedTeams = fetchedTeams && fetchedTeams.key === teamKey ? fetchedTeams.teams : [];
-  const hitKey = `${gender}:${teamText}`;
+  const hitKey = `${league}:${gender}:${teamText}`;
   const teamHits = teamText.length >= 2 && fetchedHits && fetchedHits.key === hitKey ? fetchedHits.teams : [];
   const ready = !signedIn || loaded;
 
@@ -88,7 +89,7 @@ export function FavoritesEditor({ signedIn }: { signedIn: boolean }) {
 
   useEffect(() => {
     let active = true;
-    fetchClubs(clubText)
+    fetchClubs(clubText, { league: leagueQuery(league) })
       .then((rows) => {
         if (active) setClubs(rows);
       })
@@ -98,7 +99,7 @@ export function FavoritesEditor({ signedIn }: { signedIn: boolean }) {
     return () => {
       active = false;
     };
-  }, [clubText]);
+  }, [clubText, league]);
 
   useEffect(() => {
     if (!clubId) return;
@@ -135,8 +136,8 @@ export function FavoritesEditor({ signedIn }: { signedIn: boolean }) {
   useEffect(() => {
     if (teamText.length < 2) return;
     let active = true;
-    const key = `${gender}:${teamText}`;
-    fetchTeams(teamText, gender)
+    const key = `${league}:${gender}:${teamText}`;
+    fetchTeams(teamText, gender, leagueQuery(league))
       .then((rows) => {
         if (active) setFetchedHits({ key, teams: rows.map((team) => ({ ...team, gender: team.gender ?? gender })) });
       })
@@ -146,7 +147,7 @@ export function FavoritesEditor({ signedIn }: { signedIn: boolean }) {
     return () => {
       active = false;
     };
-  }, [teamText, gender]);
+  }, [teamText, gender, league]);
 
   function addTeam(id: number) {
     if (!signedIn) return;
@@ -338,6 +339,18 @@ export function FavoritesEditor({ signedIn }: { signedIn: boolean }) {
 
         <div className="mt-4">
           <h4 className="text-sm font-semibold text-navy">Search the league</h4>
+          <label className="mt-2 block max-w-xs text-sm font-medium text-navy">
+            League
+            <select
+              aria-label="League"
+              value={league}
+              onChange={(event) => setLeague(parseCompetition(event.target.value))}
+              className="mt-1 h-10 w-full rounded-xl border border-stone-200 bg-white px-3 text-sm"
+            >
+              <option value="ECNL">ECNL</option>
+              <option value="MLS NEXT">MLS NEXT</option>
+            </select>
+          </label>
           <div className="mt-2 flex gap-2" role="group" aria-label="Boys or girls teams">
             {(["boys", "girls"] as const).map((value) => (
               <button

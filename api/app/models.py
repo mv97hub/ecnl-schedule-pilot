@@ -22,11 +22,11 @@ class ScheduleTeam(Base):
     __tablename__ = "team"
     __table_args__ = (
         CheckConstraint(
-            "age_group IN ('U13', 'U14', 'U15', 'U16', 'U17', 'U18/19')",
+            "age_group IN ('U13', 'U14', 'U15', 'U16', 'U17', 'U18/19', 'U19')",
             name="ck_team_age_group",
         ),
         CheckConstraint(
-            "tier IN ('ECNL', 'ECNL-RL')",
+            "tier IN ('ECNL', 'ECNL-RL', 'MLS-NEXT', 'MLS-NEXT-2')",
             name="ck_team_tier",
         ),
         CheckConstraint(
@@ -45,6 +45,8 @@ class ScheduleTeam(Base):
     source_id: Mapped[int | None] = mapped_column(Integer, nullable=True, unique=True)
     gender: Mapped[str] = mapped_column(String(8), nullable=False, default="boys", server_default="boys")
     club_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="athleteone", server_default="athleteone")
+    external_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     home_games: Mapped[list["ScheduleGame"]] = relationship(
         back_populates="home_team",
@@ -94,6 +96,10 @@ class ScheduleGame(Base):
     stream_link: Mapped[str | None] = mapped_column(Text, nullable=True)
     field_surface: Mapped[str | None] = mapped_column(String(80), nullable=True)
     postponement_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="athleteone", server_default="athleteone")
+    external_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    home_penalty_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    away_penalty_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     home_team: Mapped[ScheduleTeam] = relationship(back_populates="home_games", foreign_keys=[home_team_id])
     away_team: Mapped[ScheduleTeam] = relationship(back_populates="away_games", foreign_keys=[away_team_id])
@@ -237,18 +243,22 @@ class ConferenceStanding(SQLModel, table=True):
     goal_diff: int = Field(default=0)
     points: int = Field(default=0)
     points_per_game: float = Field(default=0.0)
+    table_rank: int | None = Field(default=None)
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 class Club(Base):
-    """AthleteOne club. `id` is the AthleteOne club id. Parent id stays null when the feed omits it."""
+    """Club directory row. AthleteOne rows keep their existing id. MLS NEXT ids are generated."""
 
     __tablename__ = "club"
+    __table_args__ = (UniqueConstraint("source", "source_club_id", name="uq_club_source_id"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     parent_club_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     logo_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="athleteone", server_default="athleteone")
+    source_club_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class ClubLogo(Base):

@@ -1,4 +1,7 @@
 export const TIERS = ["ECNL", "ECNL-RL"] as const;
+export const MLS_TIERS = ["MLS-NEXT", "MLS-NEXT-2"] as const;
+export type TierName = (typeof TIERS)[number] | (typeof MLS_TIERS)[number];
+export type CompetitionLeague = "ECNL" | "MLS NEXT";
 
 export const CONFERENCES = [
   "Southeast",
@@ -35,7 +38,33 @@ const BIRTH_YEARS = [
   ["U18/19", "2008/07"],
 ] as const;
 
-export function ageGroupsFor(gender: LeagueGender) {
+const MLS_AGES = ["U13", "U14", "U15", "U16", "U17", "U19"] as const;
+
+export function parseCompetition(value: string | null | undefined): CompetitionLeague {
+  return value === "mls-next" || value === "MLS NEXT" ? "MLS NEXT" : "ECNL";
+}
+
+export function leagueQuery(league: CompetitionLeague): "mls-next" | undefined {
+  return league === "MLS NEXT" ? "mls-next" : undefined;
+}
+
+export function storedTier(tier: string | null | undefined): TierName {
+  if (tier === "ECNL" || tier === "ECNL-RL" || tier === "MLS-NEXT" || tier === "MLS-NEXT-2") return tier;
+  return "ECNL";
+}
+
+export function tiersFor(league: CompetitionLeague): readonly TierName[] {
+  return league === "MLS NEXT" ? MLS_TIERS : TIERS;
+}
+
+export function tierLabel(tier: string): string {
+  if (tier === "MLS-NEXT") return "League";
+  if (tier === "MLS-NEXT-2") return "Academy";
+  return tier;
+}
+
+export function ageGroupsFor(gender: LeagueGender, league: CompetitionLeague = "ECNL") {
+  if (league === "MLS NEXT") return MLS_AGES.map((value) => ({ value, label: value }));
   const prefix = gender === "girls" ? "G" : "B";
   return BIRTH_YEARS.map(([value, year]) => ({ value, label: `${value} / ${prefix}${year}` }));
 }
