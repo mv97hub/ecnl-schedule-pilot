@@ -586,6 +586,11 @@ def upsert_parsed(parsed: dict, *, scores_only: bool = False) -> dict[str, int]:
                 )
             )
             written["standings"] += 1
+        session.flush()
+        from app.mls_venues import inherit_known_cities
+
+        copied = inherit_known_cities(session)
+        _log(f"venues inherited={copied}")
         session.commit()
     _log(
         f"upsert finished tier={tier} clubs={written['clubs']} teams={written['teams']} "

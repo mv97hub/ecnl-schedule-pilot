@@ -695,6 +695,57 @@ def lookup_field_pin(name: str, city: str, state: str) -> FieldLookup:
     return FieldLookup(hit, "accepted")
 
 
+@dataclass(frozen=True)
+class NamedFieldLookup:
+    hit: GeocodeHit | None
+    city: str
+    state: str
+    outcome: str
+
+
+def _result_city(row: dict) -> str:
+    return _text(row.get("city"))
+
+
+def lookup_named_field(name: str) -> NamedFieldLookup:
+    """Find one park, stadium, or school from the field name alone.
+
+    A city, county, or state centroid is ignored. Two matches in different
+    states, or more than 25 miles apart, stay unresolved. This does not fall
+    back to the city center.
+    """
+
+    label = " ".join((name or "").split())
+    if not label or label.casefold() == "tbd":
+        return NamedFieldLookup(None, "", "", "rejected")
+    passing: list[tuple[int, dict, str, str, float, float, GeocodeHit]] = []
+    for index, row in enumerate(_geocode_rows(label, "8")):
+        if not isinstance(row, dict) or is_centroid(row) or not is_field_venue(row):
+            continue
+        if not names_match(label, _text(row.get("name"))):
+            continue
+        state = result_state(row)
+        city = _result_city(row)
+        if not state or not city:
+            continue
+        latitude = _number(row.get("lat"))
+        longitude = _number(row.get("lon"))
+        if latitude is None or longitude is None or not _valid(latitude, longitude):
+            continue
+        hit = _geocode_hit(row)
+        if hit is None or hit.kind == "city":
+            continue
+        passing.append((index, row, city, state, latitude, longitude, hit))
+    if not passing:
+        return NamedFieldLookup(None, "", "", "rejected")
+    passing.sort(key=lambda item: (_pin_rank(item[1]), item[0]))
+    _index, _row, city, state, latitude, longitude, hit = passing[0]
+    for other in passing[1:]:
+        if other[3] != state or miles_between(latitude, longitude, other[4], other[5]) > FIELD_NEAR_CITY_MILES:
+            return NamedFieldLookup(None, "", "", "ambiguous")
+    return NamedFieldLookup(hit, city, state, "accepted")
+
+
 def _geocode_hit(row: dict) -> GeocodeHit | None:
     latitude = _number(row.get("lat"))
     longitude = _number(row.get("lon"))
