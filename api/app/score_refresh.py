@@ -306,8 +306,11 @@ def run(now: datetime | None = None) -> int:
         with Session(engine) as session:
             updated = apply_score_updates(session, plan.game_ids, matches)
             session.commit()
+        print("MLS NEXT scores started", flush=True)
         try:
-            updated += refresh_mls_scores()
+            mls_scores = refresh_mls_scores()
+            updated += mls_scores
+            print(f"MLS NEXT score rows={mls_scores}", flush=True)
         except Exception as exc:
             print(f"MLS NEXT scores skipped {public_error(exc)}", flush=True)
         finished = datetime.now(UTC)

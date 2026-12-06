@@ -185,6 +185,7 @@ class RefreshTests(unittest.TestCase):
         ):
             self.assertEqual(refresh_league.run(), 0)
         printed = stdout.getvalue()
+        self.assertIn("MLS NEXT started", printed)
         self.assertIn("teams=4 games=5 scores=6", printed)
         self.assertIn("League refresh success", printed)
 

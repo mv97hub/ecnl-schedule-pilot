@@ -35,6 +35,7 @@ def run(full_pass: bool = False) -> int:
             capture_live(payload)
         except Exception as exc:
             print(f"League context skipped {public_error(exc)}", flush=True)
+        print("MLS NEXT started", flush=True)
         try:
             mls_counts = ingest_mls()
             print(

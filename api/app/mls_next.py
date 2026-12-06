@@ -26,25 +26,36 @@ COMPETITIONS = (
     ("mls-next-2-academy-division-26-27", "MLS-NEXT-2"),
 )
 AGES = {"U13", "U14", "U15", "U16", "U17", "U19"}
+_PROGRESS = 500
+
+
+def _log(message: str) -> None:
+    print(f"MLS NEXT {message}", flush=True)
 
 
 def fetch_standings(key: str) -> dict | None:
     """One standings document. HTML, including a 200 shell for a missing key, is ignored."""
 
     url = STANDINGS_URL.format(key=key)
+    _log(f"fetch started key={key}")
     request = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "ecnl-schedule-pilot"})
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
             raw = response.read()
-    except (urllib.error.URLError, TimeoutError):
+    except (urllib.error.URLError, TimeoutError) as exc:
+        _log(f"fetch failed key={key} error={type(exc).__name__}")
         return None
+    _log(f"fetch finished key={key} bytes={len(raw)}")
     if not raw.startswith(b"{"):
+        _log(f"fetch ignored key={key} reason=not-json")
         return None
     try:
         payload = json.loads(raw)
     except json.JSONDecodeError:
+        _log(f"fetch ignored key={key} reason=invalid-json")
         return None
     if not isinstance(payload, dict):
+        _log(f"fetch ignored key={key} reason=not-object")
         return None
     return payload
 
@@ -374,42 +385,59 @@ def _remember_game(session: Session, row: dict, home: ScheduleTeam, away: Schedu
     return True
 
 
+def _parsed_counts(parsed: dict) -> str:
+    return (
+        f"tier={parsed['tier']} clubs={len(parsed['clubs'])} teams={len(parsed['teams'])} "
+        f"conference_games={len(parsed['conference_games'])} flex_games={len(parsed['flex_games'])} "
+        f"tables={len(parsed['tables'])}"
+    )
+
+
 def upsert_parsed(parsed: dict, *, scores_only: bool = False) -> dict[str, int]:
     """Write one competition. Flex never creates a team and never enters the table."""
 
-    ensure_mls_columns()
     tier = parsed["tier"]
+    _log(f"schema started tier={tier}")
+    ensure_mls_columns()
+    _log(f"schema finished tier={tier}")
     written = {"clubs": 0, "teams": 0, "games": 0, "scores": 0, "standings": 0, "skipped": 0}
     with Session(engine) as session:
         if scores_only:
-            for row in [*parsed["conference_games"], *parsed["flex_games"]]:
+            rows = [*parsed["conference_games"], *parsed["flex_games"]]
+            _log(f"score rows started tier={tier} total={len(rows)}")
+            for index, row in enumerate(rows, start=1):
                 game = session.scalar(
                     select(ScheduleGame).where(ScheduleGame.source == SOURCE, ScheduleGame.external_id == int(row["external_id"]))
                 )
-                if game is None:
-                    continue
-                status, home_score, away_score = _status(row)
-                if (
-                    game.status == status
-                    and game.home_score == home_score
-                    and game.away_score == away_score
-                    and game.home_penalty_score == row.get("home_penalty_score")
-                    and game.away_penalty_score == row.get("away_penalty_score")
-                ):
-                    continue
-                game.status = status
-                game.home_score = home_score
-                game.away_score = away_score
-                game.home_penalty_score = row.get("home_penalty_score")
-                game.away_penalty_score = row.get("away_penalty_score")
-                written["scores"] += 1
+                if game is not None:
+                    status, home_score, away_score = _status(row)
+                    changed = (
+                        game.status != status
+                        or game.home_score != home_score
+                        or game.away_score != away_score
+                        or game.home_penalty_score != row.get("home_penalty_score")
+                        or game.away_penalty_score != row.get("away_penalty_score")
+                    )
+                    if changed:
+                        game.status = status
+                        game.home_score = home_score
+                        game.away_score = away_score
+                        game.home_penalty_score = row.get("home_penalty_score")
+                        game.away_penalty_score = row.get("away_penalty_score")
+                        written["scores"] += 1
+                if index % _PROGRESS == 0:
+                    _log(f"score rows progress tier={tier} examined={index} updated={written['scores']}")
             session.commit()
+            _log(f"score rows finished tier={tier} examined={len(rows)} updated={written['scores']}")
             return written
 
+        _log(f"clubs started tier={tier} total={len(parsed['clubs'])}")
         clubs = _upsert_clubs(session, parsed["clubs"])
         written["clubs"] = len(clubs)
+        _log(f"clubs finished tier={tier} written={written['clubs']}")
+        _log(f"teams started tier={tier} total={len(parsed['teams'])}")
         by_squad: dict[int, ScheduleTeam] = {}
-        for row in parsed["teams"]:
+        for index, row in enumerate(parsed["teams"], start=1):
             external_id = int(row["external_id"])
             team = session.scalar(select(ScheduleTeam).where(ScheduleTeam.source == SOURCE, ScheduleTeam.external_id == external_id))
             club = clubs.get(int(row["source_club_id"]))
@@ -438,20 +466,32 @@ def upsert_parsed(parsed: dict, *, scores_only: bool = False) -> dict[str, int]:
                     team.club_id = club.id
             by_squad[external_id] = team
             written["teams"] += 1
+            if index % _PROGRESS == 0:
+                _log(f"teams progress tier={tier} examined={index} written={written['teams']}")
         session.flush()
-        for row in parsed["conference_games"]:
+        _log(f"teams finished tier={tier} written={written['teams']}")
+        conference_rows = parsed["conference_games"]
+        _log(f"conference games started tier={tier} total={len(conference_rows)}")
+        conference_written = 0
+        for index, row in enumerate(conference_rows, start=1):
             home = by_squad.get(row["home_squad_id"]) if row.get("home_squad_id") is not None else None
             away = by_squad.get(row["away_squad_id"]) if row.get("away_squad_id") is not None else None
             if home is None or away is None:
                 written["skipped"] += 1
                 print(f"MLS NEXT game skipped match={row['external_id']}", flush=True)
-                continue
-            if _remember_game(session, row, home, away):
+            elif _remember_game(session, row, home, away):
+                conference_written += 1
                 written["games"] += 1
+            if index % _PROGRESS == 0:
+                _log(f"conference games progress tier={tier} examined={index} written={conference_written}")
+        _log(f"conference games finished tier={tier} examined={len(conference_rows)} written={conference_written}")
         stored = [team for team in by_squad.values() if team.id is not None]
         grouped = _squads(stored)
         internal_club = {source_id: club.id for source_id, club in clubs.items() if club.id is not None}
-        for row in parsed["flex_games"]:
+        flex_rows = parsed["flex_games"]
+        _log(f"flex games started tier={tier} total={len(flex_rows)}")
+        flex_written = 0
+        for index, row in enumerate(flex_rows, start=1):
             home = by_squad.get(row["home_squad_id"]) if row.get("home_squad_id") is not None else None
             away = by_squad.get(row["away_squad_id"]) if row.get("away_squad_id") is not None else None
             if home is None:
@@ -461,10 +501,15 @@ def upsert_parsed(parsed: dict, *, scores_only: bool = False) -> dict[str, int]:
             if home is None or away is None:
                 written["skipped"] += 1
                 print(f"MLS NEXT game skipped match={row['external_id']}", flush=True)
-                continue
-            row = {**row, "attach_only": True}
-            if _remember_game(session, row, home, away):
-                written["games"] += 1
+            else:
+                row = {**row, "attach_only": True}
+                if _remember_game(session, row, home, away):
+                    flex_written += 1
+                    written["games"] += 1
+            if index % _PROGRESS == 0:
+                _log(f"flex games progress tier={tier} examined={index} written={flex_written}")
+        _log(f"flex games finished tier={tier} examined={len(flex_rows)} written={flex_written}")
+        _log(f"standings started tier={tier} total={len(parsed['tables'])}")
         session.execute(delete(ConferenceStanding).where(ConferenceStanding.tier == tier))
         now = datetime.now(UTC)
         used_names: set[tuple[str, str, str, str]] = set()
@@ -493,6 +538,10 @@ def upsert_parsed(parsed: dict, *, scores_only: bool = False) -> dict[str, int]:
             )
             written["standings"] += 1
         session.commit()
+    _log(
+        f"upsert finished tier={tier} clubs={written['clubs']} teams={written['teams']} "
+        f"games={written['games']} standings={written['standings']} left={written['skipped']}"
+    )
     return written
 
 
@@ -501,7 +550,9 @@ def ingest_documents(documents: list[tuple[str, dict]]) -> dict[str, int]:
 
     totals = {"clubs": 0, "teams": 0, "games": 0, "scores": 0, "standings": 0, "skipped": 0}
     for tier, payload in documents:
-        counts = upsert_parsed(parse_standings(payload, tier))
+        parsed = parse_standings(payload, tier)
+        _log(f"parsed {_parsed_counts(parsed)}")
+        counts = upsert_parsed(parsed)
         for key, value in counts.items():
             totals[key] += value
     return totals
@@ -510,23 +561,36 @@ def ingest_documents(documents: list[tuple[str, dict]]) -> dict[str, int]:
 def ingest_mls() -> dict[str, int]:
     """Download the two current standings files and upsert them. Does not touch ECNL rows."""
 
+    _log(f"ingest started competitions={len(COMPETITIONS)}")
     documents: list[tuple[str, dict]] = []
     for key, tier in COMPETITIONS:
         payload = fetch_standings(key)
         if payload is None:
+            _log(f"ingest missing key={key} tier={tier}")
             raise RuntimeError(f"MLS NEXT standings missing for {key}")
         documents.append((tier, payload))
-    return ingest_documents(documents)
+    totals = ingest_documents(documents)
+    _log(
+        f"ingest finished clubs={totals['clubs']} teams={totals['teams']} "
+        f"games={totals['games']} standings={totals['standings']} left={totals['skipped']}"
+    )
+    return totals
 
 
 def refresh_mls_scores() -> int:
     """Update scores on games that are already stored. Does not insert a team or a game."""
 
+    _log(f"scores started competitions={len(COMPETITIONS)}")
     updated = 0
     for key, tier in COMPETITIONS:
         payload = fetch_standings(key)
         if payload is None:
+            _log(f"scores missing key={key} tier={tier}")
             raise RuntimeError(f"MLS NEXT standings missing for {key}")
-        counts = upsert_parsed(parse_standings(payload, tier), scores_only=True)
+        parsed = parse_standings(payload, tier)
+        _log(f"parsed {_parsed_counts(parsed)}")
+        counts = upsert_parsed(parsed, scores_only=True)
         updated += counts["scores"]
+        _log(f"scores tier={tier} updated={counts['scores']}")
+    _log(f"scores finished updated={updated}")
     return updated
