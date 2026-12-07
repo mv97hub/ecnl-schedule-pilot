@@ -70,6 +70,40 @@ export function teamChip(team: WeekendTeam, teams: readonly WeekendTeam[] = []):
   return sharesLabel ? `${base} · ${team.name}` : base;
 }
 
+/** Drop a trailing FC or SC so the sheet can say Jacksonville, not a cut-off Sporting S…. */
+export function clubShortName(name: string): string {
+  const cleaned = name.replace(/\s+-\s*$/, "").replace(/\s+/g, " ").trim();
+  const shortened = cleaned.replace(/\s+(?:FC|SC)$/i, "").trim();
+  return shortened || cleaned;
+}
+
+/** Age, side, RL, and the club short name. The place is separate. */
+export function teamSheetLabel(team: WeekendTeam): string {
+  const short = clubShortName(team.name);
+  const base = teamChip(team);
+  return short ? `${base} · ${short}` : base;
+}
+
+/** Official table place. A missing rank is omitted. */
+export function tablePlace(rank: number | null | undefined): string | null {
+  if (rank == null || !Number.isFinite(rank) || rank <= 0) return null;
+  return `#${rank}`;
+}
+
+/** One crest when every selected team belongs to that club. */
+export function sharedClubLogo(
+  rows: readonly { id: number; clubId: number | null; logoUrl: string | null }[],
+  enabled: readonly number[],
+): string | null {
+  const selected = rows.filter((row) => enabled.includes(row.id));
+  if (selected.length === 0) return null;
+  const clubIds = selected.map((row) => row.clubId);
+  if (clubIds.some((id) => id == null)) return null;
+  const first = clubIds[0];
+  if (!clubIds.every((id) => id === first)) return null;
+  return selected.find((row) => row.logoUrl)?.logoUrl ?? null;
+}
+
 export function inWindow(day: string, start: string, end: string): boolean {
   return day >= start && day <= end;
 }
