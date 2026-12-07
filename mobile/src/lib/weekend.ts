@@ -70,6 +70,23 @@ export function teamChip(team: WeekendTeam, teams: readonly WeekendTeam[] = []):
   return sharesLabel ? `${base} · ${team.name}` : base;
 }
 
+/** Scrollable home filter. Always the club name, age, and side, plus RL when that team is RL. */
+export function teamFilterLabel(team: WeekendTeam): string {
+  const side = team.gender === "girls" ? "Girls" : "Boys";
+  const mark = regionalLeague(team.tier) ? " RL" : "";
+  const name = team.name.replace(/\s+-\s*$/, "").replace(/\s+/g, " ").trim();
+  return name ? `${name} · ${team.age_group} ${side}${mark}` : `${team.age_group} ${side}${mark}`;
+}
+
+/** Tap selects or unselects. The last selected team stays on. */
+export function toggleTeamSelection(enabled: readonly number[], id: number): number[] {
+  if (enabled.includes(id)) {
+    if (enabled.length <= 1) return [...enabled];
+    return enabled.filter((teamId) => teamId !== id);
+  }
+  return [...enabled, id];
+}
+
 /** Drop a trailing FC or SC so the sheet can say Jacksonville, not a cut-off Sporting S…. */
 export function clubShortName(name: string): string {
   const cleaned = name.replace(/\s+-\s*$/, "").replace(/\s+/g, " ").trim();

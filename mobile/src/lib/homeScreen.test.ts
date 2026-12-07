@@ -192,18 +192,22 @@ test("the home slider defaults to three months and still reaches a later game", 
   const summary = readFileSync(new URL("../components/FieldFamilySummary.tsx", import.meta.url), "utf8");
   assert.match(home, /three months/);
   assert.doesNotMatch(home, /six weeks/);
-  assert.match(home, /FieldFamilySummary/);
+  assert.doesNotMatch(home, /FieldFamilySummary/);
+  assert.match(home, /<GameLinks/);
   assert.match(summary, /<TipCounts/);
   assert.doesNotMatch(summary, /No Family Tips Yet/);
 });
 
-test("home teams open from one button instead of a wrapping row", () => {
+test("home teams scroll in one row and the season slider sits under them", () => {
   const home = readFileSync(new URL("../components/SignedInHome.tsx", import.meta.url), "utf8");
-  assert.match(home, /Teams · \{selectedCount\}/);
-  assert.match(home, /teamSheetLabel/);
-  assert.match(home, /sharedClubLogo/);
+  assert.match(home, /teamFilterLabel/);
+  assert.match(home, /toggleTeamSelection/);
+  assert.match(home, /horizontal showsHorizontalScrollIndicator=\{false\}/);
+  const filters = home.indexOf("teamFilterLabel");
+  const slider = home.indexOf("<WindowSlider");
+  assert.ok(filters > 0 && filters < slider);
   assert.doesNotMatch(home, /flexWrap: "wrap"/);
-  assert.doesNotMatch(home, /maxWidth: teamButtonWidth/);
+  assert.doesNotMatch(home, /Teams · \{selectedCount\}/);
 });
 
 test("an eastern kickoff keeps the New York calendar day", () => {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { WeekendGame } from "./types.ts";
-import { buildPins, buildStops, clubShortName, pinNumbers, sharedClubLogo, tablePlace, teamChip, teamSheetLabel, visibleGames } from "./weekend.ts";
+import { buildPins, buildStops, clubShortName, pinNumbers, sharedClubLogo, tablePlace, teamChip, teamFilterLabel, teamSheetLabel, toggleTeamSelection, visibleGames } from "./weekend.ts";
 
 const note = { surface: null, parking: null, line: null };
 
@@ -91,6 +91,17 @@ test("home team pills name the age and side, and keep the club only when those m
   const otherRegional = { id: 6, name: "Florida Premier", age_group: "U13", gender: "boys" as const, tier: "ECNL-RL" };
   assert.equal(teamChip(regional, [regional, otherRegional]), "U13 Boys RL · Florida Kraze Krush");
   assert.equal(teamChip(otherRegional, [regional, otherRegional]), "U13 Boys RL · Florida Premier");
+});
+
+test("a home filter names the club, age, side, and RL, and keeps the last team on", () => {
+  const jacksonville = { id: 7, name: "Jacksonville FC", age_group: "U16", gender: "boys" as const, tier: "ECNL-RL" };
+  const sporting = { id: 2, name: "Sporting SA JAX", age_group: "U16", gender: "boys" as const, tier: "ECNL" };
+  assert.equal(teamFilterLabel(jacksonville), "Jacksonville FC · U16 Boys RL");
+  assert.equal(teamFilterLabel(sporting), "Sporting SA JAX · U16 Boys");
+  assert.equal(teamFilterLabel({ ...sporting, gender: "girls", age_group: "U13" }), "Sporting SA JAX · U13 Girls");
+  assert.deepEqual(toggleTeamSelection([7, 2], 2), [7]);
+  assert.deepEqual(toggleTeamSelection([7], 7), [7]);
+  assert.deepEqual(toggleTeamSelection([7], 2), [7, 2]);
 });
 
 test("a team sheet names the age, side, RL, and club short name", () => {
