@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, tuple_
 from sqlalchemy.orm import Session
 from sqlmodel import SQLModel
 
@@ -28,6 +28,8 @@ from app.team_repair import (
 
 _STATUSES = {"SCHEDULED", "COMPLETED", "POSTPONED", "CANCELLED"}
 _OLD_COMPLETED = timedelta(days=7)
+MLS_SOURCE = "mls-assist"
+GAME_BATCH = 1000
 
 
 @dataclass(frozen=True)
@@ -35,6 +37,20 @@ class RefreshCounts:
     teams: int
     games: int
     scores: int
+
+
+@dataclass(frozen=True)
+class GameWalkMemory:
+    """How many stored games the ECNL pass held at once."""
+
+    peak_games_in_session: int
+    games_left_after_batch: int
+    mls_rows_loaded: int
+    batches: int
+    examined: int
+
+
+last_game_walk = GameWalkMemory(0, 0, 0, 0, 0)
 
 
 def public_error(exc: BaseException) -> str:
@@ -554,15 +570,75 @@ def _rewrite_stored_names(session: Session) -> None:
         )
 
 
-def upsert_published(payload: dict, *, refresh_standings: bool = True, full_pass: bool = False) -> RefreshCounts:
-    """Insert or update published teams, games, and scores. Does not drop tables."""
+def _games_in_session(session: Session) -> list[ScheduleGame]:
+    return [obj for obj in session.identity_map.values() if isinstance(obj, ScheduleGame)]
+
+
+def _drop_games(session: Session) -> None:
+    for game in _games_in_session(session):
+        session.expunge(game)
+
+
+def _load_ecnl_games(
+    session: Session,
+    source_ids: list[int],
+    keys: list[tuple[int, int, datetime]],
+) -> list[ScheduleGame]:
+    """Load the ECNL rows this batch can match. MLS rows stay in the table."""
+
+    clauses = []
+    if source_ids:
+        clauses.append(ScheduleGame.source_id.in_(source_ids))
+    if keys:
+        clauses.append(tuple_(ScheduleGame.home_team_id, ScheduleGame.away_team_id, ScheduleGame.starts_at).in_(keys))
+    if not clauses:
+        return []
+    stored = session.scalars(
+        select(ScheduleGame).where(
+            or_(ScheduleGame.source.is_(None), ScheduleGame.source != MLS_SOURCE),
+            or_(*clauses),
+        )
+    ).all()
+    return list(stored)
+
+
+def _remember_walk(peak: int, left: int, mls_rows: int, batches: int, examined: int) -> None:
+    global last_game_walk
+    last_game_walk = GameWalkMemory(
+        peak_games_in_session=peak,
+        games_left_after_batch=left,
+        mls_rows_loaded=mls_rows,
+        batches=batches,
+        examined=examined,
+    )
+
+
+def upsert_published(
+    payload: dict,
+    *,
+    refresh_standings: bool = True,
+    full_pass: bool = False,
+    batch_size: int = GAME_BATCH,
+) -> RefreshCounts:
+    """Insert or update published teams, games, and scores. Does not drop tables.
+
+    Games are loaded, saved, and dropped one batch at a time. MLS rows stay
+    out of this pass. Completed games older than seven days are still skipped
+    unless full_pass is set.
+    """
 
     ensure_refresh_tables()
     teams_written = games_written = scores_written = 0
     examined = skipped_old = 0
+    size = batch_size if batch_size > 0 else GAME_BATCH
     print("Teams started", flush=True)
     with Session(engine) as session:
-        stored_teams = list(session.scalars(select(ScheduleTeam)).all())
+        session.expire_on_commit = False
+        stored_teams = list(
+            session.scalars(
+                select(ScheduleTeam).where(or_(ScheduleTeam.source.is_(None), ScheduleTeam.source != MLS_SOURCE))
+            ).all()
+        )
         clubs_by_name = club_ids_by_normalized_name(list(session.scalars(select(Club)).all()))
         by_source, by_natural, by_identity = _index_teams(stored_teams)
         for row in payload.get("teams") or []:
@@ -588,23 +664,45 @@ def upsert_published(payload: dict, *, refresh_standings: bool = True, full_pass
         print(f"Teams finished written={teams_written}", flush=True)
         session.flush()
 
-        stored_games = list(session.scalars(select(ScheduleGame)).all())
-        games_by_source, games_by_key = _index_games(stored_games)
         source_to_team = {team.source_id: team for team in stored_teams if team.source_id is not None}
         squads = _squads(stored_teams)
         now = datetime.now(UTC)
+        rows = list(payload.get("games") or [])
+        peak = left = mls_loaded = batches = 0
         print("Games started full pass" if full_pass else "Games started seven-day window", flush=True)
-        for row in payload.get("games") or []:
-            if row.get("source_id") is None or row.get("home_source_id") is None or row.get("away_source_id") is None:
-                continue
-            examined += 1
-            home = _side_team(source_to_team, squads, row, "home")
-            away = _side_team(source_to_team, squads, row, "away")
-            same_gender = home is not None and away is not None and _gender_value(home.gender) == _gender_value(away.gender)
-            if home is not None and away is not None and home.id is not None and away.id is not None and home.age_group == away.age_group and same_gender:
-                starts = datetime.fromisoformat(row["starts_at"])
-                status, home_score, away_score = _score(row)
-                venue = (row.get("venue_name") or "TBD")[:160]
+        if not rows:
+            session.commit()
+        for start in range(0, len(rows), size):
+            batch = rows[start : start + size]
+            pending: list[tuple] = []
+            examined_marks: list[int] = []
+            source_ids: list[int] = []
+            keys: list[tuple[int, int, datetime]] = []
+            for row in batch:
+                if row.get("source_id") is None or row.get("home_source_id") is None or row.get("away_source_id") is None:
+                    continue
+                examined += 1
+                examined_marks.append(examined)
+                home = _side_team(source_to_team, squads, row, "home")
+                away = _side_team(source_to_team, squads, row, "away")
+                same_gender = home is not None and away is not None and _gender_value(home.gender) == _gender_value(away.gender)
+                if (
+                    home is not None
+                    and away is not None
+                    and home.id is not None
+                    and away.id is not None
+                    and home.age_group == away.age_group
+                    and same_gender
+                ):
+                    starts = datetime.fromisoformat(row["starts_at"])
+                    status, home_score, away_score = _score(row)
+                    venue = (row.get("venue_name") or "TBD")[:160]
+                    source_ids.append(int(row["source_id"]))
+                    keys.append((int(home.id), int(away.id), _instant(starts)))
+                    pending.append((row, home, away, starts, status, home_score, away_score, venue))
+            loaded = _load_ecnl_games(session, source_ids, keys)
+            games_by_source, games_by_key = _index_games(loaded)
+            for row, home, away, starts, status, home_score, away_score, venue in pending:
                 game = _find_game(games_by_source, games_by_key, int(row["source_id"]), home.id, away.id, starts, venue)
                 if game is not None and not full_pass and _is_old_completed(game, now):
                     skipped_old += 1
@@ -648,14 +746,34 @@ def upsert_published(payload: dict, *, refresh_standings: bool = True, full_pass
                         games_written += 1
                     if score_changed:
                         scores_written += 1
-            if examined % 5000 == 0:
-                print(
-                    f"Games progress examined={examined} written={games_written} skipped={skipped_old} old completed games",
-                    flush=True,
-                )
-        session.commit()
+            for seen in examined_marks:
+                if seen % 5000 == 0:
+                    print(
+                        f"Games progress examined={seen} written={games_written} skipped={skipped_old} old completed games",
+                        flush=True,
+                    )
+            session.flush()
+            resident = _games_in_session(session)
+            peak = max(peak, len(resident))
+            mls_loaded += sum(1 for game in resident if game.source == MLS_SOURCE)
+            del resident
+            session.commit()
+            batches += 1
+            games_by_source.clear()
+            games_by_key.clear()
+            loaded.clear()
+            pending.clear()
+            _drop_games(session)
+            left = max(left, len(_games_in_session(session)))
+        _remember_walk(peak, left, mls_loaded, batches, examined)
     print(
         f"Games finished examined={examined} written={games_written} skipped={skipped_old} old completed games",
+        flush=True,
+    )
+    print(
+        f"Games memory peak_in_session={last_game_walk.peak_games_in_session} "
+        f"left_after_batch={last_game_walk.games_left_after_batch} "
+        f"mls_loaded={last_game_walk.mls_rows_loaded} batches={last_game_walk.batches}",
         flush=True,
     )
 
