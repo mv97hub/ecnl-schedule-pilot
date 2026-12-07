@@ -24,11 +24,22 @@ body {
 }
 
 .opponent-scroll {
-  scrollbar-width: none;
+  scrollbar-width: thin;
+  scrollbar-color: #14284b transparent;
 }
 
 .opponent-scroll::-webkit-scrollbar {
-  display: none;
+  display: block;
+  height: 0.45rem;
+}
+
+.opponent-scroll::-webkit-scrollbar-thumb {
+  background: #14284b;
+  border-radius: 9999px;
+}
+
+.opponent-scroll::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .window-range {
