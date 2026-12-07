@@ -51,14 +51,23 @@ export function squadLabel(game: Pick<WeekendGame, "squad">): string {
   return `${game.squad.age_group} ${side}`;
 }
 
-/** Home pill. Age and side only, unless two squads share both, in which case the club name stays. */
+function regionalLeague(tier: string | null | undefined): boolean {
+  return (tier ?? "").replace(/[\s-]+/g, "").toUpperCase() === "ECNLRL";
+}
+
+/** Home pill. Age, side, and RL. The club name stays only when two squads share that whole label. */
 export function teamChip(team: WeekendTeam, teams: readonly WeekendTeam[] = []): string {
   const side = team.gender === "girls" ? "Girls" : "Boys";
-  const base = `${team.age_group} ${side}`;
-  const sharesAgeAndSide = teams.some(
-    (other) => other.id !== team.id && other.age_group === team.age_group && other.gender === team.gender,
+  const mark = regionalLeague(team.tier) ? " RL" : "";
+  const base = `${team.age_group} ${side}${mark}`;
+  const sharesLabel = teams.some(
+    (other) =>
+      other.id !== team.id &&
+      other.age_group === team.age_group &&
+      other.gender === team.gender &&
+      regionalLeague(other.tier) === regionalLeague(team.tier),
   );
-  return sharesAgeAndSide ? `${base} · ${team.name}` : base;
+  return sharesLabel ? `${base} · ${team.name}` : base;
 }
 
 export function inWindow(day: string, start: string, end: string): boolean {

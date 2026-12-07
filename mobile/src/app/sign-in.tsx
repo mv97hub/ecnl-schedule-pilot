@@ -28,7 +28,7 @@ export default function SignInScreen() {
         <Text style={{ color: colors.navy, fontSize: 34, fontWeight: "800" }}>Premier Gameday HQ</Text>
         <Text style={{ color: colors.ink, fontSize: 18, fontWeight: "700" }}>Sign in</Text>
         <SignInButtons from={from} next={next} />
-        {from === "gate" ? <OutlineButton label="Skip" onPress={skip} /> : <OutlineButton label="Back" onPress={() => router.back()} />}
+        {from === "gate" ? <OutlineButton label="Skip sign-in" onPress={skip} /> : <OutlineButton label="Back" onPress={() => router.back()} />}
         <Text style={{ color: colors.secondary, fontSize: 16, lineHeight: 22 }}>
           You can use the app without an account. Sign in to rate a field, add a tip, or vote.
         </Text>

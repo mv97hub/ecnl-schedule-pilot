@@ -84,6 +84,13 @@ test("home team pills name the age and side, and keep the club only when those m
   const other = { id: 4, name: "Florida Premier", age_group: "U13", gender: "boys" as const, tier: "ECNL" };
   assert.equal(teamChip(younger, [younger, other]), "U13 Boys · Sporting SA JAX");
   assert.equal(teamChip(other, [younger, other]), "U13 Boys · Florida Premier");
+  const regional = { id: 5, name: "Florida Kraze Krush", age_group: "U13", gender: "boys" as const, tier: "ECNL-RL" };
+  assert.equal(teamChip(regional, [younger, regional]), "U13 Boys RL");
+  assert.equal(teamChip(younger, [younger, regional]), "U13 Boys");
+  assert.equal(teamChip({ ...regional, tier: "ECNL RL", gender: "girls", age_group: "U16" }, []), "U16 Girls RL");
+  const otherRegional = { id: 6, name: "Florida Premier", age_group: "U13", gender: "boys" as const, tier: "ECNL-RL" };
+  assert.equal(teamChip(regional, [regional, otherRegional]), "U13 Boys RL · Florida Kraze Krush");
+  assert.equal(teamChip(otherRegional, [regional, otherRegional]), "U13 Boys RL · Florida Premier");
 });
 
 test("games at the same complex on the same day share one row", () => {

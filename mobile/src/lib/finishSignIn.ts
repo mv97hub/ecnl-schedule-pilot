@@ -3,6 +3,7 @@ import { router, type Href } from "expo-router";
 import { ApiError, fetchMe } from "@/lib/api";
 import { pushFavorites, replacePhoneFavorites } from "@/lib/accountFavorites";
 import { favoriteSet, planFavoriteMerge, type MergePlan } from "@/lib/favoriteMerge";
+import { destinationAfterSignIn } from "@/lib/launchFlow";
 import { writeChoicePending, writeStoredToken } from "@/lib/tokenStore";
 import { useAccount, type AccountUser } from "@/store/account";
 import { useFavorites } from "@/store/favorites";
@@ -56,10 +57,7 @@ function go(path: string): void {
 }
 
 export function afterMergeTarget(from: SignInFrom, next: string | null): string | null {
-  if (from === "profile") return null;
-  if (from === "field" && next) return next;
-  if (!useFavorites.getState().hasCompletedOnboarding) return "/onboarding";
-  return "/(tabs)";
+  return destinationAfterSignIn(from, useFavorites.getState().hasCompletedOnboarding, "same", next);
 }
 
 export async function finishSignIn(session: ProviderSession, from: SignInFrom, next: string | null): Promise<void> {
@@ -86,12 +84,14 @@ export async function finishSignIn(session: ProviderSession, from: SignInFrom, n
     go(`/favorites-choice?from=${from}&next=${encodeURIComponent(next ?? "")}`);
     return;
   }
-  await applyPlan(plan);
-  const target = plan === "download" ? "/(tabs)" : afterMergeTarget(from, next);
+  const onboarded = useFavorites.getState().hasCompletedOnboarding;
+  const showChooser = from === "gate" && !onboarded;
+  await applyPlan(plan, !showChooser);
+  const target = destinationAfterSignIn(from, onboarded, plan, next);
   if (target) go(target);
 }
 
-export async function applyPlan(plan: MergePlan): Promise<void> {
+export async function applyPlan(plan: MergePlan, completeOnboarding = true): Promise<void> {
   const user = useAccount.getState().user;
   if (!user) return;
   if (plan === "upload") {
@@ -99,7 +99,7 @@ export async function applyPlan(plan: MergePlan): Promise<void> {
     return;
   }
   if (plan === "download") {
-    replacePhoneFavorites(user.club_id, user.team_ids, true);
+    replacePhoneFavorites(user.club_id, user.team_ids, completeOnboarding);
   }
 }
 
