@@ -112,6 +112,7 @@ export function SignedInHome({ token }: { token: string | null }) {
   });
   const recentChips = lastPlayedChips(
     recentTeams.flatMap((team, index) => {
+      if (!enabledTeams.includes(team.id)) return [];
       const squadLabel = `${team.age_group} ${team.gender === "girls" ? "Girls" : "Boys"}`;
       return (scheduleQueries[index]?.data?.games ?? []).map((game) => ({
         id: game.id,
@@ -212,28 +213,6 @@ export function SignedInHome({ token }: { token: string | null }) {
           <Hit label="Edit club and teams" onPress={() => router.push("/profile-favorites" as Href)}>
             <Text style={{ color: colors.white, fontWeight: "700", textDecorationLine: "underline" }}>Edit club and teams</Text>
           </Hit>
-          {recentChips.length > 0 ? (
-            <View style={{ gap: 8 }}>
-              <Text style={{ color: colors.gold, fontWeight: "800", letterSpacing: 0.6, fontSize: 12 }}>RECENT GAMES</Text>
-              {recentChips.map((chip) => (
-                <RecentGameChip
-                  key={chip.id}
-                  chip={chip}
-                  onOpen={() =>
-                    router.push(
-                      placePath({
-                        venueName: chip.venueName,
-                        city: chip.city,
-                        state: chip.state,
-                        clubName: payload?.club_name,
-                        logoUrl: payload?.club_logo_url,
-                      }) as Href,
-                    )
-                  }
-                />
-              ))}
-            </View>
-          ) : null}
         </View>
 
         <View
@@ -276,6 +255,29 @@ export function SignedInHome({ token }: { token: string | null }) {
                       />
                     ))}
                   </View>
+                </View>
+              ) : null}
+
+              {recentChips.length > 0 ? (
+                <View style={{ backgroundColor: colors.navy, marginHorizontal: -20, paddingHorizontal: 20, paddingVertical: 16, gap: 8 }}>
+                  <Text style={{ color: colors.gold, fontWeight: "800", letterSpacing: 0.6, fontSize: 12 }}>RECENT GAMES</Text>
+                  {recentChips.map((chip) => (
+                    <RecentGameChip
+                      key={chip.id}
+                      chip={chip}
+                      onOpen={() =>
+                        router.push(
+                          placePath({
+                            venueName: chip.venueName,
+                            city: chip.city,
+                            state: chip.state,
+                            clubName: payload?.club_name,
+                            logoUrl: payload?.club_logo_url,
+                          }) as Href,
+                        )
+                      }
+                    />
+                  ))}
                 </View>
               ) : null}
 

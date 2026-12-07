@@ -1,7 +1,7 @@
 import Constants from "expo-constants";
 import { Platform } from "react-native";
 
-import type { LeagueGender } from "@/lib/leagues";
+import { clubsQuery, predictedQuery, standingsQuery, teamsQuery, type LeagueGender } from "@/lib/leagues";
 import { phoneClient } from "@/lib/phoneClient";
 import type {
   AccountCalendar,
@@ -126,14 +126,9 @@ export function fetchTeams(options?: {
   ageGroup?: string;
   tier?: string;
   ids?: number[];
+  league?: "mls-next";
 }): Promise<Team[]> {
-  const params = new URLSearchParams();
-  if (options?.q?.trim()) params.set("q", options.q.trim());
-  if (options?.ageGroup) params.set("age_group", options.ageGroup);
-  if (options?.ids?.length) params.set("ids", options.ids.join(","));
-  if (options?.gender && !options.ids?.length) params.set("gender", options.gender);
-  if (options?.gender && options.ids?.length) params.set("gender", options.gender);
-  const query = params.toString();
+  const query = teamsQuery(options);
   return request<Team[]>(`/teams${query ? `?${query}` : ""}`).then((rows) => {
     if (!options?.tier) return rows;
     return rows.filter((row) => (row.tier ?? "ECNL") === options.tier);
@@ -157,11 +152,27 @@ export function fetchDashboard(teamIds: number[], clubId: string | null): Promis
   return request<MobileDashboard>(`/mobile/dashboard${query ? `?${query}` : ""}`);
 }
 
-export function fetchClubs(q?: string): Promise<ClubListItem[]> {
-  const params = new URLSearchParams();
-  if (q?.trim()) params.set("q", q.trim());
-  params.set("all", "true");
-  return request<ClubListItem[]>(`/clubs?${params.toString()}`);
+export function fetchClubs(q?: string, league?: "mls-next"): Promise<ClubListItem[]> {
+  return request<ClubListItem[]>(`/clubs?${clubsQuery(q, league)}`);
+}
+
+export type ClubSearchRow = ClubListItem & { league: "ECNL" | "MLS NEXT" };
+
+/**
+ * An empty query stays the ECNL club list. A typed name also asks for MLS NEXT
+ * and tags each row with the request that returned it.
+ */
+export async function fetchClubChoices(q?: string): Promise<ClubSearchRow[]> {
+  const needle = q?.trim() ?? "";
+  if (!needle) {
+    const rows = await fetchClubs();
+    return rows.map((item) => ({ ...item, league: "ECNL" as const }));
+  }
+  const [ecnlRows, mlsRows] = await Promise.all([fetchClubs(needle), fetchClubs(needle, "mls-next")]);
+  return [
+    ...ecnlRows.map((item) => ({ ...item, league: "ECNL" as const })),
+    ...mlsRows.map((item) => ({ ...item, league: "MLS NEXT" as const })),
+  ].sort((left, right) => left.name.localeCompare(right.name) || left.league.localeCompare(right.league) || String(left.id).localeCompare(String(right.id)));
 }
 
 export function fetchClub(clubKey: string): Promise<ClubDetail> {
@@ -174,14 +185,7 @@ export function fetchStandings(
   ageGroup: string,
   gender: LeagueGender,
 ): Promise<StandingRow[]> {
-  const params = new URLSearchParams({
-    conference,
-    tier,
-    age_group: ageGroup,
-    gender,
-    mode: "official",
-  });
-  return request<StandingRow[]>(`/standings?${params.toString()}`);
+  return request<StandingRow[]>(`/standings?${standingsQuery(conference, tier, ageGroup, gender)}`);
 }
 
 export function fetchPredicted(
@@ -190,8 +194,7 @@ export function fetchPredicted(
   ageGroup: string,
   gender: LeagueGender,
 ): Promise<PredictedStandings> {
-  const params = new URLSearchParams({ conference, tier, age_group: ageGroup, gender });
-  return request<PredictedStandings>(`/standings/predicted?${params.toString()}`);
+  return request<PredictedStandings>(`/standings/predicted?${predictedQuery(conference, tier, ageGroup, gender)}`);
 }
 
 export function fetchHeadToHead(teamAId: number, teamBId: number): Promise<HeadToHeadReport> {

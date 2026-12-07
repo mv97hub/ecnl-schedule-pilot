@@ -10,7 +10,7 @@ import type { MapPoint } from "@/components/fieldMap";
 import { TipCounts } from "@/components/TipCounts";
 import { TipVotes } from "@/components/TipVotes";
 import { Card, Chip, Crest, GoldButton, Hit, Loading, Notice, PreferencesButton } from "@/components/ui";
-import { ApiError, fetchClubLocations, fetchClubMap, fetchClubs, postVote } from "@/lib/api";
+import { ApiError, fetchClubChoices, fetchClubLocations, fetchClubMap, postVote } from "@/lib/api";
 import { placePath, signInPath } from "@/lib/finishSignIn";
 import { formatKickoff } from "@/lib/format";
 import { openMaps } from "@/lib/maps";
@@ -54,7 +54,7 @@ export default function PlacesScreen() {
   const query = draft.trim();
   const search = useQuery({
     queryKey: ["clubs", "places", query],
-    queryFn: () => fetchClubs(query),
+    queryFn: () => fetchClubChoices(query),
     enabled: query.length >= 2,
   });
   const locations = useQuery({
@@ -117,7 +117,10 @@ export default function PlacesScreen() {
                 style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
               >
                 <Crest uri={item.logo_url} name={item.name} size={28} />
-                <Text style={{ color: colors.ink, fontWeight: "700", flex: 1 }}>{item.name}</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: colors.ink, fontWeight: "700" }}>{item.name}</Text>
+                  <Text style={{ color: colors.secondary }}>{item.league}</Text>
+                </View>
               </Hit>
             ))}
           </View>

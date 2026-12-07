@@ -1,4 +1,4 @@
-import type { LeagueGender } from "@/lib/leagues";
+import { tierLabel, type LeagueGender } from "@/lib/leagues";
 import type { CommonGame, DirectMatch, HeadToHeadReport, SplitRecord, TeamTape } from "@/lib/types";
 
 export function matchupSearch(teamA: number, teamB: number, conferenceOnly: boolean, gender?: LeagueGender): string {
@@ -49,15 +49,17 @@ export function upcomingDirectMatch(data: HeadToHeadReport): DirectMatch | null 
 export function leagueBadge(data: HeadToHeadReport): string {
   const left = data.team_a_stats;
   const right = data.team_b_stats;
-  const tier = left.tier === right.tier ? left.tier : `${left.tier} / ${right.tier}`;
+  const leftTier = tierLabel(left.tier);
+  const rightTier = tierLabel(right.tier);
+  const tier = leftTier === rightTier ? leftTier : `${leftTier} / ${rightTier}`;
   const conference = left.conference === right.conference ? left.conference : `${left.conference} / ${right.conference}`;
   const age = left.age_group === right.age_group ? left.age_group : `${left.age_group} / ${right.age_group}`;
   return `${tier} • ${conference} • ${age}`.toUpperCase();
 }
 
 export function ageTierLabel(data: HeadToHeadReport): string {
-  const left = `${data.team_a_stats.age_group} ${data.team_a_stats.tier}`;
-  const right = `${data.team_b_stats.age_group} ${data.team_b_stats.tier}`;
+  const left = `${data.team_a_stats.age_group} ${tierLabel(data.team_a_stats.tier)}`;
+  const right = `${data.team_b_stats.age_group} ${tierLabel(data.team_b_stats.tier)}`;
   return left === right ? left : `${left} / ${right}`;
 }
 
