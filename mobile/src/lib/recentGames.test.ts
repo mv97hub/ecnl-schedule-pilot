@@ -57,10 +57,14 @@ test("the home header stacks those chips and drops the club record", () => {
   assert.match(home, /RECENT GAMES/);
   assert.match(home, /lastPlayedChips/);
   assert.match(home, /if \(!enabledTeams\.includes\(team\.id\)\) return \[\];/);
-  const teams = home.indexOf(">Teams<");
+  const teams = home.indexOf("Teams ·");
   const recent = home.indexOf("RECENT GAMES");
   const upcoming = home.indexOf("Upcoming opponents");
   assert.ok(teams > 0 && teams < recent && recent < upcoming);
+  assert.match(home, /label="All"/);
+  assert.match(home, /label="Clear"/);
+  assert.match(home, /borderLeftColor: colors\.gold/);
+  assert.doesNotMatch(home, /textDecorationLine: "underline"\}\>Edit club and teams/);
   assert.match(home, /placePath\(/);
   assert.doesNotMatch(home, />Add a tip</);
   assert.doesNotMatch(home, /tip:\s*true/);

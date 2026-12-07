@@ -1,7 +1,7 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useRouter, type Href } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { RefreshControl, ScrollView, Text, useWindowDimensions, View } from "react-native";
+import { Modal, RefreshControl, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { FieldFamilySummary } from "@/components/FieldFamilySummary";
@@ -9,7 +9,7 @@ import { FieldMap } from "@/components/FieldMap";
 import type { MapPoint } from "@/components/fieldMap";
 import { WindowSlider } from "@/components/WindowSlider";
 import { GameLinks } from "@/components/GameLinks";
-import { Card, Chip, Crest, Hit, Loading, Notice, PreferencesButton } from "@/components/ui";
+import { Card, Crest, GoldButton, Hit, Loading, Notice, OutlineButton, PreferencesButton } from "@/components/ui";
 import { fetchLocationDetail, fetchSchedule, fetchWeekend } from "@/lib/api";
 import { loadDeviceWeekend } from "@/lib/deviceWeekend";
 import { placePath } from "@/lib/finishSignIn";
@@ -22,8 +22,10 @@ import {
   dayLabel,
   eachDay,
   pinNumbers,
+  sharedClubLogo,
   statusLabel,
-  teamChip,
+  tablePlace,
+  teamSheetLabel,
   visibleGames,
   type Stop,
 } from "@/lib/weekend";
@@ -34,9 +36,7 @@ import { colors, resultColor } from "@/theme";
 export function SignedInHome({ token }: { token: string | null }) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const screen = useWindowDimensions();
-  const height = screen.height;
-  const teamButtonWidth = Math.floor((screen.width - 40 - 8) / 2);
+  const height = useWindowDimensions().height;
   const teamIds = useFavorites((state) => state.favoriteTeamIds);
   const clubId = useFavorites((state) => state.favoriteClubId);
   const setMatchup = useSession((state) => state.setMatchup);
@@ -53,6 +53,7 @@ export function SignedInHome({ token }: { token: string | null }) {
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [enabledTeams, setEnabledTeams] = useState<number[]>([]);
+  const [teamsOpen, setTeamsOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
 
   useEffect(() => {
@@ -131,6 +132,18 @@ export function SignedInHome({ token }: { token: string | null }) {
       }));
     }),
   );
+  const roster = recentTeams.map((team, index) => {
+    const schedule = scheduleQueries[index]?.data;
+    return {
+      id: team.id,
+      team,
+      rank: schedule?.team_record_summary.conference_rank ?? null,
+      logoUrl: schedule?.logo_url ?? null,
+      clubId: schedule?.club_id ?? null,
+    };
+  });
+  const selectedCount = roster.filter((row) => enabledTeams.includes(row.id)).length;
+  const filterLogo = sharedClubLogo(roster, enabledTeams);
 
   const points = useMemo<MapPoint[]>(() => {
     const markers: MapPoint[] = pins.map((pin) => ({
@@ -170,6 +183,16 @@ export function SignedInHome({ token }: { token: string | null }) {
     setSelected(null);
   }
 
+  function selectAllTeams() {
+    setEnabledTeams(roster.map((row) => row.id));
+    setSelected(null);
+  }
+
+  function clearTeams() {
+    setEnabledTeams([]);
+    setSelected(null);
+  }
+
   function showStop(id: string) {
     if (id === "home") return;
     setSelected(id);
@@ -179,6 +202,7 @@ export function SignedInHome({ token }: { token: string | null }) {
   }
 
   return (
+    <>
     <ScrollView
       ref={(node) => {
         scrollRef.current = node;
@@ -196,23 +220,11 @@ export function SignedInHome({ token }: { token: string | null }) {
       }
     >
       <View>
-        <View style={{ backgroundColor: colors.navy, paddingTop: insets.top + 16, paddingHorizontal: 20, paddingBottom: 22, gap: 12 }}>
+        <View style={{ backgroundColor: colors.navy, paddingTop: insets.top + 16, paddingHorizontal: 20, paddingBottom: 16 }}>
           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
             <Text style={{ color: colors.gold, fontWeight: "800", letterSpacing: 0.6 }}>PREMIER GAMEDAY HQ</Text>
             <PreferencesButton />
           </View>
-          <View style={{ flexDirection: "row", gap: 14, alignItems: "center" }}>
-            {payload?.club_name ? <Crest uri={payload.club_logo_url} name={payload.club_name} size={64} /> : null}
-            <View style={{ flex: 1, gap: 4 }}>
-              <Text style={{ color: colors.white, fontSize: 28, fontWeight: "800" }}>
-                {payload?.club_name ?? (weekend.isPending ? "Loading" : "Choose a club or a team")}
-              </Text>
-              {payload?.club_games ? <Text style={{ color: colors.gold, fontWeight: "800" }}>Club games</Text> : null}
-            </View>
-          </View>
-          <Hit label="Edit club and teams" onPress={() => router.push("/profile-favorites" as Href)}>
-            <Text style={{ color: colors.white, fontWeight: "700", textDecorationLine: "underline" }}>Edit club and teams</Text>
-          </Hit>
         </View>
 
         <View
@@ -241,26 +253,20 @@ export function SignedInHome({ token }: { token: string | null }) {
 
           {payload?.has_favorites ? (
             <>
-              {payload.teams.length > 0 ? (
-                <View style={{ gap: 10 }}>
-                  <Text style={{ color: colors.navy, fontSize: 20, fontWeight: "800" }}>Teams</Text>
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                    {payload.teams.map((team) => (
-                      <Chip
-                        key={team.id}
-                        label={teamChip(team, payload.teams)}
-                        selected={enabledTeams.includes(team.id)}
-                        onPress={() => toggleTeam(team.id)}
-                        style={{ maxWidth: teamButtonWidth }}
-                      />
-                    ))}
-                  </View>
-                </View>
+              {roster.length > 0 ? (
+                <Hit
+                  label={`Teams, ${selectedCount} selected`}
+                  onPress={() => setTeamsOpen(true)}
+                  style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: colors.white, borderRadius: 999, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 12 }}
+                >
+                  {filterLogo ? <Crest uri={filterLogo} name={payload.club_name ?? "Club"} size={28} /> : null}
+                  <Text style={{ color: colors.navy, fontWeight: "800" }}>Teams · {selectedCount}</Text>
+                </Hit>
               ) : null}
 
               {recentChips.length > 0 ? (
-                <View style={{ backgroundColor: colors.navy, marginHorizontal: -20, paddingHorizontal: 20, paddingVertical: 16, gap: 8 }}>
-                  <Text style={{ color: colors.gold, fontWeight: "800", letterSpacing: 0.6, fontSize: 12 }}>RECENT GAMES</Text>
+                <View style={{ gap: 8 }}>
+                  <Text style={{ color: colors.navy, fontWeight: "800", letterSpacing: 0.6, fontSize: 12 }}>RECENT GAMES</Text>
                   {recentChips.map((chip) => (
                     <RecentGameChip
                       key={chip.id}
@@ -383,6 +389,68 @@ export function SignedInHome({ token }: { token: string | null }) {
         </View>
       </View>
     </ScrollView>
+    <TeamSheet
+      visible={teamsOpen}
+      rows={roster}
+      enabled={enabledTeams}
+      onClose={() => setTeamsOpen(false)}
+      onToggle={toggleTeam}
+      onAll={selectAllTeams}
+      onClear={clearTeams}
+    />
+    </>
+  );
+}
+
+function TeamSheet({
+  visible,
+  rows,
+  enabled,
+  onClose,
+  onToggle,
+  onAll,
+  onClear,
+}: {
+  visible: boolean;
+  rows: { id: number; team: Parameters<typeof teamSheetLabel>[0]; rank: number | null; logoUrl: string | null }[];
+  enabled: number[];
+  onClose: () => void;
+  onToggle: (id: number) => void;
+  onAll: () => void;
+  onClear: () => void;
+}) {
+  return (
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+      <ScrollView style={{ flex: 1, backgroundColor: colors.bone }} contentContainerStyle={{ padding: 20, gap: 12 }}>
+        <Text style={{ color: colors.navy, fontSize: 28, fontWeight: "800" }}>Teams</Text>
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <View style={{ flex: 1 }}>
+            <OutlineButton label="All" onPress={onAll} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <OutlineButton label="Clear" onPress={onClear} />
+          </View>
+        </View>
+        {rows.map((row) => {
+          const on = enabled.includes(row.id);
+          const place = tablePlace(row.rank);
+          return (
+            <Hit
+              key={row.id}
+              label={teamSheetLabel(row.team)}
+              pressed={on}
+              onPress={() => onToggle(row.id)}
+              style={{ flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: colors.white, borderRadius: 14, borderWidth: 1, borderColor: on ? colors.navy : colors.line, paddingHorizontal: 12 }}
+            >
+              <Crest uri={row.logoUrl} name={row.team.name} size={36} />
+              <Text style={{ color: colors.navy, fontWeight: "800", flex: 1 }}>{teamSheetLabel(row.team)}</Text>
+              {place ? <Text style={{ color: colors.navy, fontWeight: "800", fontVariant: ["tabular-nums"] }}>{place}</Text> : null}
+            </Hit>
+          );
+        })}
+        <GoldButton label="Close" onPress={onClose} />
+      </ScrollView>
+    </Modal>
   );
 }
 
@@ -392,18 +460,18 @@ function RecentGameChip({ chip, onOpen }: { chip: RecentChip; onOpen: () => void
     <Hit
       label={`Open ${chip.venueName || chip.fieldLine}`}
       onPress={onOpen}
-      style={{ borderWidth: 1, borderColor: colors.gold, borderRadius: 16, padding: 12, flexDirection: "row", alignItems: "center", gap: 10 }}
+      style={{ backgroundColor: colors.bone, borderLeftWidth: 3, borderLeftColor: colors.gold, borderRadius: 12, padding: 12, flexDirection: "row", alignItems: "center", gap: 10 }}
     >
       <View style={{ width: 56, alignItems: "center", gap: 4 }}>
-        <Text style={{ color: colors.white, fontSize: 20, fontWeight: "800", fontVariant: ["tabular-nums"] }}>{chip.score}</Text>
+        <Text style={{ color: colors.navy, fontSize: 20, fontWeight: "800", fontVariant: ["tabular-nums"] }}>{chip.score}</Text>
         <View style={{ minWidth: 28, minHeight: 28, borderRadius: 8, backgroundColor: resultColor(chip.result), alignItems: "center", justifyContent: "center", paddingHorizontal: 6 }}>
           <Text style={{ color: colors.white, fontWeight: "800" }}>{chip.result}</Text>
         </View>
       </View>
       <View style={{ flex: 1, gap: 2 }}>
-        {day ? <Text style={{ color: colors.gold, fontWeight: "700", fontSize: 13 }}>{dayLabel(day)}</Text> : null}
-        <Text style={{ color: colors.white, fontWeight: "800" }}>{chip.matchup}</Text>
-        <Text style={{ color: "rgba(255,255,255,0.75)", fontSize: 13 }}>{chip.fieldLine}</Text>
+        {day ? <Text style={{ color: colors.navy, fontWeight: "700", fontSize: 13 }}>{dayLabel(day)}</Text> : null}
+        <Text style={{ color: colors.navy, fontWeight: "800" }}>{chip.matchup}</Text>
+        <Text style={{ color: colors.secondary, fontSize: 13 }}>{chip.fieldLine}</Text>
       </View>
     </Hit>
   );

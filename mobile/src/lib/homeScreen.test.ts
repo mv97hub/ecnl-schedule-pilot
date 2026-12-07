@@ -197,11 +197,13 @@ test("the home slider defaults to three months and still reaches a later game", 
   assert.doesNotMatch(summary, /No Family Tips Yet/);
 });
 
-test("home team buttons are capped so two fit on one row", () => {
+test("home teams open from one button instead of a wrapping row", () => {
   const home = readFileSync(new URL("../components/SignedInHome.tsx", import.meta.url), "utf8");
-  assert.match(home, /teamChip\(team, payload\.teams\)/);
-  assert.match(home, /maxWidth: teamButtonWidth/);
-  assert.match(home, /flexWrap: "wrap"/);
+  assert.match(home, /Teams · \{selectedCount\}/);
+  assert.match(home, /teamSheetLabel/);
+  assert.match(home, /sharedClubLogo/);
+  assert.doesNotMatch(home, /flexWrap: "wrap"/);
+  assert.doesNotMatch(home, /maxWidth: teamButtonWidth/);
 });
 
 test("an eastern kickoff keeps the New York calendar day", () => {

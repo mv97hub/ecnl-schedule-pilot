@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { WeekendGame } from "./types.ts";
-import { buildPins, buildStops, pinNumbers, teamChip, visibleGames } from "./weekend.ts";
+import { buildPins, buildStops, clubShortName, pinNumbers, sharedClubLogo, tablePlace, teamChip, teamSheetLabel, visibleGames } from "./weekend.ts";
 
 const note = { surface: null, parking: null, line: null };
 
@@ -91,6 +91,23 @@ test("home team pills name the age and side, and keep the club only when those m
   const otherRegional = { id: 6, name: "Florida Premier", age_group: "U13", gender: "boys" as const, tier: "ECNL-RL" };
   assert.equal(teamChip(regional, [regional, otherRegional]), "U13 Boys RL · Florida Kraze Krush");
   assert.equal(teamChip(otherRegional, [regional, otherRegional]), "U13 Boys RL · Florida Premier");
+});
+
+test("a team sheet names the age, side, RL, and club short name", () => {
+  const jacksonville = { id: 7, name: "Jacksonville FC", age_group: "U16", gender: "boys" as const, tier: "ECNL-RL" };
+  assert.equal(clubShortName("Jacksonville FC"), "Jacksonville");
+  assert.equal(clubShortName("Sporting SA JAX"), "Sporting SA JAX");
+  assert.equal(teamSheetLabel(jacksonville), "U16 Boys RL · Jacksonville");
+  assert.equal(tablePlace(5), "#5");
+  assert.equal(tablePlace(null), null);
+  const rows = [
+    { id: 7, clubId: 4, logoUrl: "https://example.com/jax.png" },
+    { id: 8, clubId: 4, logoUrl: "https://example.com/jax.png" },
+    { id: 9, clubId: 5, logoUrl: "https://example.com/other.png" },
+  ];
+  assert.equal(sharedClubLogo(rows, [7, 8]), "https://example.com/jax.png");
+  assert.equal(sharedClubLogo(rows, [7, 9]), null);
+  assert.equal(sharedClubLogo(rows, []), null);
 });
 
 test("games at the same complex on the same day share one row", () => {
