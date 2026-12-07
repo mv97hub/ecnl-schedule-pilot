@@ -56,6 +56,11 @@ test("the home header stacks those chips and drops the club record", () => {
   const index = readFileSync(new URL("../app/(tabs)/index.tsx", import.meta.url), "utf8");
   assert.match(home, /RECENT GAMES/);
   assert.match(home, /lastPlayedChips/);
+  assert.match(home, /if \(!enabledTeams\.includes\(team\.id\)\) return \[\];/);
+  const teams = home.indexOf(">Teams<");
+  const recent = home.indexOf("RECENT GAMES");
+  const upcoming = home.indexOf("Upcoming opponents");
+  assert.ok(teams > 0 && teams < recent && recent < upcoming);
   assert.match(home, /placePath\(/);
   assert.doesNotMatch(home, />Add a tip</);
   assert.doesNotMatch(home, /tip:\s*true/);

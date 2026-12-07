@@ -6,7 +6,7 @@ import { Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "re
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Card, Crest, Hit, Loading, Notice, PreferencesButton, ResultBadge, SavedDataNote } from "@/components/ui";
-import { fetchClub, fetchClubs, fetchTeams } from "@/lib/api";
+import { fetchClub, fetchClubChoices, fetchTeams } from "@/lib/api";
 import { openMaps } from "@/lib/maps";
 import { ordinal, signed, wdl } from "@/lib/present";
 import { useFavorites } from "@/store/favorites";
@@ -47,7 +47,7 @@ export default function ClubScreen() {
   });
   const search = useQuery({
     queryKey: ["clubs", "browse", clubQuery],
-    queryFn: () => fetchClubs(clubQuery),
+    queryFn: () => fetchClubChoices(clubQuery),
     enabled: clubQuery.length >= 2,
   });
 
@@ -92,7 +92,10 @@ export default function ClubScreen() {
                 style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
               >
                 <Crest uri={item.logo_url} name={item.name} size={28} />
-                <Text style={{ color: colors.ink, fontWeight: "700" }}>{item.name}</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: colors.ink, fontWeight: "700" }}>{item.name}</Text>
+                  <Text style={{ color: colors.secondary }}>{item.league}</Text>
+                </View>
               </Hit>
             ))}
           </View>

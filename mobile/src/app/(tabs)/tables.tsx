@@ -1,13 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Modal, RefreshControl, ScrollView, Text, View, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Chip, Crest, GoldButton, Hit, Loading, Notice, PreferencesButton, ProjectionBar, ResultBadge, SavedDataNote, Segmented } from "@/components/ui";
 import { fetchPredicted, fetchStandings, fetchTeams, requestErrorText } from "@/lib/api";
-import { AGE_GROUPS, CONFERENCES, TIERS, ageGroupsFor, type LeagueGender } from "@/lib/leagues";
+import { AGE_GROUPS, CONFERENCES, TIERS, ageGroupsFor, tierLabel, tiersFor, type CompetitionLeague, type LeagueGender } from "@/lib/leagues";
 import { shareText } from "@/lib/maps";
-import { ordinal, ppg, shortConference, signed } from "@/lib/present";
+import { conferenceNames, ordinal, ppg, shortConference, signed } from "@/lib/present";
 import { useFavorites } from "@/store/favorites";
 import { useSession, type Division } from "@/store/session";
 import { colors } from "@/theme";
@@ -94,7 +94,7 @@ export default function TablesScreen() {
     if (!chosen || rows.length === 0) return;
     const lines = [
       "Premier Gameday HQ",
-      `Projected ${chosen.tier} ${chosen.gender} ${chosen.age_group} ${chosen.conference}`,
+      `Projected ${tierLabel(chosen.tier)} ${chosen.gender} ${chosen.age_group} ${chosen.conference}`,
       ...rows.map((row) => `${row.rank}. ${row.team_name} — ${ppg(row.predicted_points)} projected, ${row.points} now`),
       "Expected points are max(0, 3 − opponent PPG) for each remaining game.",
       "Not affiliated with ECNL.",
@@ -115,7 +115,7 @@ export default function TablesScreen() {
           <PreferencesButton />
         </View>
         <Text style={{ color: colors.white, fontSize: 26, fontWeight: "800" }}>{chosen ? `${chosen.conference} · ${chosen.age_group}` : "Pick a division"}</Text>
-        <Text style={{ color: "rgba(255,255,255,0.75)" }}>{chosen ? `${chosen.tier} · ${chosen.gender === "girls" ? "Girls" : "Boys"}` : ""}</Text>
+        <Text style={{ color: "rgba(255,255,255,0.75)" }}>{chosen ? `${tierLabel(chosen.tier)} · ${chosen.gender === "girls" ? "Girls" : "Boys"}` : ""}</Text>
       </View>
       <View style={{ padding: 16, gap: 14 }}>
         <SavedDataNote query={active} />
@@ -275,30 +275,68 @@ function DivisionSheet({
   onPick: (division: Division) => void;
   loadError?: string | null;
 }) {
+  const [league, setLeague] = useState<CompetitionLeague>("ECNL");
   const [gender, setGender] = useState<LeagueGender>("boys");
   const [tier, setTier] = useState<string>(TIERS[0]);
   const [age, setAge] = useState(AGE_GROUPS[0]?.value ?? "U13");
   const [conference, setConference] = useState<string>(CONFERENCES[0]);
-  const ages = ageGroupsFor(gender);
+  const ages = ageGroupsFor(gender, league);
+  const roster = useQuery({
+    queryKey: ["teams", "mls-roster", gender],
+    queryFn: () => fetchTeams({ gender, league: "mls-next" }),
+    enabled: visible && league === "MLS NEXT",
+  });
+  const conferences = useMemo(
+    () =>
+      league === "MLS NEXT"
+        ? conferenceNames((roster.data ?? []).filter((team) => team.tier === tier).map((team) => team.conference))
+        : [...CONFERENCES],
+    [league, roster.data, tier],
+  );
+  useEffect(() => {
+    if (league !== "MLS NEXT") return;
+    if (conferences.length === 0) return;
+    if (!conferences.includes(conference)) setConference(conferences[0]);
+  }, [league, conference, conferences]);
+
+  function chooseLeague(next: CompetitionLeague) {
+    setLeague(next);
+    setTier(tiersFor(next)[0]);
+    setAge(ageGroupsFor(gender, next)[0]?.value ?? "U13");
+    setConference(next === "ECNL" ? CONFERENCES[0] : "");
+  }
+
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <ScrollView style={{ flex: 1, backgroundColor: colors.bone }} contentContainerStyle={{ padding: 20, gap: 12 }}>
         <Text style={{ color: colors.navy, fontSize: 28, fontWeight: "800" }}>Change division</Text>
         {loadError ? <Notice title="Could not load divisions" body={loadError} /> : null}
         <View style={{ flexDirection: "row", gap: 8 }}>
+          <Chip label="ECNL" selected={league === "ECNL"} onPress={() => chooseLeague("ECNL")} />
+          <Chip label="MLS NEXT" selected={league === "MLS NEXT"} onPress={() => chooseLeague("MLS NEXT")} />
+        </View>
+        <View style={{ flexDirection: "row", gap: 8 }}>
           <Chip label="Boys" selected={gender === "boys"} onPress={() => setGender("boys")} />
           <Chip label="Girls" selected={gender === "girls"} onPress={() => setGender("girls")} />
         </View>
         <View style={{ flexDirection: "row", gap: 8 }}>
-          {TIERS.map((item) => <Chip key={item} label={item} selected={tier === item} onPress={() => setTier(item)} />)}
+          {tiersFor(league).map((item) => <Chip key={item} label={tierLabel(item)} selected={tier === item} onPress={() => setTier(item)} />)}
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
           {ages.map((item) => <Chip key={item.value} label={item.label} selected={age === item.value} onPress={() => setAge(item.value)} />)}
         </ScrollView>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-          {CONFERENCES.map((item) => <Chip key={item} label={item} selected={conference === item} onPress={() => setConference(item)} />)}
+          {conferences.map((item) => <Chip key={item} label={item} selected={conference === item} onPress={() => setConference(item)} />)}
         </View>
-        <GoldButton label="Use this division" onPress={() => onPick({ conference, tier, age_group: age, gender })} />
+        {league === "MLS NEXT" && roster.isPending ? <Text style={{ color: colors.secondary }}>Loading conferences.</Text> : null}
+        {league === "MLS NEXT" && roster.isError ? <Text style={{ color: colors.loss, fontWeight: "700" }}>{requestErrorText(roster.error)}</Text> : null}
+        <GoldButton
+          label="Use this division"
+          onPress={() => {
+            if (!conference) return;
+            onPick({ conference, tier, age_group: age, gender });
+          }}
+        />
         <GoldButton label="Close" onPress={onClose} />
       </ScrollView>
     </Modal>

@@ -42,6 +42,11 @@ export function shortConference(name: string): string {
     .trim();
 }
 
+/** Distinct conference labels from team rows, in alphabetical order. */
+export function conferenceNames(names: readonly string[]): string[] {
+  return [...new Set(names.map((name) => shortConference(name)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+}
+
 export function squadBadge(squad: Pick<ClubSquad, "gender" | "age_group" | "conference_rank">): string {
   const prefix = squad.gender === "girls" ? "G" : "B";
   const age = squad.age_group.replace(/^U/, "").replace("/19", "");

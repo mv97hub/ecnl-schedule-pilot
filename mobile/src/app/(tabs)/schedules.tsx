@@ -1,15 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import FontAwesome from "@expo/vector-icons/FontAwesome";
 import { useRouter, type Href } from "expo-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Modal, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Chip, Crest, GoldButton, Hit, Loading, Notice, OutlineButton, PreferencesButton, ResultBadge, SavedDataNote, Segmented } from "@/components/ui";
 import { fetchSchedule, fetchTeams } from "@/lib/api";
 import { formatKickoff, scheduleChipLabel } from "@/lib/format";
-import { CONFERENCES, TIERS, ageGroupsFor, type LeagueGender } from "@/lib/leagues";
-import { countdown, kickoffStillAhead, placeLabel, shortConference, teamScoreline, wdlFromSummary } from "@/lib/present";
+import { CONFERENCES, TIERS, ageGroupsFor, leagueQuery, tierLabel, tiersFor, type CompetitionLeague, type LeagueGender } from "@/lib/leagues";
+import { conferenceNames, countdown, kickoffStillAhead, placeLabel, shortConference, teamScoreline, wdlFromSummary } from "@/lib/present";
 import { useFavorites } from "@/store/favorites";
 import { useSession } from "@/store/session";
 import { colors } from "@/theme";
@@ -113,7 +113,7 @@ export default function SchedulesScreen() {
             <View style={{ flex: 1 }}>
               <Text style={{ color: colors.white, fontSize: 24, fontWeight: "800" }}>{team?.name ?? "Schedules"}</Text>
               <Text style={{ color: "rgba(255,255,255,0.8)" }}>
-                {team ? `${team.age_group} · ${team.tier ?? "ECNL"} · ${summary?.conference ?? shortConference(team.conference)}` : "Pick a team"}
+                {team ? `${team.age_group} · ${tierLabel(team.tier)} · ${summary?.conference ?? shortConference(team.conference)}` : "Pick a team"}
               </Text>
             </View>
             <PreferencesButton />
@@ -253,38 +253,59 @@ async function clubKeyFor(id: number, known: Team | null | undefined): Promise<s
 }
 
 function BrowseSheet({ visible, onClose, onPick }: { visible: boolean; onClose: () => void; onPick: (id: number) => void }) {
+  const [league, setLeague] = useState<CompetitionLeague>("ECNL");
   const [gender, setGender] = useState<LeagueGender>("boys");
-  const [tier, setTier] = useState<(typeof TIERS)[number]>("ECNL");
+  const [tier, setTier] = useState<string>(TIERS[0]);
   const [age, setAge] = useState("U13");
   const [conference, setConference] = useState<string>(CONFERENCES[0]);
   const [draft, setDraft] = useState("");
   const search = useQuery({
-    queryKey: ["browse", gender, age, tier, draft],
-    queryFn: () => fetchTeams({ q: draft.trim().length >= 2 ? draft : undefined, gender, ageGroup: age, tier }),
+    queryKey: ["browse", league, gender, age, tier, draft],
+    queryFn: () => fetchTeams({ q: draft.trim().length >= 2 ? draft : undefined, gender, ageGroup: age, tier, league: leagueQuery(league) }),
     enabled: visible,
   });
+  const conferences = useMemo(
+    () => (league === "MLS NEXT" ? conferenceNames((search.data ?? []).map((team) => team.conference)) : [...CONFERENCES]),
+    [league, search.data],
+  );
+  useEffect(() => {
+    if (league !== "MLS NEXT") return;
+    if (conferences.length === 0) return;
+    if (!conferences.includes(conference)) setConference(conferences[0]);
+  }, [league, conference, conferences]);
   const rows = (search.data ?? []).filter((team) => shortConference(team.conference) === conference);
+
+  function chooseLeague(next: CompetitionLeague) {
+    setLeague(next);
+    setTier(tiersFor(next)[0]);
+    setAge(ageGroupsFor(gender, next)[0]?.value ?? "U13");
+    setConference(next === "ECNL" ? CONFERENCES[0] : "");
+  }
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <ScrollView style={{ flex: 1, backgroundColor: colors.bone }} contentContainerStyle={{ padding: 20, gap: 12 }}>
         <Text style={{ color: colors.navy, fontSize: 28, fontWeight: "800" }}>Browse</Text>
         <View style={{ flexDirection: "row", gap: 8 }}>
+          <Chip label="ECNL" selected={league === "ECNL"} onPress={() => chooseLeague("ECNL")} />
+          <Chip label="MLS NEXT" selected={league === "MLS NEXT"} onPress={() => chooseLeague("MLS NEXT")} />
+        </View>
+        <View style={{ flexDirection: "row", gap: 8 }}>
           <Chip label="Boys" selected={gender === "boys"} onPress={() => setGender("boys")} />
           <Chip label="Girls" selected={gender === "girls"} onPress={() => setGender("girls")} />
         </View>
         <View style={{ flexDirection: "row", gap: 8 }}>
-          {TIERS.map((item) => (
-            <Chip key={item} label={item} selected={tier === item} onPress={() => setTier(item)} />
+          {tiersFor(league).map((item) => (
+            <Chip key={item} label={tierLabel(item)} selected={tier === item} onPress={() => setTier(item)} />
           ))}
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-          {ageGroupsFor(gender).map((item) => (
+          {ageGroupsFor(gender, league).map((item) => (
             <Chip key={item.value} label={item.label} selected={age === item.value} onPress={() => setAge(item.value)} />
           ))}
         </ScrollView>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-          {CONFERENCES.map((item) => (
+          {conferences.map((item) => (
             <Chip key={item} label={item} selected={conference === item} onPress={() => setConference(item)} />
           ))}
         </ScrollView>

@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Card, Chip, Crest, EdgeMeter, GoldButton, Hit, Loading, Notice, PreferencesButton, ResultBadge, SavedDataNote, Segmented } from "@/components/ui";
 import { fetchDashboard, fetchHeadToHead, fetchTeams, websiteOrigin } from "@/lib/api";
 import { matchupSearch } from "@/lib/formatShareText";
-import type { LeagueGender } from "@/lib/leagues";
+import { leagueOfTier, leagueQuery, tierLabel, type CompetitionLeague, type LeagueGender } from "@/lib/leagues";
 import { shareText } from "@/lib/maps";
 import { verdictSentence } from "@/lib/present";
 import { useFavorites } from "@/store/favorites";
@@ -20,7 +20,7 @@ import type { CommonGame, CommonOpponent, CountRecord, DirectMatch, FormGame, Sp
 function squadIdentity(ageGroup: string | null | undefined, tier: string | null | undefined, gender: LeagueGender | null | undefined): string {
   const mark = gender === "girls" ? "G" : gender === "boys" ? "B" : "";
   const age = ageGroup?.trim() ?? "";
-  const level = tier?.trim() ?? "";
+  const level = tierLabel(tier);
   const who = [mark, age].filter(Boolean).join(" ");
   if (who && level) return `${who} · ${level}`;
   return who || level;
@@ -88,7 +88,8 @@ export default function MatchupScreen() {
   const genderB = sideB.data?.gender ?? cardB?.gender ?? sideA.data?.gender ?? cardA?.gender;
   const leftIdentity = left ? squadIdentity(left.age_group, left.tier, genderA) : "";
   const rightIdentity = right ? squadIdentity(right.age_group, right.tier, genderB) : "";
-  const lockedGender: LeagueGender | undefined = slot === "b" ? cardA?.gender : undefined;
+  const lockedGender: LeagueGender | undefined = slot === "b" ? (sideA.data?.gender ?? cardA?.gender) : undefined;
+  const lockedLeague: CompetitionLeague | undefined = slot === "b" ? leagueOfTier(sideA.data?.tier ?? cardA?.tier) : undefined;
 
   async function share() {
     if (!report.data || !left || !right || teamA == null || teamB == null || teamA === teamB || sharing.current) return;
@@ -141,7 +142,7 @@ export default function MatchupScreen() {
         <SavedDataNote query={report} />
         {teamA == null || teamB == null || teamA === teamB ? <Notice title="Choose two teams" body="The matchup opens on your default team and its next opponent." /> : null}
         {report.isPending && teamA != null && teamB != null && teamA !== teamB ? <Loading /> : null}
-        {report.isError && !report.data ? <Notice title="Matchup unavailable" body="Those teams need to share a gender." action="Try again" onAction={() => void report.refetch()} /> : null}
+        {report.isError && !report.data ? <Notice title="Matchup unavailable" body="Those teams need to share a gender and a league." action="Try again" onAction={() => void report.refetch()} /> : null}
         {report.data ? (
           <>
             <Segmented
@@ -172,6 +173,7 @@ export default function MatchupScreen() {
       <TeamSheet
         visible={slot != null}
         gender={lockedGender}
+        league={lockedLeague}
         onClose={() => setSlot(null)}
         onPick={(id) => {
           if (slot) setMatchup(slot, id);
@@ -436,33 +438,44 @@ function CommonOpponents({ rows, leftName, rightName }: { rows: CommonOpponent[]
 function TeamSheet({
   visible,
   gender,
+  league,
   onClose,
   onPick,
 }: {
   visible: boolean;
   gender?: LeagueGender;
+  league?: CompetitionLeague;
   onClose: () => void;
   onPick: (id: number) => void;
 }) {
   const [draft, setDraft] = useState("");
   const [picked, setPicked] = useState<LeagueGender>(gender ?? "boys");
+  const [pickedLeague, setPickedLeague] = useState<CompetitionLeague>(league ?? "ECNL");
   const who = gender ?? picked;
+  const which = league ?? pickedLeague;
   const search = useQuery({
-    queryKey: ["matchup-search", who, draft],
-    queryFn: () => fetchTeams({ q: draft, gender: who }),
+    queryKey: ["matchup-search", who, which, draft],
+    queryFn: () => fetchTeams({ q: draft, gender: who, league: leagueQuery(which) }),
     enabled: visible && draft.trim().length >= 2,
   });
+  const rows = (search.data ?? []).filter((team) => leagueOfTier(team.tier) === which);
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <ScrollView style={{ flex: 1, backgroundColor: colors.bone }} contentContainerStyle={{ padding: 20, gap: 12 }}>
-        <Text style={{ color: colors.navy, fontSize: 28, fontWeight: "800" }}>Same gender only</Text>
-        {gender ? (
-          <Text style={{ color: colors.secondary }}>Showing {gender === "girls" ? "girls" : "boys"} teams, matching the other side.</Text>
+        <Text style={{ color: colors.navy, fontSize: 28, fontWeight: "800" }}>{gender && league ? "Same gender and league" : "Choose a team"}</Text>
+        {gender && league ? (
+          <Text style={{ color: colors.secondary }}>Showing {who === "girls" ? "girls" : "boys"} {which} teams, matching the other side.</Text>
         ) : (
-          <View style={{ flexDirection: "row", gap: 8 }}>
-            <Chip label="Boys" selected={who === "boys"} onPress={() => setPicked("boys")} />
-            <Chip label="Girls" selected={who === "girls"} onPress={() => setPicked("girls")} />
-          </View>
+          <>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <Chip label="ECNL" selected={which === "ECNL"} onPress={() => setPickedLeague("ECNL")} />
+              <Chip label="MLS NEXT" selected={which === "MLS NEXT"} onPress={() => setPickedLeague("MLS NEXT")} />
+            </View>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <Chip label="Boys" selected={who === "boys"} onPress={() => setPicked("boys")} />
+              <Chip label="Girls" selected={who === "girls"} onPress={() => setPicked("girls")} />
+            </View>
+          </>
         )}
         <TextInput
           value={draft}
@@ -471,10 +484,10 @@ function TeamSheet({
           placeholderTextColor={colors.secondary}
           style={{ minHeight: 44, borderRadius: 12, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 12, color: colors.ink }}
         />
-        {(search.data ?? []).slice(0, 20).map((team) => (
+        {rows.slice(0, 20).map((team) => (
           <Hit key={team.id} label={team.name} onPress={() => onPick(team.id)} style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
             <Crest uri={team.logo_url} name={team.name} size={32} />
-            <Text style={{ color: colors.ink, fontWeight: "800", flex: 1 }}>{team.name} · {team.age_group}</Text>
+            <Text style={{ color: colors.ink, fontWeight: "800", flex: 1 }}>{team.name} · {team.age_group} · {tierLabel(team.tier)}</Text>
           </Hit>
         ))}
         <GoldButton label="Close" onPress={onClose} />

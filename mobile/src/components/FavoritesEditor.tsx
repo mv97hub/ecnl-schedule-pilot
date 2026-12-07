@@ -4,8 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 
 import { Chip, Crest, GoldButton, Hit, OutlineButton } from "@/components/ui";
 import { useAccount } from "@/store/account";
-import { fetchClub, fetchClubs, fetchTeams, requestErrorText } from "@/lib/api";
-import type { LeagueGender } from "@/lib/leagues";
+import { fetchClub, fetchClubChoices, fetchTeams, requestErrorText } from "@/lib/api";
+import { leagueQuery, tierLabel, type CompetitionLeague, type LeagueGender } from "@/lib/leagues";
 import { MAX_FAVORITE_TEAMS, useFavorites } from "@/store/favorites";
 import { colors } from "@/theme";
 
@@ -13,7 +13,7 @@ import { colors } from "@/theme";
 function squadButtonLabel(squad: { gender?: "boys" | "girls"; age_group: string; tier?: string | null }): string {
   const mark = squad.gender === "girls" ? "G" : squad.gender === "boys" ? "B" : "";
   const age = squad.age_group.trim();
-  const level = squad.tier?.trim() || "ECNL";
+  const level = tierLabel(squad.tier);
   const who = [mark, age].filter(Boolean).join(" ");
   return who ? `${who} · ${level}` : level;
 }
@@ -58,12 +58,13 @@ export function FavoritesEditor({
   const [clubDraft, setClubDraft] = useState("");
   const [teamDraft, setTeamDraft] = useState("");
   const [gender, setGender] = useState<LeagueGender>("boys");
+  const [league, setLeague] = useState<CompetitionLeague>("ECNL");
   const clubQueryText = useDebounced(clubDraft);
   const teamQueryText = useDebounced(teamDraft);
 
   const clubs = useQuery({
     queryKey: ["clubs", clubQueryText],
-    queryFn: () => fetchClubs(clubQueryText),
+    queryFn: () => fetchClubChoices(clubQueryText),
   });
   const club = useQuery({
     queryKey: ["club", clubId],
@@ -76,8 +77,8 @@ export function FavoritesEditor({
     enabled: teamIds.length > 0,
   });
   const teamSearch = useQuery({
-    queryKey: ["teams", "search", gender, teamQueryText],
-    queryFn: () => fetchTeams({ q: teamQueryText, gender }),
+    queryKey: ["teams", "search", gender, league, teamQueryText],
+    queryFn: () => fetchTeams({ q: teamQueryText, gender, league: leagueQuery(league) }),
     enabled: teamQueryText.length >= 2,
   });
 
@@ -125,7 +126,10 @@ export function FavoritesEditor({
           (clubs.data ?? []).slice(0, 8).map((item) => (
             <Hit key={String(item.id)} label={`Choose ${item.name}`} onPress={press(() => setClub(String(item.id)))} style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
               <Crest uri={item.logo_url} name={item.name} size={32} />
-              <Text style={{ color: colors.white, fontWeight: "700", flex: 1 }}>{item.name}</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: colors.white, fontWeight: "700" }}>{item.name}</Text>
+                {clubQueryText.length > 0 ? <Text style={{ color: colors.gold }}>{item.league}</Text> : null}
+              </View>
               <Text style={{ color: colors.gold }}>{teamCountLabel(item.team_count)}</Text>
             </Hit>
           ))
@@ -186,6 +190,10 @@ export function FavoritesEditor({
 
       <Text style={{ color: colors.ink, fontWeight: "800" }}>Search the league</Text>
       <View style={{ flexDirection: "row", gap: 8 }}>
+        <Chip label="ECNL" selected={league === "ECNL"} onPress={press(() => setLeague("ECNL"))} />
+        <Chip label="MLS NEXT" selected={league === "MLS NEXT"} onPress={press(() => setLeague("MLS NEXT"))} />
+      </View>
+      <View style={{ flexDirection: "row", gap: 8 }}>
         <Chip label="Boys" selected={gender === "boys"} onPress={press(() => setGender("boys"))} />
         <Chip label="Girls" selected={gender === "girls"} onPress={press(() => setGender("girls"))} />
       </View>
@@ -208,7 +216,7 @@ export function FavoritesEditor({
             <View style={{ flex: 1 }}>
               <Text style={{ color: colors.ink, fontWeight: "700" }}>{team.name}</Text>
               <Text style={{ color: colors.secondary }}>
-                {team.age_group} · {team.tier ?? "ECNL"}
+                {team.age_group} · {tierLabel(team.tier)}
               </Text>
             </View>
             <Text style={{ color: colors.navy, fontWeight: "800" }}>{selected ? "Added" : full ? "Full" : "Add"}</Text>
