@@ -10,6 +10,7 @@ import { HomeFieldMap, type HomePin } from "@/components/HomeFieldMap";
 import { RatingLine, TipCounts } from "@/components/TipMarks";
 import { fetchWeekendMap } from "@/lib/api";
 import { formatKickoff } from "@/lib/format";
+import { homeChipLabel, homeFilterTeams, type HomeSquad } from "@/lib/homeTeams";
 import type { WeekendGame, WeekendMap, WeekendNote, WeekendRecent, WeekendTipCounts } from "@/lib/types";
 import { venueGuideHref } from "@/lib/venueKey";
 
@@ -48,17 +49,8 @@ function dayLabel(day: string): string {
   }).format(new Date(`${day}T16:00:00Z`));
 }
 
-function ageSide(team: { gender: "boys" | "girls"; age_group: string }): string {
-  const side = team.gender === "girls" ? "Girls" : "Boys";
-  return `${team.age_group} ${side}`;
-}
-
-function squadLabel(game: { squad: { gender: "boys" | "girls"; age_group: string } }): string {
-  return ageSide(game.squad);
-}
-
-function teamChip(team: WeekendGame["squad"]): string {
-  return `${ageSide(team)} · ${team.name}`;
+function squadLabel(game: { squad: HomeSquad }): string {
+  return homeChipLabel(game.squad);
 }
 
 function inWindow(day: string, start: string, end: string): boolean {
@@ -214,13 +206,26 @@ function sharedShowcaseNumbers(stops: Stop[], numbered: Map<string, number>): Ma
   return shared;
 }
 
+type OpponentSquad = { label: string; side: "home" | "away"; teamId: number; opponentId: number };
+
 type OpponentRow = {
   key: string;
   name: string;
   logo: string | null;
   day: string;
-  squads: { label: string; side: "home" | "away"; teamId: number; opponentId: number }[];
+  clubKey: string | null;
+  squads: OpponentSquad[];
 };
+
+function matchupHref(squad: OpponentSquad): string {
+  return `/head-to-head?teamA=${squad.teamId}&teamB=${squad.opponentId}`;
+}
+
+function opponentHref(opponent: OpponentRow): string | null {
+  if (opponent.clubKey) return `/clubs/${encodeURIComponent(opponent.clubKey)}`;
+  const squad = opponent.squads[0];
+  return squad ? matchupHref(squad) : null;
+}
 
 function buildOpponents(games: WeekendGame[]): OpponentRow[] {
   const groups = new Map<string, OpponentRow>();
@@ -228,14 +233,16 @@ function buildOpponents(games: WeekendGame[]): OpponentRow[] {
     const name = game.opponent_club_name || game.opponent_name;
     const key = `${game.day}|${name}`;
     const squad = { label: squadLabel(game), side: game.side, teamId: game.squad.id, opponentId: game.opponent_id };
+    const clubKey = (game.opponent_club_key || "").trim() || null;
     const current = groups.get(key);
     if (current) {
+      if (!current.clubKey && clubKey) current.clubKey = clubKey;
       if (!current.squads.some((item) => item.teamId === squad.teamId && item.opponentId === squad.opponentId)) {
         current.squads.push(squad);
       }
       continue;
     }
-    groups.set(key, { key, name, logo: game.opponent_logo_url, day: game.day, squads: [squad] });
+    groups.set(key, { key, name, logo: game.opponent_logo_url, day: game.day, clubKey, squads: [squad] });
   }
   return [...groups.values()];
 }
@@ -353,7 +360,7 @@ export function FavoritesHome() {
         setPayload(next);
         setStart(next.window_start);
         setEnd(next.window_end);
-        setEnabledTeams(next.teams.map((team) => team.id));
+        setEnabledTeams(homeFilterTeams(next.teams, next.games).map((team) => team.id));
         setError(null);
       })
       .catch((err: unknown) => {
@@ -372,6 +379,7 @@ export function FavoritesHome() {
     () => (payload ? eachDay(payload.range_start, payload.range_end) : []),
     [payload],
   );
+  const filterTeams = useMemo(() => (payload ? homeFilterTeams(payload.teams, payload.games) : []), [payload]);
   const windowStart = start || payload?.window_start || "";
   const windowEnd = end || payload?.window_end || "";
   const visibleGames = useMemo(
@@ -479,23 +487,26 @@ export function FavoritesHome() {
 
         {payload?.has_favorites ? (
           <>
-            {payload.teams.length > 0 ? (
-              <section className="mb-6" aria-label="Teams" data-team-count={payload.teams.length} data-enabled-count={enabledTeams.length}>
+            {filterTeams.length > 0 ? (
+              <section className="mb-6" aria-label="Teams" data-team-count={filterTeams.length} data-enabled-count={enabledTeams.length}>
                 <h2 className="text-xl font-semibold text-navy">Teams</h2>
                 <div className="mt-3 flex flex-wrap items-center gap-2">
-                  {payload.teams.map((team) => {
+                  {filterTeams.map((team) => {
                     const on = enabledTeams.includes(team.id);
+                    const compact = homeChipLabel(team);
                     return (
                       <button
                         key={team.id}
                         type="button"
                         aria-pressed={on}
                         data-team-id={team.id}
+                        data-team-tier={team.tier ?? ""}
+                        data-chip={compact}
                         onClick={() => toggleTeam(team.id)}
                         className={`inline-flex w-fit max-w-full shrink-0 rounded-full px-4 py-2 text-sm font-semibold md:px-3 md:py-1.5 md:font-medium ${on ? "bg-navy text-white" : "border border-stone-300 bg-white text-stone-500"}`}
                       >
-                        <span className="md:hidden">{ageSide(team)}</span>
-                        <span className="hidden md:inline">{teamChip(team)}</span>
+                        <span className="md:hidden">{compact}</span>
+                        <span className="hidden md:inline">{homeChipLabel(team, { name: true })}</span>
                       </button>
                     );
                   })}
@@ -505,26 +516,37 @@ export function FavoritesHome() {
             <section className="min-w-0" aria-label="Upcoming opponents" data-opponent-count={opponents.length}>
               <h2 className="text-xl font-semibold text-navy">Upcoming opponents</h2>
               {opponents.length === 0 ? <p className="mt-3 text-sm text-stone-500">No opponents in this window.</p> : null}
-              <ul className="opponent-scroll mt-3 flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2 md:flex-wrap md:gap-4 md:overflow-visible md:pb-0 md:snap-none">
-                {opponents.map((opponent) => (
-                  <li key={opponent.key} data-opponent-card className="flex w-[72%] max-w-[15rem] shrink-0 snap-start flex-col items-center gap-2 rounded-2xl border border-stone-200 bg-white px-3 py-4 text-center shadow-sm md:w-36 md:max-w-none md:shrink md:rounded-none md:border-0 md:bg-transparent md:p-0 md:shadow-none">
-                    <ClubMark name={opponent.name} src={opponent.logo} />
-                    <span className="text-sm font-semibold text-navy">{opponent.name}</span>
-                    <span className="text-xs text-stone-500">{dayLabel(opponent.day)}</span>
-                    {opponent.squads.map((squad) => (
-                      <Link
-                        key={`${squad.teamId}-${squad.opponentId}`}
-                        href={`/head-to-head?teamA=${squad.teamId}&teamB=${squad.opponentId}`}
-                        className="text-xs font-medium text-navy no-underline md:underline md:underline-offset-4"
-                      >
-                        <span className="md:hidden">{squad.label}</span>
-                        <span className="hidden md:inline">
+              <ul data-opponent-row className="opponent-scroll mt-3 flex w-full min-w-0 flex-nowrap items-start gap-4 overflow-x-auto pb-3 snap-x snap-mandatory">
+                {opponents.map((opponent) => {
+                  const href = opponentHref(opponent);
+                  const crest = (
+                    <>
+                      <ClubMark name={opponent.name} src={opponent.logo} />
+                      <span className="max-w-full text-sm font-semibold leading-snug text-navy">{opponent.name}</span>
+                    </>
+                  );
+                  return (
+                    <li key={opponent.key} data-opponent-card className="flex w-40 shrink-0 snap-start flex-col items-center gap-1.5 px-1 text-center">
+                      {href ? (
+                        <Link href={href} className="flex w-full flex-col items-center gap-2 text-navy no-underline">
+                          {crest}
+                        </Link>
+                      ) : (
+                        <div className="flex w-full flex-col items-center gap-2">{crest}</div>
+                      )}
+                      <span className="text-xs text-stone-500">{dayLabel(opponent.day)}</span>
+                      {opponent.squads.map((squad) => (
+                        <Link
+                          key={`${squad.teamId}-${squad.opponentId}`}
+                          href={matchupHref(squad)}
+                          className="text-xs font-medium leading-snug text-navy underline underline-offset-4"
+                        >
                           {squad.label} · {squad.side === "home" ? "vs" : "at"} · Match Up
-                        </span>
-                      </Link>
-                    ))}
-                  </li>
-                ))}
+                        </Link>
+                      ))}
+                    </li>
+                  );
+                })}
               </ul>
             </section>
 
