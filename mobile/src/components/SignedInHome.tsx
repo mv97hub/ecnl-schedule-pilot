@@ -15,7 +15,6 @@ import { placePath } from "@/lib/finishSignIn";
 import { easternDay, homeWindowEnd, sliderRangeEnd } from "@/lib/homeScreen";
 import { lastPlayedChips, type RecentChip } from "@/lib/recentGames";
 import {
-  buildOpponents,
   buildPins,
   buildStops,
   dayLabel,
@@ -27,7 +26,6 @@ import {
   visibleGames,
 } from "@/lib/weekend";
 import { useFavorites } from "@/store/favorites";
-import { useSession } from "@/store/session";
 import { colors, resultColor } from "@/theme";
 
 export function SignedInHome({ token }: { token: string | null }) {
@@ -36,7 +34,6 @@ export function SignedInHome({ token }: { token: string | null }) {
   const height = useWindowDimensions().height;
   const teamIds = useFavorites((state) => state.favoriteTeamIds);
   const clubId = useFavorites((state) => state.favoriteClubId);
-  const setMatchup = useSession((state) => state.setMatchup);
   const scrollRef = useRef<{ scrollTo: (options: { y: number; animated?: boolean }) => void } | null>(null);
   const rowY = useRef<Record<string, number>>({});
   const bodyY = useRef(0);
@@ -73,7 +70,6 @@ export function SignedInHome({ token }: { token: string | null }) {
     [payload, windowStart, windowEnd, enabledTeams],
   );
   const stops = useMemo(() => buildStops(games), [games]);
-  const opponents = useMemo(() => buildOpponents(games), [games]);
   const pins = useMemo(() => buildPins(stops), [stops]);
   const numbers = useMemo(() => pinNumbers(stops, pins), [stops, pins]);
   const focusId = selected
@@ -320,35 +316,6 @@ export function SignedInHome({ token }: { token: string | null }) {
                     </View>
                   );
                 })}
-              </View>
-
-              <View style={{ gap: 10 }}>
-                <Text style={sectionTitle}>Upcoming opponents</Text>
-                {opponents.length === 0 ? <Text style={{ color: colors.secondary }}>No opponents in this window.</Text> : null}
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 16 }}>
-                  {opponents.map((opponent) => (
-                    <View key={opponent.key} style={{ width: 140, alignItems: "center", gap: 6 }}>
-                      <Crest uri={opponent.logo} name={opponent.name} size={48} />
-                      <Text style={{ color: colors.navy, fontWeight: "800", textAlign: "center" }}>{opponent.name}</Text>
-                      <Text style={{ color: colors.secondary }}>{dayLabel(opponent.day)}</Text>
-                      {opponent.squads.map((squad) => (
-                        <Hit
-                          key={`${squad.teamId}-${squad.opponentId}`}
-                          label={`${squad.label} Match Up`}
-                          onPress={() => {
-                            setMatchup("a", squad.teamId);
-                            setMatchup("b", squad.opponentId);
-                            router.push("/matchup");
-                          }}
-                        >
-                          <Text style={{ color: colors.navy, fontWeight: "700", textAlign: "center", textDecorationLine: "underline" }}>
-                            {squad.label} · {squad.side === "home" ? "vs" : "at"} · Match Up
-                          </Text>
-                        </Hit>
-                      ))}
-                    </View>
-                  ))}
-                </ScrollView>
               </View>
             </>
           ) : null}

@@ -65,6 +65,9 @@ test("the home header stacks those chips and drops the club record", () => {
   const map = home.indexOf("<FieldMap");
   const locations = home.indexOf(">Upcoming locations<");
   assert.ok(filters > 0 && filters < slider && slider < recent && recent < map && map < locations);
+  assert.doesNotMatch(home, /Upcoming opponents/);
+  assert.match(home, /<GameLinks/);
+  assert.match(home, /<Crest/);
   assert.match(home, /assets\/icon\.png/);
   assert.match(home, /Premier Gameday HQ/);
   assert.match(home, /fontSize: 22/);
