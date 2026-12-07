@@ -93,7 +93,6 @@ export default function FavoritesScreen() {
         <View style={{ gap: 8 }}>
           <MenuRow label="Favorites" onPress={() => router.push("/profile-favorites" as Href)} />
           <MenuRow label="Home address" onPress={() => router.push("/home-address" as Href)} />
-          <MenuRow label="Team calendar" onPress={() => router.push("/team-calendar" as Href)} />
           <MenuRow label="Delete account" onPress={confirmDelete} danger />
         </View>
       ) : null}
