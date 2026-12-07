@@ -22,6 +22,16 @@ To look up those unmatched names again after a miss:
     python scripts/backfill_mls_field_points.py --retry-failed
 
 Names that already match one city are checked on every run.
+
+To try named clubs only, and no other blank fields:
+
+    python scripts/backfill_mls_field_points.py --clubs "Jacksonville FC" "Austin FC"
+
+That searches the club name plus the home team's conference, takes the city
+and state from the first result, then searches the field name with that city
+and state. It writes only conference games where that club is home. A venue
+named TBD is skipped. The same park check runs: one park, stadium, or school,
+and a city center is dropped.
 """
 
 from __future__ import annotations
@@ -34,7 +44,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.database import SessionLocal
-from app.mls_venues import pass_mls_fields
+from app.mls_venues import pass_home_club_fields, pass_mls_fields
 
 
 def main() -> int:
@@ -46,7 +56,15 @@ def main() -> int:
         action="store_true",
         help="Look up unmatched names again. A name that matches one city is checked either way.",
     )
+    parser.add_argument(
+        "--clubs",
+        nargs="+",
+        default=None,
+        help="Only conference home games of these clubs. Does not scan every blank field.",
+    )
     args = parser.parse_args()
+    if args.clubs and args.retry_failed:
+        parser.error("--clubs does not scan unmatched names")
     pause = {"ready": False}
 
     def before_lookup() -> None:
@@ -54,14 +72,24 @@ def main() -> int:
             time.sleep(max(0.0, args.sleep))
         pause["ready"] = True
 
+    if args.clubs:
+        print("clubs=" + " | ".join(" ".join(name.split()) for name in args.clubs), flush=True)
     session = SessionLocal()
     try:
-        result = pass_mls_fields(
-            session,
-            retry_failed=args.retry_failed,
-            before_lookup=before_lookup,
-            commit_each=True,
-        )
+        if args.clubs:
+            result = pass_home_club_fields(
+                session,
+                args.clubs,
+                before_lookup=before_lookup,
+                commit_each=True,
+            )
+        else:
+            result = pass_mls_fields(
+                session,
+                retry_failed=args.retry_failed,
+                before_lookup=before_lookup,
+                commit_each=True,
+            )
         session.commit()
     finally:
         session.close()
@@ -81,6 +109,9 @@ def main() -> int:
         ),
         flush=True,
     )
+    if args.clubs:
+        for line in result.lines:
+            print(line, flush=True)
     report = Path(args.report)
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text(
@@ -88,7 +119,11 @@ def main() -> int:
             [
                 "# MLS field geocode review",
                 "",
-                "A known city was copied, then the park check ran. A replaced pin is the named park, stadium, or school. A city center was not stored. An ambiguous name was left blank. None of these pins are verified.",
+                (
+                    "Named clubs only. The city is the first result for the club and its conference. The park check then ran on that club's conference home games. TBD was skipped. A city center was not stored. None of these pins are verified."
+                    if args.clubs
+                    else "A known city was copied, then the park check ran. A replaced pin is the named park, stadium, or school. A city center was not stored. An ambiguous name was left blank. None of these pins are verified."
+                ),
                 "",
                 f"Copied cities: {result.copied}. Replaced pins: {result.replaced}. Kept pins: {result.kept}. Dropped centroids: {result.dropped_centroid}.",
                 f"New field matches: {result.named_accepted}. Unmatched left blank: {result.named_rejected}. Several cities: {result.ambiguous}. Unavailable: {result.unavailable}.",

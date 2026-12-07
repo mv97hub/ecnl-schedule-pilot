@@ -16,13 +16,14 @@ from sqlalchemy.orm import Session
 from app.database import engine, ensure_mls_columns
 from app.locations import make_venue_key
 from app.mls_next import parse_standings, upsert_parsed
-from app.mls_venues import pass_mls_fields
+from app.mls_venues import pass_home_club_fields, pass_mls_fields
 from app.models import Base, Club, ConferenceStanding, ScheduleGame, ScheduleTeam, VenueFieldPoint
 from app.places import FieldLookup, GeocodeHit, NamedFieldLookup, PIN_RULE_MANUAL
 from tests.test_mls_next import AWAY_TEAM, MLS_TEAM, _payload
 
 HOME = "Probe Pin Home"
 AWAY = "Probe Pin Home Away"
+OTHER = "Probe Pin Other"
 ECNL = "Probe Pin ECNL"
 ECNL_2 = "Probe Pin ECNL 2"
 SHARED = "Probe Patton Park"
@@ -94,6 +95,54 @@ class NamedFieldLookupTests(unittest.TestCase):
         self.assertEqual(split.outcome, "ambiguous")
         self.assertIsNone(split.hit)
 
+    def test_club_city_is_the_first_result_only(self) -> None:
+        from app.places import lookup_club_city
+
+        florida = {
+            "name": "Jacksonville",
+            "result_type": "city",
+            "city": "Jacksonville",
+            "state_code": "FL",
+            "lat": DOWNTOWN[0],
+            "lon": DOWNTOWN[1],
+            "formatted": "Jacksonville, FL, United States of America",
+        }
+        carolina = {
+            "name": "Jacksonville",
+            "result_type": "city",
+            "city": "Jacksonville",
+            "state_code": "NC",
+            "lat": 34.7,
+            "lon": -77.4,
+            "formatted": "Jacksonville, NC, United States of America",
+        }
+        with patch("app.places._geocode_rows", return_value=[florida, carolina]) as called:
+            found = lookup_club_city("Jacksonville FC", "Florida")
+        self.assertEqual(found, ("Jacksonville", "FL"))
+        self.assertEqual(called.call_args.args[0], "Jacksonville FC Florida")
+
+        county = {
+            "name": "Austin County",
+            "result_type": "county",
+            "city": None,
+            "state_code": "TX",
+            "lat": 29.9,
+            "lon": -96.2,
+            "formatted": "Austin County, TX, United States of America",
+        }
+        austin = {
+            "name": "Austin",
+            "result_type": "city",
+            "city": "Austin",
+            "state_code": "TX",
+            "lat": 30.2,
+            "lon": -97.7,
+            "formatted": "Austin, TX, United States of America",
+        }
+        with patch("app.places._geocode_rows", return_value=[county, austin]):
+            missed = lookup_club_city("Austin FC", "Frontier")
+        self.assertIsNone(missed)
+
 
 class MlsFieldPassTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -105,7 +154,7 @@ class MlsFieldPassTests(unittest.TestCase):
         self._cleanup()
 
     def _cleanup(self) -> None:
-        names = [HOME, AWAY, ECNL, ECNL_2, MLS_TEAM, AWAY_TEAM, "Probe MLS Flex"]
+        names = [HOME, AWAY, OTHER, ECNL, ECNL_2, MLS_TEAM, AWAY_TEAM, "Probe MLS Flex"]
         with Session(engine) as session:
             team_ids = list(session.scalars(select(ScheduleTeam.id).where(ScheduleTeam.name.in_(names))).all())
             if team_ids:
@@ -164,7 +213,18 @@ class MlsFieldPassTests(unittest.TestCase):
         session.flush()
         return ecnl, home, away
 
-    def _game(self, session: Session, home: ScheduleTeam, away: ScheduleTeam, venue: str, *, source: str, city: str = "", state: str = "") -> ScheduleGame:
+    def _game(
+        self,
+        session: Session,
+        home: ScheduleTeam,
+        away: ScheduleTeam,
+        venue: str,
+        *,
+        source: str,
+        city: str = "",
+        state: str = "",
+        conference_game: bool = True,
+    ) -> ScheduleGame:
         game = ScheduleGame(
             home_team_id=home.id,
             away_team_id=away.id,
@@ -174,8 +234,8 @@ class MlsFieldPassTests(unittest.TestCase):
             state=state,
             timezone="America/New_York",
             status="SCHEDULED",
-            is_conference_game=True,
-            competition_kind="conference",
+            is_conference_game=conference_game,
+            competition_kind="conference" if conference_game else "tournament",
             source=source,
         )
         session.add(game)
@@ -452,6 +512,144 @@ class MlsFieldPassTests(unittest.TestCase):
         self.assertEqual(fresh.state, "FL")
         self.assertEqual(kept.city, "Tampa")
         self.assertEqual(kept.state, "FL")
+
+    def test_club_search_fills_only_that_clubs_conference_home_games(self) -> None:
+        with Session(engine) as session:
+            _ecnl, home, away = self._teams(session)
+            other = ScheduleTeam(
+                name=OTHER,
+                age_group="U15",
+                tier="MLS-NEXT",
+                conference="Florida",
+                city="",
+                state="",
+                gender="boys",
+                source="mls-assist",
+                external_id=8907203,
+            )
+            session.add(other)
+            session.flush()
+            home.conference = "Florida"
+            sunshine = ScheduleTeam(
+                name=HOME,
+                age_group="U14",
+                tier="MLS-NEXT-2",
+                conference="Sunshine",
+                city="",
+                state="",
+                gender="boys",
+                source="mls-assist",
+                external_id=8907204,
+            )
+            session.add(sunshine)
+            session.flush()
+            kept = self._game(session, home, away, SHARED, source="mls-assist")
+            other_home = self._game(session, other, away, SHARED, source="mls-assist")
+            away_side = self._game(session, away, home, SHARED, source="mls-assist")
+            tbd = self._game(session, home, away, "TBD", source="mls-assist")
+            flex = self._game(session, home, away, NAMED, source="mls-assist", conference_game=False)
+            second = self._game(session, sunshine, away, "Probe Second Park", source="mls-assist")
+            session.commit()
+            kept_id, other_id, away_id, tbd_id, flex_id, second_id = (
+                kept.id,
+                other_home.id,
+                away_side.id,
+                tbd.id,
+                flex.id,
+                second.id,
+            )
+
+        calls: list[tuple] = []
+
+        def club(name: str, conference: str) -> tuple[str, str] | None:
+            calls.append(("club", name, conference))
+            if conference == "Florida":
+                return ("Jacksonville", "FL")
+            return None
+
+        def field(name: str, city: str, state: str) -> FieldLookup:
+            calls.append(("field", name, city, state))
+            return FieldLookup(_hit(name, city, state, HODGES), "accepted")
+
+        with Session(engine) as session:
+            with patch("app.mls_venues.lookup_club_city", side_effect=club), patch(
+                "app.mls_venues.lookup_field_pin", side_effect=field
+            ), patch("app.mls_venues.lookup_named_field", side_effect=AssertionError):
+                result = pass_home_club_fields(session, [HOME, "Missing Probe Club"])
+            session.commit()
+            kept_game = session.get(ScheduleGame, kept_id)
+            other_game = session.get(ScheduleGame, other_id)
+            away_game = session.get(ScheduleGame, away_id)
+            tbd_game = session.get(ScheduleGame, tbd_id)
+            flex_game = session.get(ScheduleGame, flex_id)
+            second_game = session.get(ScheduleGame, second_id)
+            pin = session.get(VenueFieldPoint, make_venue_key(SHARED, "Jacksonville", "FL"))
+        assert kept_game is not None and other_game is not None and away_game is not None
+        assert tbd_game is not None and flex_game is not None and second_game is not None and pin is not None
+        self.assertEqual(kept_game.city, "Jacksonville")
+        self.assertEqual(kept_game.state, "FL")
+        self.assertEqual(other_game.city, "")
+        self.assertEqual(away_game.city, "")
+        self.assertEqual(tbd_game.city, "")
+        self.assertEqual(flex_game.city, "")
+        self.assertEqual(second_game.city, "")
+        self.assertEqual(pin.latitude, HODGES[0])
+        self.assertEqual(pin.longitude, HODGES[1])
+        self.assertEqual(result.copied, 1)
+        self.assertEqual(result.replaced, 1)
+        self.assertEqual(calls, [("club", HOME, "Florida"), ("field", SHARED, "Jacksonville", "FL"), ("club", HOME, "Sunshine")])
+        self.assertTrue(any("TBD skipped" in line for line in result.lines))
+        self.assertTrue(any("Missing Probe Club" in line for line in result.lines))
+        self.assertTrue(any("no city from the club search" in line for line in result.lines))
+
+    def test_rejected_club_field_keeps_the_city_and_drops_a_city_center(self) -> None:
+        with Session(engine) as session:
+            _ecnl, home, away = self._teams(session)
+            game = self._game(session, home, away, SHARED, source="mls-assist")
+            self._pin(session, SHARED, "Jacksonville", "FL", DOWNTOWN)
+            session.commit()
+            game_id = game.id
+
+        with Session(engine) as session:
+            with patch("app.mls_venues.lookup_club_city", return_value=("Jacksonville", "FL")), patch(
+                "app.mls_venues.lookup_field_pin", return_value=FieldLookup(None, "rejected")
+            ), patch("app.mls_venues.geocode_city_point", return_value=DOWNTOWN):
+                result = pass_home_club_fields(session, [HOME])
+            session.commit()
+            stored = session.get(ScheduleGame, game_id)
+            pin = session.get(VenueFieldPoint, make_venue_key(SHARED, "Jacksonville", "FL"))
+        assert stored is not None and pin is not None
+        self.assertEqual(stored.city, "Jacksonville")
+        self.assertEqual(stored.state, "FL")
+        self.assertEqual(result.copied, 1)
+        self.assertEqual(result.dropped_centroid, 1)
+        self.assertIsNone(pin.latitude)
+        self.assertIsNone(pin.longitude)
+
+    def test_unavailable_club_search_writes_nothing(self) -> None:
+        from app.places import PlacesUnavailable
+
+        with Session(engine) as session:
+            _ecnl, home, away = self._teams(session)
+            game = self._game(session, home, away, SHARED, source="mls-assist")
+            session.commit()
+            game_id = game.id
+
+        def explode(*_args, **_kwargs):
+            raise PlacesUnavailable()
+
+        with Session(engine) as session:
+            with patch("app.mls_venues.lookup_club_city", side_effect=explode), patch(
+                "app.mls_venues.lookup_field_pin", side_effect=AssertionError
+            ):
+                result = pass_home_club_fields(session, [HOME])
+            session.commit()
+            stored = session.get(ScheduleGame, game_id)
+        assert stored is not None
+        self.assertEqual(stored.city, "")
+        self.assertEqual(stored.state, "")
+        self.assertEqual(result.copied, 0)
+        self.assertEqual(result.unavailable, 1)
 
 
 if __name__ == "__main__":
