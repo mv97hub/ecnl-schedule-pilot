@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { homeChipLabel, homeFilterTeams } from "./homeTeams.ts";
+import { homeChipLabel, homeFilterTeams, homeMatchupHref } from "./homeTeams.ts";
 
 const ecnl = { id: 1, name: "Florida Kraze Krush", age_group: "U13", gender: "boys" as const, tier: "ECNL" };
 const rl = { id: 2, name: "Florida Kraze Krush", age_group: "U13", gender: "boys" as const, tier: "ECNL-RL" };
@@ -22,6 +22,13 @@ test("filter chips keep every listed squad, including ECNL-RL", () => {
     teams.map((team) => homeChipLabel(team)),
     ["U13 Boys", "U13 Boys RL", "U16 Boys"],
   );
+});
+
+test("an MLS matchup link carries league=mls-next and an ECNL link does not", () => {
+  assert.equal(homeMatchupHref(11, 22, "ECNL"), "/head-to-head?teamA=11&teamB=22");
+  assert.equal(homeMatchupHref(11, 22, "ECNL-RL"), "/head-to-head?teamA=11&teamB=22");
+  assert.equal(homeMatchupHref(11, 22, "MLS-NEXT"), "/head-to-head?teamA=11&teamB=22&league=mls-next");
+  assert.equal(homeMatchupHref(11, 22, "MLS-NEXT-2"), "/head-to-head?teamA=11&teamB=22&league=mls-next");
 });
 
 test("an RL squad that only appears on a game still gets a chip", () => {

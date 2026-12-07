@@ -24,6 +24,14 @@ export function homeChipLabel(team: HomeSquad, options?: { name?: boolean }): st
   return base;
 }
 
+/** Match Up reads `league=mls-next` to load MLS teams. Without it, an MLS pair is treated as ECNL and the page stays empty or on Comparing clubs. */
+export function homeMatchupHref(teamId: number, opponentId: number, tier: string | null | undefined): string {
+  const params = new URLSearchParams({ teamA: String(teamId), teamB: String(opponentId) });
+  const compact = (tier ?? "").replace(/[\s_]+/g, "-").toUpperCase();
+  if (compact === "MLS-NEXT" || compact === "MLS-NEXT-2") params.set("league", "mls-next");
+  return `/head-to-head?${params.toString()}`;
+}
+
 /** Saved squads, plus any squad that appears on a game, including ECNL-RL. */
 export function homeFilterTeams<T extends HomeSquad>(listed: readonly T[], games: readonly { squad: T }[]): T[] {
   const seen = new Set<number>();

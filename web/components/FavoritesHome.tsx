@@ -10,7 +10,7 @@ import { HomeFieldMap, type HomePin } from "@/components/HomeFieldMap";
 import { RatingLine, TipCounts } from "@/components/TipMarks";
 import { fetchWeekendMap } from "@/lib/api";
 import { formatKickoff } from "@/lib/format";
-import { homeChipLabel, homeFilterTeams, type HomeSquad } from "@/lib/homeTeams";
+import { homeChipLabel, homeFilterTeams, homeMatchupHref, type HomeSquad } from "@/lib/homeTeams";
 import type { WeekendGame, WeekendMap, WeekendNote, WeekendRecent, WeekendTipCounts } from "@/lib/types";
 import { venueGuideHref } from "@/lib/venueKey";
 
@@ -79,6 +79,7 @@ type Kickoff = {
   opponentId: number;
   clubKey: string | null;
   kind: string | null;
+  tier: string;
 };
 
 type Stop = {
@@ -147,6 +148,7 @@ function buildStops(games: WeekendGame[]): Stop[] {
       opponentId: game.opponent_id,
       clubKey: game.opponent_club_key,
       kind: eventKind(game),
+      tier: game.squad.tier,
     };
     const eventKey = showcaseEventKey(game);
     const current = groups.get(key);
@@ -206,7 +208,7 @@ function sharedShowcaseNumbers(stops: Stop[], numbered: Map<string, number>): Ma
   return shared;
 }
 
-type OpponentSquad = { label: string; side: "home" | "away"; teamId: number; opponentId: number };
+type OpponentSquad = { label: string; side: "home" | "away"; teamId: number; opponentId: number; tier: string };
 
 type OpponentRow = {
   key: string;
@@ -218,7 +220,7 @@ type OpponentRow = {
 };
 
 function matchupHref(squad: OpponentSquad): string {
-  return `/head-to-head?teamA=${squad.teamId}&teamB=${squad.opponentId}`;
+  return homeMatchupHref(squad.teamId, squad.opponentId, squad.tier);
 }
 
 function opponentHref(opponent: OpponentRow): string | null {
@@ -232,7 +234,7 @@ function buildOpponents(games: WeekendGame[]): OpponentRow[] {
   for (const game of games) {
     const name = game.opponent_club_name || game.opponent_name;
     const key = `${game.day}|${name}`;
-    const squad = { label: squadLabel(game), side: game.side, teamId: game.squad.id, opponentId: game.opponent_id };
+    const squad = { label: squadLabel(game), side: game.side, teamId: game.squad.id, opponentId: game.opponent_id, tier: game.squad.tier };
     const clubKey = (game.opponent_club_key || "").trim() || null;
     const current = groups.get(key);
     if (current) {
@@ -595,7 +597,7 @@ export function FavoritesHome() {
                         </ul>
                         <div className="mt-3 flex flex-col gap-2">
                           {stop.kickoffs.map((kick) => {
-                            const matchup = `/head-to-head?teamA=${kick.teamId}&teamB=${kick.opponentId}`;
+                            const matchup = homeMatchupHref(kick.teamId, kick.opponentId, kick.tier);
                             return (
                               <div key={`${kick.gameId}-${kick.teamId}`} className="flex flex-wrap gap-2 text-sm font-medium">
                                 <Link
