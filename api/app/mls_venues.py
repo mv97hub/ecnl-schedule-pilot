@@ -7,7 +7,9 @@ is not stored. A name that matches several cities stays blank. A name that
 matches nothing is looked up on its own, and an ambiguous result stays blank.
 
 The schedule refresh copies a known city and does not call Geoapify. The
-park check runs from ``scripts/backfill_mls_field_points.py``.
+park check runs from ``scripts/backfill_mls_field_points.py``. That script
+can also try named clubs only: the club plus its conference, then the field
+with that city and state, and only on games where that club is home.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.locations import clean_venue_for_geocoding, make_venue_key
-from app.models import ScheduleGame, VenueFieldPoint
+from app.models import ScheduleGame, ScheduleTeam, VenueFieldPoint
 from app.places import (
     PIN_RULE_ADMIN,
     PIN_RULE_MANUAL,
@@ -31,6 +33,7 @@ from app.places import (
     NamedFieldLookup,
     PlacesUnavailable,
     geocode_city_point,
+    lookup_club_city,
     lookup_field_pin,
     lookup_named_field,
     miles_between,
@@ -355,4 +358,126 @@ def pass_mls_fields(session: Session, *, retry_failed: bool = False, before_look
             result.lines.append(f"- {label} — {outcome}. Left blank.")
         if commit_each:
             session.commit()
+    return result
+
+
+def _club_names(names: list[str]) -> list[str]:
+    chosen: list[str] = []
+    seen: set[str] = set()
+    for raw in names:
+        name = " ".join((raw or "").split())
+        key = name.casefold()
+        if not name or key in seen:
+            continue
+        seen.add(key)
+        chosen.append(name)
+    return chosen
+
+
+def pass_home_club_fields(
+    session: Session,
+    club_names: list[str],
+    *,
+    before_lookup=None,
+    commit_each: bool = False,
+) -> FieldPass:
+    """City from the club and its conference, then the park check, for those home games.
+
+    Other clubs are not read. ``TBD`` is skipped. A game where this club is the
+    away side is left as stored. The schedule refresh does not call this.
+    """
+
+    result = FieldPass()
+    wanted = _club_names(club_names)
+    if not wanted:
+        return result
+    teams = list(
+        session.scalars(
+            select(ScheduleTeam).where(
+                ScheduleTeam.source == MLS_SOURCE,
+                func.lower(ScheduleTeam.name).in_([name.casefold() for name in wanted]),
+            )
+        ).all()
+    )
+    by_name: dict[str, list[ScheduleTeam]] = {}
+    for team in teams:
+        by_name.setdefault(team.name.casefold(), []).append(team)
+    for requested in wanted:
+        group = by_name.get(requested.casefold(), [])
+        if not group:
+            result.lines.append(f"- {requested} — no MLS club with that name. Nothing written.")
+            continue
+        display = group[0].name
+        conference_of = {team.id: team.conference for team in group}
+        games = list(
+            session.scalars(
+                select(ScheduleGame).where(
+                    ScheduleGame.source == MLS_SOURCE,
+                    ScheduleGame.home_team_id.in_([team.id for team in group]),
+                    ScheduleGame.is_conference_game.is_(True),
+                )
+            ).all()
+        )
+        skipped_tbd = False
+        buckets: dict[tuple[str, str], list[ScheduleGame]] = {}
+        for game in games:
+            label = _label(game.venue_name)
+            if not label or label.casefold() == "tbd":
+                skipped_tbd = True
+                continue
+            if not _blank(game.city, game.state):
+                continue
+            conference = conference_of.get(game.home_team_id) or ""
+            if not conference:
+                continue
+            buckets.setdefault((conference, label), []).append(game)
+        if skipped_tbd:
+            result.lines.append(f"- {display} — TBD skipped.")
+        by_conference: dict[str, dict[str, list[ScheduleGame]]] = {}
+        for (conference, label), rows in buckets.items():
+            by_conference.setdefault(conference, {})[label] = rows
+        for conference in sorted(by_conference):
+            if before_lookup is not None:
+                before_lookup()
+            try:
+                place = lookup_club_city(display, conference)
+            except PlacesUnavailable:
+                result.unavailable += 1
+                result.lines.append(f"- {display}, {conference} — lookup unavailable. Left blank.")
+                continue
+            if place is None:
+                result.named_rejected += 1
+                result.lines.append(f"- {display}, {conference} — no city from the club search. Left blank.")
+                continue
+            city, state = place
+            result.lines.append(f"- {display}, {conference} — {city}, {state}.")
+            for label in sorted(by_conference[conference]):
+                rows = by_conference[conference][label]
+                for game in rows:
+                    if _blank(game.city, game.state):
+                        game.city = city[:80]
+                        game.state = state[:2]
+                        result.copied += 1
+                if before_lookup is not None:
+                    before_lookup()
+                try:
+                    lookup = lookup_field_pin(label, city, state)
+                except PlacesUnavailable:
+                    result.unavailable += 1
+                    result.lines.append(f"- {label}, {city}, {state} — lookup unavailable. City kept. Pin left as stored.")
+                    if commit_each:
+                        session.commit()
+                    continue
+                outcome = apply_known_park(session, KnownPlace(label, city, state), lookup)
+                if outcome == "replaced":
+                    result.replaced += 1
+                elif outcome == "kept":
+                    result.kept += 1
+                elif outcome == "dropped-centroid":
+                    result.dropped_centroid += 1
+                elif outcome == "unchanged":
+                    result.named_rejected += 1
+                result.lines.append(f"- {label}, {city}, {state} — {outcome}. Home games: {len(rows)}.")
+                if commit_each:
+                    session.commit()
     return result

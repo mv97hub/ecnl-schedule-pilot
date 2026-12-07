@@ -707,6 +707,26 @@ def _result_city(row: dict) -> str:
     return _text(row.get("city"))
 
 
+def lookup_club_city(club_name: str, conference: str) -> tuple[str, str] | None:
+    """City and state from the first result for the club plus its conference.
+
+    The query is the club name and the conference, nothing else. A later row
+    is not used. A first result with no city or no state leaves the place blank.
+    """
+
+    text = " ".join(f"{club_name} {conference}".split())
+    if not text:
+        return None
+    rows = _geocode_rows(text, "5")
+    if not rows or not isinstance(rows[0], dict):
+        return None
+    city = " ".join(_result_city(rows[0]).split())
+    state = result_state(rows[0]) or ""
+    if not city or not state:
+        return None
+    return city[:80], state[:2]
+
+
 def lookup_named_field(name: str) -> NamedFieldLookup:
     """Find one park, stadium, or school from the field name alone.
 
