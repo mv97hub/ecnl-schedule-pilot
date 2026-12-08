@@ -197,6 +197,7 @@ function TeamMatchCard({ team, width, now }: { team: MobileTeamCard; width: numb
           place={{ venueName: game.venue_name, city: game.city, state: game.state }}
           teamId={team.id}
           opponentId={game.opponent.id}
+          side={game.side}
         />
       ) : null}
     </View>

@@ -1,25 +1,22 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import FontAwesome from "@expo/vector-icons/FontAwesome";
 import { useLocalSearchParams, useRouter, type Href } from "expo-router";
-import { useEffect, useRef, useState } from "react";
-import { RefreshControl, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { FieldMap } from "@/components/FieldMap";
 import type { MapPoint } from "@/components/fieldMap";
-import { TipCounts } from "@/components/TipCounts";
 import { TipVotes } from "@/components/TipVotes";
-import { Card, Chip, Crest, GoldButton, Hit, Loading, Notice, PreferencesButton } from "@/components/ui";
-import { ApiError, fetchClubChoices, fetchClubLocations, fetchClubMap, postVote } from "@/lib/api";
+import { Card, Chip, Crest, GoldButton, Hit, Loading, Notice, PreferencesButton, Segmented } from "@/components/ui";
+import { ApiError, fetchClubChoices, fetchClubLocations, fetchClubMap, fetchLocationDetail, postVote } from "@/lib/api";
 import { placePath, signInPath } from "@/lib/finishSignIn";
 import { formatKickoff } from "@/lib/format";
-import { openMaps } from "@/lib/maps";
 import { categoryLabel, countLabel, scoreText, sortTips } from "@/lib/placeCopy";
-import { tipCounts } from "@/lib/tipCounts";
 import { useAccount } from "@/store/account";
 import { useFavorites } from "@/store/favorites";
 import { colors } from "@/theme";
-import type { ClubLocationTip, ClubLocations, LocationAggregate, TipCategory, TipVote } from "@/lib/types";
+import type { ClubLocationTip, ClubLocations, LocationAggregate, LocationGame, TipCategory, TipVote } from "@/lib/types";
 
 const TIP_FILTERS: { id: "all" | TipCategory; label: string }[] = [
   { id: "all", label: "All" },
@@ -38,18 +35,48 @@ const CLUB_SCORES: { key: keyof LocationAggregate; label: string }[] = [
   { key: "amenities", label: "Amenities" },
 ];
 
+const PLACE_TABS = [
+  { value: "maps", label: "Maps" },
+  { value: "fields", label: "Fields" },
+  { value: "tips", label: "Tips" },
+  { value: "ratings", label: "Ratings" },
+] as const;
+
+type PlaceTab = (typeof PLACE_TABS)[number]["value"];
+
+function onTab(section: PlaceTab, tab: PlaceTab): boolean {
+  return section === tab;
+}
+
+function one(value: string | string[] | undefined): string | undefined {
+  const raw = Array.isArray(value) ? value[0] : value;
+  const text = raw?.trim();
+  return text || undefined;
+}
+
 export default function PlacesScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const favoriteClubId = useFavorites((state) => state.favoriteClubId);
   const token = useAccount((state) => state.token);
-  const params = useLocalSearchParams<{ club?: string }>();
-  const requested = Array.isArray(params.club) ? params.club[0] : params.club;
+  const params = useLocalSearchParams<{ club?: string; open?: string }>();
+  const requested = one(params.club);
+  const opened = one(params.open);
   const [picked, setPicked] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [section, setSection] = useState<PlaceTab>("maps");
+  const [addingTip, setAddingTip] = useState(false);
+  const [bodyHeight, setBodyHeight] = useState(0);
+  const tipSerial = useRef(0);
   useEffect(() => {
-    if (requested?.trim()) setPicked(requested.trim());
+    if (!requested) return;
+    setPicked(requested);
   }, [requested]);
+  useEffect(() => {
+    if (!opened) return;
+    setSection("maps");
+    setAddingTip(false);
+  }, [opened]);
   const clubId = picked ?? favoriteClubId;
   const query = draft.trim();
   const search = useQuery({
@@ -67,10 +94,18 @@ export default function PlacesScreen() {
     queryFn: () => fetchClubMap(clubId!),
     enabled: Boolean(clubId),
   });
-  const [addingTip, setAddingTip] = useState(false);
-  const tipSerial = useRef(0);
+  const sessionToken = token && token !== "preview" ? token : null;
+  const fields = useMemo(() => locations.data?.fields ?? [], [locations.data]);
+  const fieldDetails = useQueries({
+    queries: fields.map((field) => ({
+      queryKey: ["locations", "detail", field.venue_key, "", "", "", Boolean(token)] as const,
+      queryFn: () => fetchLocationDetail({ venueKey: field.venue_key }, sessionToken),
+      enabled: onTab(section, "fields") && field.upcoming_games > 0,
+      staleTime: 60_000,
+    })),
+  });
   const client = useQueryClient();
-  const mapHeight = Math.max(240, Math.round(useWindowDimensions().height * 0.4));
+  const mapHeight = Math.max(160, bodyHeight - 120);
   const pins: MapPoint[] = (clubMap.data?.fields ?? [])
     .filter((field) => field.latitude != null && field.longitude != null)
     .map((field) => ({
@@ -80,13 +115,31 @@ export default function PlacesScreen() {
       label: field.venue_name,
       kind: "field" as const,
     }));
+  const refresh = (
+    <RefreshControl
+      refreshing={locations.isRefetching}
+      tintColor={colors.navy}
+      onRefresh={() => {
+        void locations.refetch();
+        void clubMap.refetch();
+      }}
+    />
+  );
+
+  function chooseClub(id: string) {
+    setPicked(id);
+    setDraft("");
+    setSection("maps");
+    setAddingTip(false);
+  }
+
+  function openField(field: { venue_key: string; venue_name: string; city: string; state: string }, extra?: { tip?: boolean; draft?: number }) {
+    if (!locations.data) return;
+    router.push(fieldPath(locations.data, field, extra) as Href);
+  }
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: colors.bone }}
-      contentContainerStyle={{ paddingBottom: 32 }}
-      refreshControl={<RefreshControl refreshing={locations.isRefetching} tintColor={colors.navy} onRefresh={() => void locations.refetch()} />}
-    >
+    <View style={{ flex: 1, backgroundColor: colors.bone }}>
       <View style={{ paddingTop: insets.top + 12, paddingHorizontal: 20, gap: 12 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text style={{ color: colors.navy, fontSize: 28, fontWeight: "800", flex: 1 }}>Places</Text>
@@ -102,40 +155,85 @@ export default function PlacesScreen() {
           style={{ minHeight: 44, borderRadius: 12, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 12, color: colors.ink }}
         />
         {query.length >= 2 ? (
-          <View style={{ gap: 4 }}>
-            {search.isPending ? <Text style={{ color: colors.secondary }}>Searching clubs…</Text> : null}
-            {search.isError ? <Text style={{ color: colors.loss, fontWeight: "700" }}>Club search failed.</Text> : null}
-            {!search.isPending && !search.isError && (search.data ?? []).length === 0 ? <Text style={{ color: colors.secondary }}>No clubs match.</Text> : null}
-            {(search.data ?? []).slice(0, 8).map((item) => (
-              <Hit
-                key={String(item.id)}
-                label={item.name}
-                onPress={() => {
-                  setPicked(String(item.id));
-                  setDraft("");
-                }}
-                style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
-              >
-                <Crest uri={item.logo_url} name={item.name} size={28} />
-                <View style={{ flex: 1 }}>
-                  <Text style={{ color: colors.ink, fontWeight: "700" }}>{item.name}</Text>
-                  <Text style={{ color: colors.secondary }}>{item.league}</Text>
-                </View>
-              </Hit>
-            ))}
-          </View>
+          <ScrollView style={{ maxHeight: 200 }} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
+            <View style={{ gap: 4 }}>
+              {search.isPending ? <Text style={{ color: colors.secondary }}>Searching clubs…</Text> : null}
+              {search.isError ? <Text style={{ color: colors.loss, fontWeight: "700" }}>Club search failed.</Text> : null}
+              {!search.isPending && !search.isError && (search.data ?? []).length === 0 ? <Text style={{ color: colors.secondary }}>No clubs match.</Text> : null}
+              {(search.data ?? []).slice(0, 8).map((item) => (
+                <Hit
+                  key={String(item.id)}
+                  label={item.name}
+                  onPress={() => chooseClub(String(item.id))}
+                  style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
+                >
+                  <Crest uri={item.logo_url} name={item.name} size={28} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: colors.ink, fontWeight: "700" }}>{item.name}</Text>
+                    <Text style={{ color: colors.secondary }}>{item.league}</Text>
+                  </View>
+                </Hit>
+              ))}
+            </View>
+          </ScrollView>
         ) : null}
-
-        {!clubId ? <Notice title="Pick a club" body="Search for a club to see its fields. A favorite club opens here next time." /> : null}
-        {clubId && locations.isPending ? <Loading label="Loading fields" /> : null}
-        {locations.isError && !locations.data ? <Notice title="Fields unavailable" body="Could not load this club's fields." action="Try again" onAction={() => void locations.refetch()} /> : null}
         {locations.data ? (
-          <View style={{ gap: 10 }}>
+          <View style={{ gap: 12 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
               <Crest uri={locations.data.logo_url} name={locations.data.club_name} size={36} />
               <Text style={{ color: colors.ink, fontSize: 20, fontWeight: "800", flex: 1 }}>{locations.data.club_name}</Text>
             </View>
-            <ClubRatings scores={locations.data.aggregate} tips={locations.data.tips} />
+            <Segmented value={section} onChange={setSection} idleColor={colors.secondary} options={[...PLACE_TABS]} />
+          </View>
+        ) : null}
+      </View>
+
+      <View style={{ flex: 1 }} onLayout={(event) => setBodyHeight(event.nativeEvent.layout.height)}>
+        {!clubId ? (
+          <View style={{ padding: 20 }}>
+            <Notice title="Pick a club" body="Search for a club to see its fields. A favorite club opens here next time." />
+          </View>
+        ) : null}
+        {clubId && locations.isPending ? <Loading label="Loading fields" /> : null}
+        {locations.isError && !locations.data ? (
+          <View style={{ padding: 20 }}>
+            <Notice title="Fields unavailable" body="Could not load this club's fields." action="Try again" onAction={() => void locations.refetch()} />
+          </View>
+        ) : null}
+        {locations.data && section === "maps" ? (
+          <View style={{ flex: 1, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 12 }}>
+            <FieldMap
+              points={pins}
+              focusId={null}
+              onSelect={(id) => {
+                const field = locations.data?.fields.find((item) => item.venue_key === id);
+                if (!field) return;
+                openField(field);
+              }}
+              height={mapHeight}
+            />
+            <Text style={{ color: colors.secondary, lineHeight: 20, marginTop: 8 }}>Pins are saved lookups, not verified locations. Map data © OpenStreetMap.</Text>
+            {locations.data.fields.length === 0 ? <Text style={{ color: colors.secondary, marginTop: 8 }}>No fields are stored for this club yet.</Text> : null}
+          </View>
+        ) : null}
+        {locations.data && section === "fields" ? (
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 32, gap: 10 }} refreshControl={refresh}>
+            {locations.data.fields.length === 0 ? <Text style={{ color: colors.secondary }}>No fields are stored for this club yet.</Text> : null}
+            {locations.data.fields.map((field, index) => {
+              const next = fieldDetails[index]?.data?.upcoming[0];
+              return (
+                <Card key={field.venue_key}>
+                  <Hit label={field.venue_name} onPress={() => openField(field)}>
+                    <Text style={{ color: colors.navy, fontSize: 18, fontWeight: "800" }}>{field.venue_name}</Text>
+                    {next ? <Text style={{ color: colors.secondary, marginTop: 4 }}>{`Next game · ${nextGameLine(next)}`}</Text> : null}
+                  </Hit>
+                </Card>
+              );
+            })}
+          </ScrollView>
+        ) : null}
+        {locations.data && section === "tips" ? (
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 32, gap: 10 }} refreshControl={refresh}>
             <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
               <GoldButton
                 label="Add a Family Tip"
@@ -158,7 +256,7 @@ export default function PlacesScreen() {
                     onPress={() => {
                       setAddingTip(false);
                       tipSerial.current += 1;
-                      router.push(fieldPath(locations.data!, field, { tip: true, draft: tipSerial.current }) as Href);
+                      openField(field, { tip: true, draft: tipSerial.current });
                     }}
                   >
                     <Text style={{ color: colors.navy, fontWeight: "700" }}>{field.venue_name}</Text>
@@ -166,63 +264,30 @@ export default function PlacesScreen() {
                 ))}
               </View>
             ) : null}
-            <FieldMap
-              points={pins}
-              focusId={null}
-              onSelect={(id) => {
-                const field = locations.data?.fields.find((item) => item.venue_key === id);
-                if (!field || !locations.data) return;
-                router.push(fieldPath(locations.data, field) as Href);
-              }}
-              height={mapHeight}
+            <ClubThings
+              key={String(clubId)}
+              tips={locations.data.tips}
+              onOpenField={(tip) => openField({ venue_key: tip.venue_key, venue_name: tip.venue_name, city: "", state: "" })}
+              onVote={(tip, choice) => voteTip(client, token, clubId, locations.data, tip, choice, router)}
             />
-            <Text style={{ color: colors.secondary, lineHeight: 20 }}>Pins are saved lookups, not verified locations. Map data © OpenStreetMap.</Text>
-            {locations.data.fields.length === 0 ? <Text style={{ color: colors.secondary }}>No fields are stored for this club yet.</Text> : null}
-            {locations.data.fields.map((field) => (
-              <Card key={field.venue_key}>
-                <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-                  <Hit
-                    label={field.venue_name}
-                    onPress={() => router.push(fieldPath(locations.data!, field) as Href)}
-                    style={{ flex: 1 }}
-                  >
-                    <Text style={{ color: colors.navy, fontSize: 18, fontWeight: "800" }}>{field.venue_name}</Text>
-                    <Text style={{ color: colors.secondary, marginTop: 4 }}>{field.city}, {field.state}</Text>
-                    <Text style={{ color: colors.ink, marginTop: 6, fontWeight: "700" }}>
-                      {field.overall == null ? "No ratings yet" : `${scoreText(field.overall)} overall`}
-                      {` · ${countLabel(field.ratings_count, "rating", "ratings")}`}
-                    </Text>
-                    <TipCounts tips={tipCounts(locations.data.tips.filter((tip) => tip.venue_key === field.venue_key))} />
-                    {tipLines(locations.data.tips, field.venue_key).map((line) => (
-                      <Text key={line} style={{ color: colors.ink, marginTop: 4 }} numberOfLines={1}>{line}</Text>
-                    ))}
-                  </Hit>
-                  <Hit
-                    label={`Directions to ${field.venue_name}`}
-                    onPress={() => openMaps({ name: field.venue_name, city: field.city, state: field.state })}
-                  >
-                    <FontAwesome name="map-marker" size={22} color={colors.navy} />
-                  </Hit>
-                </View>
-              </Card>
-            ))}
-            {locations.data.fields.length > 0 ? (
-              <ClubThings
-                key={String(clubId)}
-                tips={locations.data.tips}
-                onOpenField={(tip) => router.push(fieldPath(locations.data!, { venue_key: tip.venue_key, venue_name: tip.venue_name, city: "", state: "" }) as Href)}
-                onVote={(tip, choice) => voteTip(client, token, clubId, locations.data, tip, choice, router)}
-              />
-            ) : null}
-          </View>
+          </ScrollView>
+        ) : null}
+        {locations.data && section === "ratings" ? (
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 32 }} refreshControl={refresh}>
+            <ClubRatings scores={locations.data.aggregate} />
+          </ScrollView>
         ) : null}
       </View>
-    </ScrollView>
+    </View>
   );
 }
 
-function tipLines(tips: ClubLocationTip[], venueKey: string): string[] {
-  return sortTips(tips.filter((tip) => tip.venue_key === venueKey)).slice(0, 2).map((tip) => tip.title);
+function nextGameLine(game: LocationGame): string {
+  const when = formatKickoff(game.starts_at);
+  const whenText = [when.day, when.clock].filter(Boolean).join(" · ");
+  const match = `${game.home_team} vs ${game.away_team}`;
+  const pitch = game.field_name ? ` · ${game.field_name}` : "";
+  return whenText ? `${whenText} · ${match}${pitch}` : `${match}${pitch}`;
 }
 
 function fieldPath(
@@ -271,7 +336,7 @@ async function voteTip(
   }
 }
 
-function ClubRatings({ scores, tips }: { scores: LocationAggregate; tips: ClubLocationTip[] }) {
+function ClubRatings({ scores }: { scores: LocationAggregate }) {
   const line = scores.ratings_count === 0 || scores.overall == null
     ? "No ratings yet"
     : `${scoreText(scores.overall)} overall · ${countLabel(scores.ratings_count, "rating", "ratings")}`;
@@ -294,7 +359,6 @@ function ClubRatings({ scores, tips }: { scores: LocationAggregate; tips: ClubLo
           );
         })}
       </View>
-      <TipCounts tips={tipCounts(tips)} size={18} countSize={22} />
     </View>
   );
 }

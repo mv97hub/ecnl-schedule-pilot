@@ -247,6 +247,8 @@ export function PlaceDetail({
   function closeTip() {
     setTipOpen(false);
     setTipError(null);
+    // Opened from Places → Tips. Closing the form returns to that tab.
+    if (startTip && router.canGoBack()) router.back();
   }
 
   async function saveTip(place: LocationDetail, draft: TipDraft): Promise<string | null> {
@@ -282,6 +284,11 @@ export function PlaceDetail({
         formatted_address: draft.picked?.formatted_address ?? (SEARCHABLE.has(draft.category) && manualAddress ? manualAddress : null),
       });
       setTipOpen(false);
+      void client.invalidateQueries({ queryKey: ["locations", "club"] });
+      if (startTip && router.canGoBack()) {
+        router.back();
+        return null;
+      }
       await detail.refetch();
       return null;
     } catch (error) {

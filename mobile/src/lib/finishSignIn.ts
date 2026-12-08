@@ -52,6 +52,11 @@ export function signInPath(next: string): string {
   return `/sign-in?from=field&next=${encodeURIComponent(next)}`;
 }
 
+/** Club Places screen, Maps selected. A new `open` value selects Maps again even for the same club. */
+export function clubPlacesPath(club: string): string {
+  return `/places?club=${encodeURIComponent(club)}&open=${Date.now()}`;
+}
+
 function go(path: string): void {
   router.replace(path as Href);
 }

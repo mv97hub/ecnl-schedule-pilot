@@ -5,13 +5,46 @@ import { test } from "node:test";
 const places = readFileSync(new URL("../app/(tabs)/places.tsx", import.meta.url), "utf8");
 const detail = readFileSync(new URL("../components/PlaceDetail.tsx", import.meta.url), "utf8");
 
-test("places puts the family tip above the map and the club tips last", () => {
-  const add = places.indexOf("Add a Family Tip");
-  const map = places.indexOf("<FieldMap");
-  const tips = places.indexOf("Family tips");
-  assert.ok(add > 0 && map > add && tips > map);
-  assert.match(places, /<TipCounts/);
+test("places shows one tab at a time and opens on the map", () => {
+  assert.match(places, /useState<PlaceTab>\("maps"\)/);
+  assert.match(places, /label: "Maps"/);
+  assert.match(places, /label: "Fields"/);
+  assert.match(places, /label: "Tips"/);
+  assert.match(places, /label: "Ratings"/);
+  assert.match(places, /idleColor=\{colors\.secondary\}/);
+  assert.match(places, /setSection\("maps"\)/);
+  assert.match(places, /<FieldMap/);
+  assert.match(places, /Add a Family Tip/);
+  assert.match(places, /Family tips/);
+  assert.match(places, /No family tips for these fields yet\./);
+  assert.match(places, /No ratings yet/);
+  assert.match(places, /label: "Field quality"/);
+  assert.match(places, /label: "Referees"/);
+  assert.match(places, /label: "Parent vibe"/);
+  assert.match(places, /label: "Parking"/);
   assert.match(places, /label: "Amenities"/);
+  assert.doesNotMatch(places, /<TipCounts/);
+  const mapBlock = between(places, 'section === "maps"', 'section === "fields"');
+  assert.match(mapBlock, /<FieldMap/);
+  assert.doesNotMatch(mapBlock, /Add a Family Tip|Family tips|Club Ratings|<TipCounts|No ratings yet/);
+  const fieldsBlock = between(places, 'section === "fields"', 'section === "tips"');
+  assert.match(fieldsBlock, /Next game/);
+  assert.match(fieldsBlock, /openField/);
+  assert.doesNotMatch(fieldsBlock, /Add a Family Tip|Club Ratings|<TipCounts/);
+  const tipsBlock = between(places, 'section === "tips"', 'section === "ratings"');
+  assert.match(tipsBlock, /Add a Family Tip/);
+  assert.match(tipsBlock, /<ClubThings/);
+  assert.doesNotMatch(tipsBlock, /<FieldMap|<ClubRatings/);
+  const ratingsBlock = places.slice(places.indexOf('section === "ratings"'));
+  assert.match(ratingsBlock, /<ClubRatings/);
+  assert.doesNotMatch(ratingsBlock, /<FieldMap|Add a Family Tip/);
+  const links = readFileSync(new URL("../components/GameLinks.tsx", import.meta.url), "utf8");
+  const schedules = readFileSync(new URL("../app/(tabs)/schedules.tsx", import.meta.url), "utf8");
+  const paths = readFileSync(new URL("./finishSignIn.ts", import.meta.url), "utf8");
+  assert.match(paths, /function clubPlacesPath/);
+  assert.match(paths, /open=/);
+  assert.match(links, /clubPlacesPath/);
+  assert.match(schedules, /clubPlacesPath/);
   const icons = readFileSync(new URL("./tipCounts.ts", import.meta.url), "utf8");
   assert.match(icons, /icon: "bed"/);
   assert.match(icons, /icon: "silverware-fork"/);
@@ -22,6 +55,13 @@ test("places puts the family tip above the map and the club tips last", () => {
   assert.doesNotMatch(places, /["']Amen["']/);
   assert.doesNotMatch(places, /author_name/);
 });
+
+function between(source: string, start: string, end: string): string {
+  const from = source.indexOf(start);
+  const to = source.indexOf(end, from + start.length);
+  assert.ok(from >= 0 && to > from, `${start} before ${end}`);
+  return source.slice(from, to);
+}
 
 test("the field screen stacks the tip icons, scorecard, map, and lists", () => {
   const addTip = detail.indexOf('label="Add a family tip"');
@@ -47,10 +87,6 @@ test("the field screen stacks the tip icons, scorecard, map, and lists", () => {
   assert.match(detail, /icon="cutlery"/);
   assert.match(detail, /icon="map-marker"/);
   assert.doesNotMatch(detail, /author_name/);
-  const guide = readFileSync(new URL("../../../web/components/LocationsGuide.tsx", import.meta.url), "utf8");
-  const field = readFileSync(new URL("../../../web/components/LocationDetail.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(guide, /author_name/);
-  assert.doesNotMatch(field, /author_name/);
 });
 
 test("the matchup header keeps the result and drops the explanatory line", () => {

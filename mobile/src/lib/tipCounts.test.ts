@@ -47,5 +47,5 @@ test("home tiles keep rating names whole and spread tip icons on one row", () =>
   assert.match(counts, /accessibilityLabel=\{`\$\{item\.count\} \$\{item\.label\}`\}/);
   assert.doesNotMatch(counts, />\{item\.label\}</);
   assert.doesNotMatch(places, /Hotels \$\{|Food \$\{|cutlery|coffee/);
-  assert.equal(places.split("<TipCounts").length - 1, 2);
+  assert.doesNotMatch(places, /<TipCounts/);
 });
