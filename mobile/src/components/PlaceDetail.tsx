@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import FontAwesome from "@expo/vector-icons/FontAwesome";
+import { StatusBar } from "expo-status-bar";
 import { useRouter, type Href } from "expo-router";
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Modal, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
@@ -10,7 +11,7 @@ import { FieldMap } from "@/components/FieldMap";
 import type { MapPoint } from "@/components/fieldMap";
 import { TipCounts } from "@/components/TipCounts";
 import { TipVotes } from "@/components/TipVotes";
-import { Card, Chip, Crest, GoldButton, Hit, Loading, Notice, OutlineButton } from "@/components/ui";
+import { Card, Chip, GoldButton, Hit, Loading, NavyHeader, Notice, OutlineButton, Segmented } from "@/components/ui";
 import { ApiError, acceptTerms, fetchAuthMe, fetchClubLocations, fetchFieldMap, fetchLocationDetail, fetchPlaceSuggestions, flagRecommendation, postRating, postRecommendation, postVote } from "@/lib/api";
 import { formatKickoff } from "@/lib/format";
 import { placePath, signInPath } from "@/lib/finishSignIn";
@@ -38,6 +39,43 @@ const EMPTY: Record<ScoreKey, number> = {
   amenities: 0,
 };
 
+const FIELD_TABS = [
+  { value: "map", label: "Map" },
+  { value: "tips", label: "Tips" },
+  { value: "ratings", label: "Ratings" },
+] as const;
+
+type FieldTab = (typeof FIELD_TABS)[number]["value"];
+
+function openedFieldTab(value: string | undefined): FieldTab {
+  if (value === "tips" || value === "ratings") return value;
+  return "map";
+}
+
+function FieldHeader({ club, logo }: { club?: string; logo?: string | null }) {
+  const router = useRouter();
+  return (
+    <NavyHeader
+      title={club ?? ""}
+      logoName={club || null}
+      logoUri={logo}
+      leading={
+        <Hit
+          label="Back"
+          onPress={() => {
+            if (router.canGoBack()) router.back();
+            else router.replace("/(tabs)/places" as Href);
+          }}
+          style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 4 }}
+        >
+          <FontAwesome name="chevron-left" size={18} color={colors.white} />
+          <Text style={{ color: colors.white, fontSize: 17, fontWeight: "600" }}>Back</Text>
+        </Hit>
+      }
+    />
+  );
+}
+
 export function PlaceDetail({
   venueKey,
   venueName,
@@ -47,6 +85,7 @@ export function PlaceDetail({
   tipDraft,
   clubName,
   logoUrl,
+  initialTab,
 }: {
   venueKey?: string;
   venueName?: string;
@@ -56,6 +95,7 @@ export function PlaceDetail({
   tipDraft?: string;
   clubName?: string;
   logoUrl?: string;
+  initialTab?: string;
 }) {
   const token = useAccount((state) => state.token);
   const signedIn = Boolean(token);
@@ -75,6 +115,7 @@ export function PlaceDetail({
   const [tipError, setTipError] = useState<string | null>(null);
   const [savingTip, setSavingTip] = useState(false);
   const [tipOpen, setTipOpen] = useState(false);
+  const [section, setSection] = useState<FieldTab>(openedFieldTab(initialTab));
   const [draftId, setDraftId] = useState(0);
   const [agreed, setAgreed] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState<boolean | null>(null);
@@ -164,6 +205,11 @@ export function PlaceDetail({
     setDraftId((current) => current + 1);
     setTipOpen(true);
   }, [startTip, signedIn, detail.data, tipDraft]);
+
+  function chooseSection(next: FieldTab) {
+    setSection(next);
+    router.setParams({ tab: next });
+  }
 
   function beginTip(place: LocationDetail) {
     if (!signedIn) {
@@ -325,12 +371,61 @@ export function PlaceDetail({
     }
   }
 
-  if (!venueKey && !(venueName && city && state)) {
-    return <Notice title="Field unavailable" body="That field link is missing a venue." />;
+  const ownsField = ownedClub.data?.fields.some((field) => field.venue_key === (detail.data?.venue_key ?? venueKey)) ?? false;
+  const headerClub = (clubName || (ownsField ? ownedClub.data?.club_name : ""))?.trim() || undefined;
+  const headerLogo = clubName ? logoUrl : ownsField ? ownedClub.data?.logo_url ?? undefined : undefined;
+
+  function openAddRating(place: LocationDetail) {
+    if (!token || token === "preview") {
+      const next = `${placePath({
+        venueKey: place.venue_key,
+        venueName: place.venue_name,
+        city: place.city,
+        state: place.state,
+        clubName: headerClub,
+        logoUrl: headerLogo,
+      })}&tab=ratings`;
+      router.push(signInPath(next) as Href);
+      return;
+    }
+    const params = new URLSearchParams({
+      venue_key: place.venue_key,
+      venue_name: place.venue_name,
+      city: place.city,
+      state: place.state,
+    });
+    if (headerClub) params.set("club_name", headerClub);
+    if (headerLogo) params.set("logo_url", headerLogo);
+    router.push(`/rating?${params.toString()}` as Href);
   }
-  if (detail.isPending) return <Loading label="Loading this field" />;
+
+  if (!venueKey && !(venueName && city && state)) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bone }}>
+        <FieldHeader club={headerClub} logo={headerLogo} />
+        <View style={{ padding: 20 }}>
+          <Notice title="Field unavailable" body="That field link is missing a venue." />
+        </View>
+      </View>
+    );
+  }
+  if (detail.isPending) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bone }}>
+        <FieldHeader club={headerClub} logo={headerLogo} />
+        <Loading label="Loading this field" />
+      </View>
+    );
+  }
   if (detail.isError || !detail.data) {
-    return <Notice title="Field unavailable" body="That complex was not found." action="Try again" onAction={() => void detail.refetch()} />;
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bone }}>
+        <FieldHeader club={headerClub} logo={headerLogo} />
+        <View style={{ padding: 20 }}>
+          <Notice title="Field unavailable" body="That complex was not found." action="Try again" onAction={() => void detail.refetch()} />
+        </View>
+      </View>
+    );
   }
 
   const place = detail.data;
@@ -338,9 +433,6 @@ export function PlaceDetail({
   const stayTips = rankedTips.filter((tip) => tip.category === "HOTEL");
   const eatTips = rankedTips.filter((tip) => tip.category === "RESTAURANT");
   const otherTips = rankedTips.filter((tip) => tip.category !== "HOTEL" && tip.category !== "RESTAURANT");
-  const ownsField = ownedClub.data?.fields.some((field) => field.venue_key === place.venue_key) ?? false;
-  const headerClub = clubName || (ownsField ? ownedClub.data?.club_name : undefined);
-  const headerLogo = clubName ? logoUrl : ownsField ? ownedClub.data?.logo_url ?? undefined : undefined;
   const distances = new Map((fieldMap.data?.tips ?? []).map((tip) => [tip.id, tip.distance_miles]));
   const mapPoints: MapPoint[] = [];
   if (fieldMap.data?.latitude != null && fieldMap.data.longitude != null) {
@@ -377,115 +469,129 @@ export function PlaceDetail({
       />
     ));
 
+  const scrollStyle = { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 32, gap: 12 } as const;
+
   return (
-    <View style={{ gap: 12 }}>
-      {headerClub ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-          <Crest uri={headerLogo} name={headerClub} size={40} />
-          <Text style={{ color: colors.navy, fontSize: 18, fontWeight: "800", flex: 1 }}>{headerClub}</Text>
-        </View>
-      ) : null}
-      <View style={{ gap: 2 }}>
-        <Text style={{ color: colors.navy, fontSize: 26, fontWeight: "800" }}>{place.venue_name}</Text>
-        <Text style={{ color: colors.secondary }}>
-          {place.city}, {place.state}
-          {` · ${countLabel(place.ratings_count, "rating", "ratings")}`}
-        </Text>
-        {fieldMap.data?.formatted_address ? <Text style={{ color: colors.ink }}>{fieldMap.data.formatted_address}</Text> : null}
-      </View>
-      <View style={{ alignItems: "center" }}>
-        <GoldButton label="Add a family tip" onPress={() => beginTip(place)} />
-      </View>
-      <Card style={{ paddingVertical: 12, paddingHorizontal: 16 }}>
-        <TipCounts tips={tipCounts(place.recommendations)} spread size={20} countSize={18} />
-      </Card>
-      <OutlineButton
-        label="Directions"
-        onPress={() => openMaps({ name: place.venue_name, city: place.city, state: place.state })}
-      />
-
-      <Card style={{ paddingVertical: 12, gap: 8 }}>
-        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
-          <Text style={{ color: colors.navy, fontSize: 18, fontWeight: "800" }}>Scorecard</Text>
-          <View style={{ flexDirection: "row", alignItems: "baseline", gap: 4, flexShrink: 1 }}>
-            {place.overall == null ? (
-              <Text style={{ color: colors.secondary, textAlign: "right" }}>No ratings yet</Text>
-            ) : (
-              <>
-                <Text style={{ color: colors.navy, fontSize: 22, fontWeight: "800" }}>{scoreText(place.overall)}</Text>
-                <Text style={{ color: colors.secondary }}>overall</Text>
-              </>
-            )}
-            {place.my_rating?.edited ? <Text style={{ color: colors.secondary }}> · Edited</Text> : null}
-          </View>
-        </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <View style={{ flex: 1 }} />
-          <Text style={{ width: YOU_COLUMN, textAlign: "center", color: colors.secondary, fontSize: 11, fontWeight: "800", letterSpacing: 0.6 }}>YOU</Text>
-          <Text style={{ width: ALL_COLUMN, textAlign: "right", color: colors.secondary, fontSize: 11, fontWeight: "800", letterSpacing: 0.6 }}>ALL</Text>
-        </View>
+    <View style={{ flex: 1, backgroundColor: colors.bone }}>
+      <FieldHeader club={headerClub} logo={headerLogo} />
+      <View style={{ paddingHorizontal: 20, paddingTop: 12, gap: 12 }}>
         <View style={{ gap: 2 }}>
-          {SCORE_ROWS.map(([key, label]) => (
-            <ScoreStripRow
-              key={key}
-              label={label}
-              average={place[key]}
-              value={signedIn ? scores[key] : 0}
-              onChange={(value) => (signedIn ? chooseScore(place, key, value) : askSignIn(place))}
-            />
-          ))}
+          <Text style={{ color: colors.navy, fontSize: 26, fontWeight: "800" }}>{place.venue_name}</Text>
+          <Text style={{ color: colors.secondary }}>
+            {place.city}, {place.state}
+            {` · ${countLabel(place.ratings_count, "rating", "ratings")}`}
+          </Text>
+          {fieldMap.data?.formatted_address ? <Text style={{ color: colors.ink }}>{fieldMap.data.formatted_address}</Text> : null}
         </View>
-        {signedIn ? (
-          <View style={{ gap: 8 }}>
-            {needsTerms ? <TermsAgreement checked={agreed} onChange={setAgreed} /> : null}
-            {ratingError ? <Text style={{ color: colors.ink }}>{ratingError}</Text> : null}
-            {ratingMessage ? <Text style={{ color: colors.navy, fontWeight: "700" }}>{savingRating ? "Saving" : ratingMessage}</Text> : null}
-            {savingRating && !ratingMessage ? <Text style={{ color: colors.secondary }}>Saving</Text> : null}
-            {needsTerms ? (
-              <GoldButton label={savingRating ? "Saving" : "Save rating"} disabled={savingRating || !termsReady || !agreed} onPress={() => void saveRating(place)} />
-            ) : null}
-          </View>
-        ) : null}
-      </Card>
+        <Segmented value={section} onChange={chooseSection} idleColor={colors.secondary} options={[...FIELD_TABS]} />
+      </View>
 
-      {!signedIn ? (
-        <Card style={{ paddingVertical: 12 }}>
-          <Text style={{ color: colors.ink, lineHeight: 20 }}>Sign in to rate this field, add a tip, or vote.</Text>
-          <View style={{ marginTop: 8 }}>
-            <GoldButton label="Sign in" onPress={() => askSignIn(place)} />
+      {section === "map" ? (
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={scrollStyle} contentInsetAdjustmentBehavior="never" keyboardShouldPersistTaps="handled">
+          {mapPoints.length > 0 ? <FieldMap points={mapPoints} focusId={null} onSelect={() => undefined} height={mapHeight} /> : null}
+          {fieldMap.data && fieldMap.data.latitude == null ? <Text style={{ color: colors.secondary }}>No map point for this field yet.</Text> : null}
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+            <MapLegend swatch={colors.navy} label="Field" />
+            <MapLegend icon="bed" label="Stay" />
+            <MapLegend icon="cutlery" label="Restaurants" />
+            <MapLegend icon="map-marker" label="Other saved places" />
           </View>
-        </Card>
+          <Text style={{ color: colors.secondary, lineHeight: 18 }}>Pins are saved lookups, not verified locations. Map data © OpenStreetMap.</Text>
+          <Card style={{ paddingVertical: 12, paddingHorizontal: 16 }}>
+            <TipCounts tips={tipCounts(place.recommendations)} spread size={20} countSize={18} />
+          </Card>
+          <OutlineButton
+            label="Directions"
+            onPress={() => openMaps({ name: place.venue_name, city: place.city, state: place.state })}
+          />
+          <GameList title="Upcoming games" games={place.upcoming} />
+          <GameList title="Recent games" games={place.recent} />
+        </ScrollView>
       ) : null}
 
-      {tipError && !tipOpen ? <Text style={{ color: colors.ink }}>{tipError}</Text> : null}
+      {section === "tips" ? (
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={scrollStyle} contentInsetAdjustmentBehavior="never" keyboardShouldPersistTaps="handled">
+          <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
+            <GoldButton label="Add a family tip" onPress={() => beginTip(place)} />
+          </View>
+          {tipError && !tipOpen ? <Text style={{ color: colors.ink }}>{tipError}</Text> : null}
+          <Text style={{ color: colors.navy, fontSize: 18, fontWeight: "800" }}>Family tips</Text>
+          <View style={{ gap: 8 }}>
+            <Text style={{ color: colors.navy, fontSize: 20, fontWeight: "800" }}>Stay</Text>
+            {stayTips.length === 0 ? <Text style={{ color: colors.secondary }}>No hotels yet.</Text> : tipList(stayTips)}
+          </View>
+          <View style={{ gap: 8 }}>
+            <Text style={{ color: colors.navy, fontSize: 20, fontWeight: "800" }}>Restaurants</Text>
+            {eatTips.length === 0 ? <Text style={{ color: colors.secondary }}>No restaurants yet.</Text> : tipList(eatTips)}
+          </View>
+          <View style={{ gap: 8 }}>
+            <Text style={{ color: colors.navy, fontSize: 20, fontWeight: "800" }}>Tips</Text>
+            {otherTips.length === 0 ? <Text style={{ color: colors.secondary }}>No other tips yet.</Text> : tipList(otherTips)}
+          </View>
+        </ScrollView>
+      ) : null}
 
-      {mapPoints.length > 0 ? <FieldMap points={mapPoints} focusId={null} onSelect={() => undefined} height={mapHeight} /> : null}
-      {fieldMap.data && fieldMap.data.latitude == null ? <Text style={{ color: colors.secondary }}>No map point for this field yet.</Text> : null}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-        <MapLegend swatch={colors.navy} label="Field" />
-        <MapLegend icon="bed" label="Stay" />
-        <MapLegend icon="cutlery" label="Restaurants" />
-        <MapLegend icon="map-marker" label="Other saved places" />
-      </View>
-      <Text style={{ color: colors.secondary, lineHeight: 18 }}>Pins are saved lookups, not verified locations. Map data © OpenStreetMap.</Text>
-
-      <View style={{ gap: 8 }}>
-        <Text style={{ color: colors.navy, fontSize: 20, fontWeight: "800" }}>Stay</Text>
-        {stayTips.length === 0 ? <Text style={{ color: colors.secondary }}>No hotels yet.</Text> : tipList(stayTips)}
-      </View>
-      <View style={{ gap: 8 }}>
-        <Text style={{ color: colors.navy, fontSize: 20, fontWeight: "800" }}>Restaurants</Text>
-        {eatTips.length === 0 ? <Text style={{ color: colors.secondary }}>No restaurants yet.</Text> : tipList(eatTips)}
-      </View>
-      <View style={{ gap: 8 }}>
-        <Text style={{ color: colors.navy, fontSize: 20, fontWeight: "800" }}>Tips</Text>
-        {otherTips.length === 0 ? <Text style={{ color: colors.secondary }}>No other tips yet.</Text> : tipList(otherTips)}
-      </View>
-
-      <GameList title="Upcoming games" games={place.upcoming} />
-      <GameList title="Recent games" games={place.recent} />
+      {section === "ratings" ? (
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={scrollStyle} contentInsetAdjustmentBehavior="never" keyboardShouldPersistTaps="handled">
+          <Card style={{ paddingVertical: 12, gap: 8 }}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+              <Text style={{ color: colors.navy, fontSize: 18, fontWeight: "800" }}>Scorecard</Text>
+              <View style={{ flexDirection: "row", alignItems: "baseline", gap: 4, flexShrink: 1 }}>
+                {place.overall == null ? (
+                  <Text style={{ color: colors.secondary, textAlign: "right" }}>No ratings yet</Text>
+                ) : (
+                  <>
+                    <Text style={{ color: colors.navy, fontSize: 22, fontWeight: "800" }}>{scoreText(place.overall)}</Text>
+                    <Text style={{ color: colors.secondary }}>overall</Text>
+                  </>
+                )}
+                {place.my_rating?.edited ? <Text style={{ color: colors.secondary }}> · Edited</Text> : null}
+              </View>
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <View style={{ flex: 1 }} />
+              <Text style={{ width: YOU_COLUMN, textAlign: "center", color: colors.secondary, fontSize: 11, fontWeight: "800", letterSpacing: 0.6 }}>YOU</Text>
+              <Text style={{ width: ALL_COLUMN, textAlign: "right", color: colors.secondary, fontSize: 11, fontWeight: "800", letterSpacing: 0.6 }}>ALL</Text>
+            </View>
+            <View style={{ gap: 2 }}>
+              {SCORE_ROWS.map(([key, label]) => (
+                <ScoreStripRow
+                  key={key}
+                  label={label}
+                  average={place[key]}
+                  value={signedIn ? scores[key] : 0}
+                  onChange={(value) => (signedIn ? chooseScore(place, key, value) : askSignIn(place))}
+                />
+              ))}
+            </View>
+            {signedIn ? (
+              <View style={{ gap: 8 }}>
+                {needsTerms ? <TermsAgreement checked={agreed} onChange={setAgreed} /> : null}
+                {ratingError ? <Text style={{ color: colors.ink }}>{ratingError}</Text> : null}
+                {ratingMessage ? <Text style={{ color: colors.navy, fontWeight: "700" }}>{savingRating ? "Saving" : ratingMessage}</Text> : null}
+                {savingRating && !ratingMessage ? <Text style={{ color: colors.secondary }}>Saving</Text> : null}
+                {needsTerms ? (
+                  <GoldButton label={savingRating ? "Saving" : "Save rating"} disabled={savingRating || !termsReady || !agreed} onPress={() => void saveRating(place)} />
+                ) : null}
+              </View>
+            ) : null}
+            <View style={{ alignSelf: "stretch", flexDirection: "row", justifyContent: "flex-end" }}>
+              <GoldButton label="Add a rating" onPress={() => openAddRating(place)} />
+            </View>
+          </Card>
+          {!signedIn ? (
+            <Card style={{ paddingVertical: 12 }}>
+              <Text style={{ color: colors.ink, lineHeight: 20 }}>Sign in to rate this field, add a tip, or vote.</Text>
+              <View style={{ marginTop: 8 }}>
+                <GoldButton label="Sign in" onPress={() => askSignIn(place)} />
+              </View>
+            </Card>
+          ) : null}
+        </ScrollView>
+      ) : null}
 
       <Modal visible={tipOpen} animationType="slide" onRequestClose={closeTip}>
+        {tipOpen ? <StatusBar style="dark" /> : null}
         <TipSheet onClose={closeTip}>
           <TipComposer
             key={draftId}

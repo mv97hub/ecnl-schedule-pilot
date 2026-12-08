@@ -46,7 +46,7 @@ function applyPreviewAccount(): void {
 export default function RootLayout() {
   const setHydrated = useFavorites((state) => state.setHydrated);
   const segments = useSegments() as readonly string[];
-  const onNavyHeader = segments[0] === "(tabs)";
+  const onNavyHeader = segments[0] === "(tabs)" || segments[0] === "place";
 
   useEffect(() => {
     void ensureProfileKey();
@@ -84,7 +84,7 @@ export default function RootLayout() {
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="favorites" options={{ presentation: "modal", title: "Preferences" }} />
           <Stack.Screen name="favorites-choice" options={{ title: "Favorites" }} />
-          <Stack.Screen name="place" options={{ title: "Field", headerBackTitle: "Back" }} />
+          <Stack.Screen name="place" options={{ headerShown: false }} />
           <Stack.Screen name="rating" options={{ title: "Add a rating", headerBackTitle: "Back" }} />
           <Stack.Screen name="profile-favorites" options={{ title: "Favorites" }} />
           <Stack.Screen name="home-address" options={{ title: "Home address" }} />
