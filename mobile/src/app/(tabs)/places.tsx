@@ -12,6 +12,7 @@ import { ApiError, CLUB_SEARCH_LIMIT, fetchClubChoices, fetchClubLocations, fetc
 import { placePath, signInPath } from "@/lib/finishSignIn";
 import { formatKickoff } from "@/lib/format";
 import { categoryLabel, countLabel, scoreText, sortTips } from "@/lib/placeCopy";
+import { groupPlaceFields, nextGameForGroup } from "@/lib/placeFields";
 import { useAccount } from "@/store/account";
 import { useFavorites } from "@/store/favorites";
 import { colors } from "@/theme";
@@ -94,6 +95,7 @@ export default function PlacesScreen() {
   });
   const sessionToken = token && token !== "preview" ? token : null;
   const fields = useMemo(() => locations.data?.fields ?? [], [locations.data]);
+  const groupedFields = useMemo(() => groupPlaceFields(fields), [fields]);
   const fieldDetails = useQueries({
     queries: fields.map((field) => ({
       queryKey: ["locations", "detail", field.venue_key, "", "", "", Boolean(token)] as const,
@@ -208,12 +210,15 @@ export default function PlacesScreen() {
         {locations.data && section === "fields" ? (
           <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 32, gap: 10 }} refreshControl={refresh}>
             {locations.data.fields.length === 0 ? <Text style={{ color: colors.secondary }}>No fields are stored for this club yet.</Text> : null}
-            {locations.data.fields.map((field, index) => {
-              const next = fieldDetails[index]?.data?.upcoming[0];
+            {groupedFields.map((group) => {
+              const next = nextGameForGroup(group, (key) => {
+                const index = fields.findIndex((field) => field.venue_key === key);
+                return index < 0 ? undefined : fieldDetails[index]?.data?.upcoming[0];
+              });
               return (
-                <Card key={field.venue_key}>
-                  <Hit label={field.venue_name} onPress={() => openField(field)}>
-                    <Text style={{ color: colors.navy, fontSize: 18, fontWeight: "800" }}>{field.venue_name}</Text>
+                <Card key={group.key}>
+                  <Hit label={group.label} onPress={() => openField(group.field)}>
+                    <Text style={{ color: colors.navy, fontSize: 18, fontWeight: "800" }}>{group.label}</Text>
                     {next ? <Text style={{ color: colors.secondary, marginTop: 4 }}>{`Next game · ${nextGameLine(next)}`}</Text> : null}
                   </Hit>
                 </Card>
