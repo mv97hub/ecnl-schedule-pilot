@@ -308,6 +308,7 @@ export function SignedInHome({ token }: { token: string | null }) {
                                 place={{ venueKey: stop.venueKey, venueName: stop.complex, city: stop.city, state: stop.state }}
                                 teamId={kick.teamId}
                                 opponentId={kick.opponentId}
+                                side={kick.side}
                               />
                             </View>
                           );

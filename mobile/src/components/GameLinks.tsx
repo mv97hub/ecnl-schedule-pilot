@@ -5,7 +5,7 @@ import { Text, View } from "react-native";
 
 import { Hit } from "@/components/ui";
 import { fetchTeams } from "@/lib/api";
-import { placePath } from "@/lib/finishSignIn";
+import { clubPlacesPath, placePath } from "@/lib/finishSignIn";
 import { useSession } from "@/store/session";
 import { colors } from "@/theme";
 
@@ -24,18 +24,33 @@ export function GameLinks({
   place,
   teamId,
   opponentId,
+  side,
 }: {
   place: { venueKey?: string | null; venueName: string; city: string; state: string };
   teamId: number;
   opponentId: number;
+  side: "home" | "away";
 }) {
   const router = useRouter();
   const setMatchup = useSession((state) => state.setMatchup);
   const setViewedClubId = useSession((state) => state.setViewedClubId);
   const [openingClub, setOpeningClub] = useState(false);
+  const [openingPlace, setOpeningPlace] = useState(false);
 
-  function openPlace() {
-    router.push(placePath(place) as Href);
+  async function openPlace() {
+    if (openingPlace) return;
+    setOpeningPlace(true);
+    try {
+      const ownerId = side === "away" ? opponentId : teamId;
+      const key = await clubKeyForTeam(ownerId);
+      if (key) {
+        router.push(clubPlacesPath(key) as Href);
+        return;
+      }
+      router.push(placePath(place) as Href);
+    } finally {
+      setOpeningPlace(false);
+    }
   }
 
   function openMatchup() {
@@ -59,7 +74,7 @@ export function GameLinks({
 
   return (
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-around" }}>
-      <LinkIcon name="map-marker" label="Places" onPress={openPlace} />
+      <LinkIcon name="map-marker" label="Places" onPress={() => void openPlace()} disabled={openingPlace} />
       <LinkIcon name="exchange" label="Match-up" onPress={openMatchup} />
       <LinkIcon name="shield" label="Club" onPress={() => void openClub()} disabled={openingClub} />
     </View>

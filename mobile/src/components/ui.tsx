@@ -98,7 +98,18 @@ export function OutlineButton({ label, onPress }: { label: string; onPress: () =
   );
 }
 
-export function Segmented<T extends string>({ value, options, onChange }: { value: T; options: { value: T; label: string }[]; onChange: (value: T) => void }) {
+export function Segmented<T extends string>({
+  value,
+  options,
+  onChange,
+  idleColor = colors.ink,
+}: {
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (value: T) => void;
+  /** Unselected label color. Defaults to ink, matching Schedules and Tables. */
+  idleColor?: string;
+}) {
   return (
     <View style={{ flexDirection: "row", backgroundColor: colors.white, borderRadius: 12, borderWidth: 1, borderColor: colors.line, padding: 4, gap: 4 }}>
       {options.map((option) => {
@@ -109,9 +120,11 @@ export function Segmented<T extends string>({ value, options, onChange }: { valu
             accessibilityRole="button"
             accessibilityState={{ selected }}
             onPress={() => onChange(option.value)}
-            style={{ flex: 1, minHeight: 40, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: selected ? colors.navy : "transparent" }}
+            style={{ flex: 1, minHeight: 40, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: selected ? colors.navy : colors.white, paddingHorizontal: 2 }}
           >
-            <Text style={{ color: selected ? colors.white : colors.ink, fontWeight: "700" }}>{option.label}</Text>
+            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ color: selected ? colors.white : idleColor, fontWeight: "700", textAlign: "center" }}>
+              {option.label}
+            </Text>
           </Pressable>
         );
       })}

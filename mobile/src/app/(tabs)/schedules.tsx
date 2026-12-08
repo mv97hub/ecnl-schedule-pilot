@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Chip, Crest, GoldButton, Hit, Loading, Notice, OutlineButton, PreferencesButton, ResultBadge, SavedDataNote, Segmented } from "@/components/ui";
 import { fetchSchedule, fetchTeams } from "@/lib/api";
+import { clubPlacesPath } from "@/lib/finishSignIn";
 import { formatKickoff, scheduleChipLabel, teamDisplayLabel } from "@/lib/format";
 import { CONFERENCES, TIERS, ageGroupsFor, leagueQuery, tierLabel, tiersFor, type CompetitionLeague, type LeagueGender } from "@/lib/leagues";
 import { conferenceNames, countdown, kickoffStillAhead, placeLabel, shortConference, teamScoreline, wdlFromSummary } from "@/lib/present";
@@ -88,7 +89,7 @@ export default function SchedulesScreen() {
     if (ownerId == null) return;
     void clubKeyFor(ownerId, team).then((club) => {
       if (!club) return;
-      router.push(`/places?club=${encodeURIComponent(club)}` as Href);
+      router.push(clubPlacesPath(club) as Href);
     });
   }
 
