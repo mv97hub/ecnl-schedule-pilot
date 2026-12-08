@@ -53,6 +53,7 @@ export function NavyHeader({
   logoUri,
   logoName,
   trailing,
+  leading,
   paddingBottom = 18,
   gap = 8,
   children,
@@ -62,6 +63,8 @@ export function NavyHeader({
   logoUri?: string | null;
   logoName?: string | null;
   trailing?: ReactNode;
+  /** Sits in front of the crest. Tab screens leave this empty. */
+  leading?: ReactNode;
   paddingBottom?: number;
   gap?: number;
   children?: ReactNode;
@@ -71,9 +74,10 @@ export function NavyHeader({
   return (
     <View style={{ backgroundColor: colors.navy, paddingTop: insets.top + 16, paddingHorizontal: 20, paddingBottom, gap: children ? gap : 0 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+        {leading}
         {subject ? <Crest uri={logoUri} name={subject} size={52} /> : null}
         <View style={{ flex: 1 }}>
-          <Text style={{ color: colors.white, fontSize: 24, fontWeight: "800" }}>{title}</Text>
+          {title ? <Text style={{ color: colors.white, fontSize: 24, fontWeight: "800" }}>{title}</Text> : null}
           {subtitle ? <Text style={{ color: "rgba(255,255,255,0.8)" }}>{subtitle}</Text> : null}
         </View>
         {trailing ?? <PreferencesButton />}
