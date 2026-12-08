@@ -1,4 +1,4 @@
-import { teamDisplayLabel } from "./format.ts";
+import { teamDisplayLabel } from "./format";
 import type { WeekendGame, WeekendNote, WeekendTeam } from "./types.ts";
 
 function kickoffClock(startsAt: string, timeZone: string): string {
