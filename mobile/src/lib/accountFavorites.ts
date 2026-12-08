@@ -1,4 +1,5 @@
 import { ApiError, putFavorites } from "@/lib/api";
+import { queryClient } from "@/lib/queryClient";
 import { useAccount } from "@/store/account";
 import { useFavorites } from "@/store/favorites";
 
@@ -30,6 +31,10 @@ async function pushNow(): Promise<boolean> {
     if (useAccount.getState().token !== token) return false;
     useAccount.getState().setUser(me);
     useAccount.getState().setFavoritesSyncNote(null);
+    // The weekend request that raced this save is cached under the new favorites.
+    // Mark it stale so Home reads the club and teams that were just saved.
+    void queryClient.invalidateQueries({ queryKey: ["weekend"] });
+    void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
     return true;
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) return false;

@@ -1,4 +1,4 @@
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { useRouter, type Href } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { RefreshControl, ScrollView, Text, useWindowDimensions, View } from "react-native";
@@ -8,12 +8,21 @@ import type { MapPoint } from "@/components/fieldMap";
 import { WindowSlider } from "@/components/WindowSlider";
 import { GameLinks } from "@/components/GameLinks";
 import { Card, Crest, Hit, Loading, NavyHeader, Notice } from "@/components/ui";
-import { fetchSchedule, fetchWeekend } from "@/lib/api";
+import { fetchClub, fetchSchedule, fetchTeams, fetchWeekend } from "@/lib/api";
 import { loadDeviceWeekend } from "@/lib/deviceWeekend";
 import { placePath } from "@/lib/finishSignIn";
 import { teamDisplayLabel } from "@/lib/format";
-import type { WeekendMap } from "@/lib/types";
-import { easternDay, homeEnabledIds, homeFavoriteChips, homeWindowEnd, sliderRangeEnd } from "@/lib/homeScreen";
+import type { Team, WeekendTeam } from "@/lib/types";
+import {
+  easternDay,
+  homeEnabledIds,
+  homeFavoriteChips,
+  homeShowsAddFavorites,
+  homeWindowEnd,
+  rememberedHomeTeams,
+  sliderRangeEnd,
+  visibleHomeClub,
+} from "@/lib/homeScreen";
 import { lastPlayedChips, type RecentChip } from "@/lib/recentGames";
 import {
   buildPins,
@@ -32,7 +41,6 @@ import { colors, resultColor } from "@/theme";
 export function SignedInHome({ token }: { token: string | null }) {
   const router = useRouter();
   const height = useWindowDimensions().height;
-  const queryClient = useQueryClient();
   const teamIds = useFavorites((state) => state.favoriteTeamIds);
   const clubId = useFavorites((state) => state.favoriteClubId);
   const favoritesReady = useFavorites((state) => state.hydrated);
@@ -41,55 +49,67 @@ export function SignedInHome({ token }: { token: string | null }) {
   const bodyY = useRef(0);
   const listY = useRef(0);
   const appliedToken = useRef<string | null | undefined>(undefined);
+  const catalog = useRef<WeekendTeam[]>([]);
   const weekend = useQuery({
-    queryKey: token ? ["weekend", token] : ["weekend", "device", clubId, teamIds],
+    queryKey: token ? ["weekend", "account", token, clubId ?? "", teamIds] : ["weekend", "device", clubId, teamIds],
     queryFn: () => (token ? fetchWeekend(token) : loadDeviceWeekend(clubId, teamIds)),
-    enabled: Boolean(token) || favoritesReady,
+    enabled: favoritesReady,
+  });
+  const savedClub = useQuery({
+    queryKey: ["club", clubId],
+    queryFn: () => fetchClub(clubId!),
+    enabled: favoritesReady && Boolean(clubId),
+  });
+  const knownTeams = useQuery({
+    queryKey: ["teams", "ids", teamIds],
+    queryFn: () => fetchTeams({ ids: teamIds }),
+    enabled: favoritesReady && teamIds.length > 0,
   });
   const payload = weekend.data ?? null;
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [turnedOff, setTurnedOff] = useState<number[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
-  const refreshedFavorites = useRef<string | null>(null);
-
-  const clubWide = favoritesReady && teamIds.length === 0 && Boolean(payload?.club_games);
-  const readyIds = favoritesReady ? teamIds : (payload?.teams ?? []).map((team) => team.id);
-  const chipTeams = homeFavoriteChips(payload?.teams ?? [], readyIds, clubWide);
+  const incomingTeams = [
+    ...(payload?.teams ?? []),
+    ...(knownTeams.data ?? []).flatMap((team) => {
+      const row = asWeekendTeam(team);
+      return row ? [row] : [];
+    }),
+  ];
+  catalog.current = rememberedHomeTeams(catalog.current, incomingTeams);
+  const favoriteIds = favoritesReady ? teamIds : [];
+  const chipTeams = homeFavoriteChips(catalog.current, favoriteIds);
   const enabledTeams = homeEnabledIds(
     chipTeams.map((team) => team.id),
     turnedOff,
   );
-  const showAddFavorites = favoritesReady && teamIds.length === 0 && !payload?.club_games;
-  const showWeekend = Boolean(payload?.has_favorites) && chipTeams.length > 0;
+  const headerClubName = visibleHomeClub(favoritesReady ? clubId : null, savedClub.data ? savedClub.data.id : null, savedClub.data?.name ?? null);
+  const headerLogo = headerClubName ? (savedClub.data?.logo_url ?? null) : null;
+  const showAddFavorites = favoritesReady && homeShowsAddFavorites(teamIds);
+  const showWeekend = Boolean(payload) && chipTeams.length > 0;
 
   useEffect(() => {
     if (!favoritesReady) return;
+    setSelected(null);
     setTurnedOff((current) => {
       if (teamIds.length === 0) return current.length === 0 ? current : [];
       const allowed = new Set(teamIds);
       const next = current.filter((id) => allowed.has(id));
       return next.length === current.length ? current : next;
     });
-  }, [favoritesReady, teamIds]);
-
-  useEffect(() => {
-    if (!favoritesReady || !token) return;
-    const key = `${clubId ?? ""}:${teamIds.join(",")}`;
-    if (refreshedFavorites.current === key) return;
-    refreshedFavorites.current = key;
-    void queryClient.invalidateQueries({ queryKey: ["weekend", token] });
-  }, [favoritesReady, token, clubId, teamIds, queryClient]);
+  }, [favoritesReady, clubId, teamIds]);
 
   useEffect(() => {
     if (!payload) return;
-    if (appliedToken.current === token && start) return;
-    appliedToken.current = token;
+    const key = `${token ?? ""}:${clubId ?? ""}:${teamIds.join(",")}`;
+    if (appliedToken.current === key && start) return;
+    appliedToken.current = key;
     const origin = payload.range_start || payload.window_start;
     setStart(origin);
     setEnd(homeWindowEnd(origin));
     setSelected(null);
-  }, [payload, start, token]);
+  }, [payload, start, token, clubId, teamIds]);
 
   const rangeStart = payload?.range_start || payload?.window_start || "";
   const rangeEnd = payload ? sliderRangeEnd(rangeStart, payload.range_end) : "";
@@ -207,9 +227,9 @@ export function SignedInHome({ token }: { token: string | null }) {
       <View>
         <NavyHeader
           paddingBottom={16}
-          title={homeTitle(payload)}
-          logoName={payload?.club_name}
-          logoUri={payload?.club_logo_url}
+          title={homeTitle(headerClubName, chipTeams[0])}
+          logoName={headerClubName ?? chipTeams[0]?.name ?? null}
+          logoUri={headerLogo}
         />
 
         <View
@@ -218,7 +238,7 @@ export function SignedInHome({ token }: { token: string | null }) {
             bodyY.current = event.nativeEvent.layout.y;
           }}
         >
-          {weekend.isPending ? <Loading label="Loading your next three months." /> : null}
+          {weekend.isPending && !payload && !showAddFavorites ? <Loading label="Loading your next three months." /> : null}
           {weekend.isError && !payload ? (
             <Notice
               title="Schedule unavailable"
@@ -236,7 +256,26 @@ export function SignedInHome({ token }: { token: string | null }) {
               <Text style={{ color: colors.navy, fontWeight: "800" }}>Add favorite teams</Text>
             </Hit>
           ) : null}
-          {payload && !payload.has_favorites ? (
+          {chipTeams.length > 0 ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+              {chipTeams.map((team) => {
+                const on = enabledTeams.includes(team.id);
+                const label = teamFilterLabel(team);
+                return (
+                  <Hit
+                    key={team.id}
+                    label={label}
+                    pressed={on}
+                    onPress={() => toggleTeam(team.id)}
+                    style={{ backgroundColor: on ? colors.navy : colors.white, borderRadius: 999, borderWidth: 1, borderColor: on ? colors.navy : colors.line, paddingHorizontal: 14 }}
+                  >
+                    <Text style={{ color: on ? colors.white : colors.navy, fontWeight: "800" }}>{label}</Text>
+                  </Hit>
+                );
+              })}
+            </ScrollView>
+          ) : null}
+          {payload && !payload.has_favorites && chipTeams.length === 0 ? (
             <Notice
               title="Pick your club and teams"
               body="Add one club and up to four teams under Favorites."
@@ -247,26 +286,6 @@ export function SignedInHome({ token }: { token: string | null }) {
 
           {showWeekend ? (
             <>
-              {recentTeams.length > 0 ? (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-                  {recentTeams.map((team) => {
-                    const on = enabledTeams.includes(team.id);
-                    const label = teamFilterLabel(team);
-                    return (
-                      <Hit
-                        key={team.id}
-                        label={label}
-                        pressed={on}
-                        onPress={() => toggleTeam(team.id)}
-                        style={{ backgroundColor: on ? colors.navy : colors.white, borderRadius: 999, borderWidth: 1, borderColor: on ? colors.navy : colors.line, paddingHorizontal: 14 }}
-                      >
-                        <Text style={{ color: on ? colors.white : colors.navy, fontWeight: "800" }}>{label}</Text>
-                      </Hit>
-                    );
-                  })}
-                </ScrollView>
-              ) : null}
-
               <WindowSlider days={rangeDays} start={windowStart} end={windowEnd} onStart={chooseStart} onEnd={chooseEnd} />
 
               {recentChips.length > 0 ? (
@@ -282,8 +301,8 @@ export function SignedInHome({ token }: { token: string | null }) {
                             venueName: chip.venueName,
                             city: chip.city,
                             state: chip.state,
-                            clubName: payload?.club_name,
-                            logoUrl: payload?.club_logo_url,
+                            clubName: headerClubName,
+                            logoUrl: headerLogo,
                           }) as Href,
                         )
                       }
@@ -362,12 +381,20 @@ export function SignedInHome({ token }: { token: string | null }) {
   );
 }
 
-function homeTitle(payload: WeekendMap | null): string {
-  if (!payload) return "Home";
-  const clubName = payload.club_name?.trim() ?? "";
+function homeTitle(clubName: string | null, lead: WeekendTeam | undefined): string {
   if (clubName) return clubName;
-  const lead = payload.teams.find((team) => team.id === payload.lead_team_id) ?? payload.teams[0];
   return lead ? teamDisplayLabel(lead) : "Home";
+}
+
+function asWeekendTeam(team: Team): WeekendTeam | null {
+  if (team.gender !== "boys" && team.gender !== "girls") return null;
+  return {
+    id: team.id,
+    name: team.name,
+    age_group: team.age_group,
+    gender: team.gender,
+    tier: team.tier ?? "",
+  };
 }
 
 function RecentGameChip({ chip, onOpen }: { chip: RecentChip; onOpen: () => void }) {

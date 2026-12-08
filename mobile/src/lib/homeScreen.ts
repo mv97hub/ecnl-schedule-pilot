@@ -36,8 +36,8 @@ export function homeKind(os: string, token: string | null): "weekend" | "dashboa
 
 /**
  * Home chips follow the device favorite list, in that order.
- * An empty list drops every chip, including teams still sitting on a cached weekend.
- * A club-wide weekend (no saved teams, club games on) keeps that club's squads.
+ * An empty list drops every chip, including squads still sitting on a cached club-wide weekend.
+ * Home passes club games as false so that cache cannot keep the previous club's squads.
  */
 export function homeFavoriteChips<T extends { id: number }>(
   teams: readonly T[],
@@ -56,6 +56,35 @@ export function homeFavoriteChips<T extends { id: number }>(
     chips.push(team);
   }
   return chips;
+}
+
+/**
+ * A club name is shown only when it was loaded for the club saved on the phone.
+ * A cached weekend from another club, or a name that arrived before that club was known, stays off Home.
+ */
+export function visibleHomeClub(
+  savedClubId: string | null | undefined,
+  loadedClubId: string | number | null | undefined,
+  cachedClubName: string | null | undefined,
+): string | null {
+  const saved = (savedClubId ?? "").trim();
+  const loaded = loadedClubId == null ? "" : String(loadedClubId).trim();
+  if (!saved || saved !== loaded) return null;
+  const name = (cachedClubName ?? "").trim();
+  return name || null;
+}
+
+/** An empty favorite list asks for teams, even when a cached weekend still lists club games. */
+export function homeShowsAddFavorites(favoriteTeamIds: readonly number[]): boolean {
+  return favoriteTeamIds.length === 0;
+}
+
+/** Keep team rows already shown so a chip can drop or move before the next weekend response. */
+export function rememberedHomeTeams<T extends { id: number }>(remembered: readonly T[], incoming: readonly T[]): T[] {
+  const byId = new Map<number, T>();
+  for (const team of remembered) byId.set(team.id, team);
+  for (const team of incoming) byId.set(team.id, team);
+  return [...byId.values()];
 }
 
 /** Selected home teams are the chips still turned on. An empty chip list clears the cache. */

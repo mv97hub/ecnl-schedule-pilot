@@ -69,8 +69,8 @@ test("the home header stacks those chips and drops the club record", () => {
   assert.match(home, /<GameLinks/);
   assert.match(home, /<Crest/);
   assert.match(home, /NavyHeader/);
-  assert.match(home, /club_logo_url/);
-  assert.match(home, /club_name/);
+  assert.match(home, /visibleHomeClub/);
+  assert.match(home, /logoUri=\{headerLogo\}/);
   assert.doesNotMatch(home, /assets\/icon\.png/);
   assert.doesNotMatch(home, /Premier Gameday HQ/);
   assert.doesNotMatch(home, /color: colors\.gold/);
