@@ -1,6 +1,6 @@
-import { Stack } from "expo-router";
+import { Stack, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { Modal, ScrollView, Text, TextInput, View } from "react-native";
+import { Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 
 import { Card, GoldButton, Hit, Loading, OutlineButton } from "@/components/ui";
 import { ApiError, deleteHomeAddress, fetchAuthMe, putHomeAddress } from "@/lib/api";
@@ -23,6 +23,7 @@ function formatAddress(address: AccountHomeAddress): string {
 }
 
 export default function HomeAddressScreen() {
+  const router = useRouter();
   const token = useAccount((state) => state.token);
   const [saved, setSaved] = useState<AccountHomeAddress | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
@@ -103,7 +104,16 @@ export default function HomeAddressScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: "Home address" }} />
+      <Stack.Screen
+        options={{
+          title: "Home address",
+          headerRight: () => (
+            <Pressable accessibilityRole="button" accessibilityLabel="Done" onPress={() => router.back()} hitSlop={8} style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 4 }}>
+              <Text style={{ color: colors.navy, fontSize: 17, fontWeight: "700" }}>Done</Text>
+            </Pressable>
+          ),
+        }}
+      />
       <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1, backgroundColor: colors.bone }} contentContainerStyle={{ padding: 20, gap: 12, paddingBottom: 40 }}>
         <Text style={{ color: colors.secondary, lineHeight: 20 }}>The address stays on the account. It is not saved on this phone.</Text>
         {!token ? <Text style={{ color: colors.ink }}>Sign in to save a home address.</Text> : null}

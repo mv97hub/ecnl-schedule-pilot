@@ -1,8 +1,7 @@
-import { useRouter, type Href } from "expo-router";
-import { useEffect, useRef } from "react";
-import { Alert, ScrollView, Text, View } from "react-native";
+import { Stack, useRouter, type Href } from "expo-router";
+import { useEffect, useRef, useState } from "react";
+import { Alert, Modal, Pressable, ScrollView, Text, View } from "react-native";
 
-import { FavoritesEditor } from "@/components/FavoritesEditor";
 import { ReportIssue } from "@/components/ReportIssue";
 import { SignInButtons } from "@/components/SignInButtons";
 import { GoldButton, Hit, LegalLinks, Loading, OutlineButton } from "@/components/ui";
@@ -23,6 +22,7 @@ export default function FavoritesScreen() {
   const user = useAccount((state) => state.user);
   const clearSession = useAccount((state) => state.clearSession);
   const deleting = useRef(false);
+  const [signInOpen, setSignInOpen] = useState(false);
 
   useEffect(() => {
     retryFavoriteSync();
@@ -67,44 +67,63 @@ export default function FavoritesScreen() {
   }
 
   return (
-    <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1, backgroundColor: colors.bone }} contentContainerStyle={{ padding: 20, gap: 16, paddingBottom: 40 }}>
-      {!ready ? <Loading label="Opening preferences" /> : null}
-      {ready && user ? (
-        <View style={{ backgroundColor: colors.white, borderRadius: 16, borderWidth: 1, borderColor: colors.line, padding: 16, gap: 8 }}>
-          <Text style={{ color: colors.navy, fontSize: 22, fontWeight: "800" }}>{user.display_name}</Text>
-          <Text style={{ color: colors.ink }}>{user.email || "No email from the provider"}</Text>
-          <Text style={{ color: colors.secondary }}>{providerLabel(user.providers) || "Signed in"}</Text>
-          <GoldButton label="Sign out" onPress={() => void signOut()} />
+    <>
+      <Stack.Screen
+        options={{
+          title: "Preferences",
+          headerRight: () => (
+            <Pressable accessibilityRole="button" accessibilityLabel="Done" onPress={() => router.back()} hitSlop={8} style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 4 }}>
+              <Text style={{ color: colors.navy, fontSize: 17, fontWeight: "800" }}>Done</Text>
+            </Pressable>
+          ),
+        }}
+      />
+      <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1, backgroundColor: colors.bone }} contentContainerStyle={{ padding: 20, gap: 16, paddingBottom: 40 }}>
+        {!ready ? <Loading label="Opening preferences" /> : null}
+        {ready && token && !user ? (
+          <View style={{ gap: 8 }}>
+            <Text style={{ color: colors.ink, lineHeight: 20 }}>Could not load the account.</Text>
+            <OutlineButton label="Sign out" onPress={() => void signOut()} />
+            <OutlineButton label="Favorite Teams" onPress={() => router.push("/profile-favorites" as Href)} />
+          </View>
+        ) : null}
+        {ready && !token ? (
+          <View style={{ gap: 8 }}>
+            <OutlineButton label="Favorite Teams" onPress={() => router.push("/profile-favorites" as Href)} />
+            <GoldButton label="Sign in" onPress={() => setSignInOpen(true)} />
+          </View>
+        ) : null}
+        {ready && user ? (
+          <View style={{ gap: 8 }}>
+            <MenuRow label="Favorite Teams" onPress={() => router.push("/profile-favorites" as Href)} />
+            <MenuRow label="Home address" onPress={() => router.push("/home-address" as Href)} />
+            <View style={{ backgroundColor: colors.white, borderRadius: 16, borderWidth: 1, borderColor: colors.line, padding: 16, gap: 8 }}>
+              <Text style={{ color: colors.navy, fontSize: 22, fontWeight: "800" }}>{user.display_name}</Text>
+              <Text style={{ color: colors.ink }}>{user.email || "No email from the provider"}</Text>
+              <Text style={{ color: colors.secondary }}>{providerLabel(user.providers) || "Signed in"}</Text>
+              <GoldButton label="Sign out" onPress={() => void signOut()} />
+            </View>
+            <MenuRow label="Delete account" onPress={confirmDelete} danger />
+          </View>
+        ) : null}
+        <View>
+          <Text style={{ color: colors.secondary, fontSize: 12, lineHeight: 16 }}>
+            Independent platform built for youth soccer families. Not affiliated with, endorsed by, or sponsored by the Elite Clubs National League (ECNL), Athlete One, Total Global Sports, or any member clubs.
+          </Text>
+          <LegalLinks />
         </View>
-      ) : null}
-      {ready && token && !user ? (
-        <View style={{ gap: 8 }}>
-          <Text style={{ color: colors.ink, lineHeight: 20 }}>Could not load the account.</Text>
-          <OutlineButton label="Sign out" onPress={() => void signOut()} />
-        </View>
-      ) : null}
-      {ready && !token ? (
-        <View style={{ gap: 8 }}>
-          <SignInButtons from="profile" next={null} />
-          <Text style={{ color: colors.secondary, lineHeight: 20 }}>Ratings and tips need an account.</Text>
-        </View>
-      ) : null}
-      {ready && user ? (
-        <View style={{ gap: 8 }}>
-          <MenuRow label="Favorites" onPress={() => router.push("/profile-favorites" as Href)} />
-          <MenuRow label="Home address" onPress={() => router.push("/home-address" as Href)} />
-          <MenuRow label="Delete account" onPress={confirmDelete} danger />
-        </View>
-      ) : null}
-      {ready && !user ? <FavoritesEditor onDone={() => router.back()} doneLabel="Done" /> : null}
-      <View>
-        <Text style={{ color: colors.secondary, fontSize: 12, lineHeight: 16 }}>
-          Independent platform built for youth soccer families. Not affiliated with, endorsed by, or sponsored by the Elite Clubs National League (ECNL), Athlete One, Total Global Sports, or any member clubs.
-        </Text>
-        <LegalLinks />
-      </View>
-      <ReportIssue />
-    </ScrollView>
+        <ReportIssue />
+      </ScrollView>
+      <Modal visible={signInOpen} transparent animationType="fade" onRequestClose={() => setSignInOpen(false)}>
+        <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1, backgroundColor: "rgba(20,40,75,0.45)" }} contentContainerStyle={{ flexGrow: 1, justifyContent: "center", padding: 20 }}>
+          <View style={{ backgroundColor: colors.white, borderRadius: 16, borderWidth: 1, borderColor: colors.line, padding: 16, gap: 12 }}>
+            <Text style={{ color: colors.navy, fontSize: 22, fontWeight: "800" }}>Sign in</Text>
+            <SignInButtons from="profile" next={null} />
+            <OutlineButton label="Skip" onPress={() => setSignInOpen(false)} />
+          </View>
+        </ScrollView>
+      </Modal>
+    </>
   );
 }
 
