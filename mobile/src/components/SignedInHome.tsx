@@ -1,4 +1,4 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, type Href } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { RefreshControl, ScrollView, Text, useWindowDimensions, View } from "react-native";
@@ -13,7 +13,7 @@ import { loadDeviceWeekend } from "@/lib/deviceWeekend";
 import { placePath } from "@/lib/finishSignIn";
 import { teamDisplayLabel } from "@/lib/format";
 import type { WeekendMap } from "@/lib/types";
-import { easternDay, homeWindowEnd, sliderRangeEnd } from "@/lib/homeScreen";
+import { easternDay, homeEnabledIds, homeFavoriteChips, homeWindowEnd, sliderRangeEnd } from "@/lib/homeScreen";
 import { lastPlayedChips, type RecentChip } from "@/lib/recentGames";
 import {
   buildPins,
@@ -32,8 +32,10 @@ import { colors, resultColor } from "@/theme";
 export function SignedInHome({ token }: { token: string | null }) {
   const router = useRouter();
   const height = useWindowDimensions().height;
+  const queryClient = useQueryClient();
   const teamIds = useFavorites((state) => state.favoriteTeamIds);
   const clubId = useFavorites((state) => state.favoriteClubId);
+  const favoritesReady = useFavorites((state) => state.hydrated);
   const scrollRef = useRef<{ scrollTo: (options: { y: number; animated?: boolean }) => void } | null>(null);
   const rowY = useRef<Record<string, number>>({});
   const bodyY = useRef(0);
@@ -42,12 +44,42 @@ export function SignedInHome({ token }: { token: string | null }) {
   const weekend = useQuery({
     queryKey: token ? ["weekend", token] : ["weekend", "device", clubId, teamIds],
     queryFn: () => (token ? fetchWeekend(token) : loadDeviceWeekend(clubId, teamIds)),
+    enabled: Boolean(token) || favoritesReady,
   });
   const payload = weekend.data ?? null;
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
-  const [enabledTeams, setEnabledTeams] = useState<number[]>([]);
+  const [turnedOff, setTurnedOff] = useState<number[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
+  const refreshedFavorites = useRef<string | null>(null);
+
+  const clubWide = favoritesReady && teamIds.length === 0 && Boolean(payload?.club_games);
+  const readyIds = favoritesReady ? teamIds : (payload?.teams ?? []).map((team) => team.id);
+  const chipTeams = homeFavoriteChips(payload?.teams ?? [], readyIds, clubWide);
+  const enabledTeams = homeEnabledIds(
+    chipTeams.map((team) => team.id),
+    turnedOff,
+  );
+  const showAddFavorites = favoritesReady && teamIds.length === 0 && !payload?.club_games;
+  const showWeekend = Boolean(payload?.has_favorites) && chipTeams.length > 0;
+
+  useEffect(() => {
+    if (!favoritesReady) return;
+    setTurnedOff((current) => {
+      if (teamIds.length === 0) return current.length === 0 ? current : [];
+      const allowed = new Set(teamIds);
+      const next = current.filter((id) => allowed.has(id));
+      return next.length === current.length ? current : next;
+    });
+  }, [favoritesReady, teamIds]);
+
+  useEffect(() => {
+    if (!favoritesReady || !token) return;
+    const key = `${clubId ?? ""}:${teamIds.join(",")}`;
+    if (refreshedFavorites.current === key) return;
+    refreshedFavorites.current = key;
+    void queryClient.invalidateQueries({ queryKey: ["weekend", token] });
+  }, [favoritesReady, token, clubId, teamIds, queryClient]);
 
   useEffect(() => {
     if (!payload) return;
@@ -56,7 +88,6 @@ export function SignedInHome({ token }: { token: string | null }) {
     const origin = payload.range_start || payload.window_start;
     setStart(origin);
     setEnd(homeWindowEnd(origin));
-    setEnabledTeams(payload.teams.map((team) => team.id));
     setSelected(null);
   }, [payload, start, token]);
 
@@ -75,7 +106,7 @@ export function SignedInHome({ token }: { token: string | null }) {
   const focusId = selected
     ? (pins.find((pin) => pin.id === selected)?.id ?? pins.find((pin) => numbers.get(selected) === pin.number)?.id ?? null)
     : null;
-  const recentTeams = payload?.teams ?? [];
+  const recentTeams = chipTeams;
   const scheduleQueries = useQueries({
     queries: recentTeams.map((team) => ({
       queryKey: ["schedule", "recent", team.id],
@@ -138,7 +169,11 @@ export function SignedInHome({ token }: { token: string | null }) {
   }
 
   function toggleTeam(id: number) {
-    setEnabledTeams((current) => toggleTeamSelection(current, id));
+    const ids = chipTeams.map((team) => team.id);
+    setTurnedOff(() => {
+      const next = toggleTeamSelection(enabledTeams, id);
+      return ids.filter((item) => !next.includes(item));
+    });
     setSelected(null);
   }
 
@@ -192,6 +227,15 @@ export function SignedInHome({ token }: { token: string | null }) {
               onAction={() => void weekend.refetch()}
             />
           ) : null}
+          {showAddFavorites ? (
+            <Hit
+              label="Add favorite teams"
+              onPress={() => router.push("/profile-favorites" as Href)}
+              style={{ alignSelf: "flex-start", backgroundColor: colors.white, borderRadius: 999, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 14 }}
+            >
+              <Text style={{ color: colors.navy, fontWeight: "800" }}>Add favorite teams</Text>
+            </Hit>
+          ) : null}
           {payload && !payload.has_favorites ? (
             <Notice
               title="Pick your club and teams"
@@ -201,7 +245,7 @@ export function SignedInHome({ token }: { token: string | null }) {
             />
           ) : null}
 
-          {payload?.has_favorites ? (
+          {showWeekend ? (
             <>
               {recentTeams.length > 0 ? (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>

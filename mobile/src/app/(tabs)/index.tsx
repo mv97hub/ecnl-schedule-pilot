@@ -8,7 +8,7 @@ import { VenueLine } from "@/components/VenueLine";
 import { GameLinks } from "@/components/GameLinks";
 import { Card, Crest, Hit, Loading, NavyHeader, Notice, ResultBadge, SavedDataNote } from "@/components/ui";
 import { fetchDashboard } from "@/lib/api";
-import { homeKind } from "@/lib/homeScreen";
+import { homeFavoriteChips, homeKind } from "@/lib/homeScreen";
 import { formatKickoff } from "@/lib/format";
 import { teamDisplayLabel } from "@/lib/format";
 import { countdown, ppg, teamScoreline, wdl } from "@/lib/present";
@@ -36,16 +36,20 @@ function UnsignedHome() {
   const width = useWindowDimensions().width;
   const teamIds = useFavorites((state) => state.favoriteTeamIds);
   const clubId = useFavorites((state) => state.favoriteClubId);
+  const favoritesReady = useFavorites((state) => state.hydrated);
   const [now, setNow] = useState(Date.now());
   const dashboard = useQuery({
     queryKey: ["dashboard", teamIds, clubId],
     queryFn: () => fetchDashboard(teamIds, clubId),
+    enabled: favoritesReady,
   });
 
   const club = dashboard.data?.club ?? null;
   const teams = dashboard.data?.teams ?? [];
+  const savedTeams = favoritesReady ? homeFavoriteChips(teams, teamIds) : teams;
+  const showAddFavorites = favoritesReady && teamIds.length === 0;
   const noFavorites = teamIds.length === 0 && !clubId;
-  const lead = teams[0];
+  const lead = savedTeams[0];
   const cardWidth = Math.min(width - 72, 420);
   const last = (club?.past_10_days ?? []).reduce(
     (sum, card) => ({ wins: sum.wins + card.wins, draws: sum.draws + card.draws, losses: sum.losses + card.losses }),
@@ -81,9 +85,17 @@ function UnsignedHome() {
         logoName={club?.name ?? (lead ? lead.name : null)}
         logoUri={club?.logo_url ?? lead?.logo_url}
       >
-        {club && teams.length > 0 ? (
+        {showAddFavorites ? (
+          <Hit
+            label="Add favorite teams"
+            onPress={() => router.push("/profile-favorites")}
+            style={{ alignSelf: "flex-start", backgroundColor: colors.gold, borderRadius: 14, paddingHorizontal: 10 }}
+          >
+            <Text style={{ color: colors.navy, fontWeight: "800" }}>Add favorite teams</Text>
+          </Hit>
+        ) : club && savedTeams.length > 0 ? (
           <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-            {teams.slice(0, 4).map((team) => (
+            {savedTeams.slice(0, 4).map((team) => (
               <View key={team.id} style={{ backgroundColor: colors.gold, borderRadius: 14, paddingHorizontal: 10, minHeight: 28, justifyContent: "center" }}>
                 <Text style={{ color: colors.navy, fontWeight: "800" }}>{teamDisplayLabel(team)}</Text>
               </View>
@@ -102,12 +114,12 @@ function UnsignedHome() {
           <Notice title="Pick your club and teams" body="Add up to 4 teams and 1 club. They stay on this phone." action="Choose favorites" onAction={() => router.push("/favorites")} />
         ) : null}
 
-        {teams.length > 0 ? (
+        {savedTeams.length > 0 ? (
           <View style={{ gap: 10 }}>
             <Text style={{ color: colors.ink, fontSize: 20, fontWeight: "800" }}>My Teams</Text>
             <FlatList
               horizontal
-              data={teams}
+              data={savedTeams}
               keyExtractor={(item) => String(item.id)}
               snapToInterval={cardWidth + 12}
               decelerationRate="fast"

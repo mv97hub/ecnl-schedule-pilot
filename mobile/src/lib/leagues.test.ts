@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ageGroupsFor, clubsQuery, divisionChipLabel, leagueOfTier, leagueQuery, predictedQuery, standingsQuery, tableLeagueLabel, teamsQuery, tierLabel, tiersFor } from "./leagues.ts";
+import { ageGroupsFor, clubsQuery, divisionChipLabel, favoriteSlotLabel, leagueOfTier, leagueQuery, predictedQuery, standingsQuery, tableLeagueLabel, teamsQuery, tierLabel, tiersFor } from "./leagues.ts";
 
 test("league comes from tier and ECNL stays the default", () => {
   assert.equal(leagueOfTier("MLS-NEXT"), "MLS NEXT");
@@ -23,6 +23,19 @@ test("MLS ages have no birth year and ECNL ages keep theirs", () => {
     ["U13", "U14", "U15", "U16", "U17", "U19"],
   );
   assert.equal(ageGroupsFor("girls")[0]?.label, "U13 / G2013");
+});
+
+test("a saved favorite label includes the club and the league name", () => {
+  const sporting = { name: "Sporting SA JAX", age_group: "U13", gender: "boys" as const };
+  assert.equal(favoriteSlotLabel({ ...sporting, tier: "MLS-NEXT" }), "B U13 Sporting SA JAX · MLS Next");
+  assert.equal(favoriteSlotLabel({ ...sporting, age_group: "U18/19", tier: "ECNL" }), "B U18/19 Sporting SA JAX · ECNL");
+  assert.equal(favoriteSlotLabel({ ...sporting, age_group: "U14", gender: "girls", tier: "ECNL" }), "G U14 Sporting SA JAX · ECNL");
+  assert.equal(favoriteSlotLabel({ ...sporting, age_group: "U17", tier: "ECNL-RL" }), "B U17 Sporting SA JAX · ECNL RL");
+  assert.equal(
+    favoriteSlotLabel({ name: "Jacksonville FC", age_group: "U13", gender: "boys", tier: "MLS-NEXT-2" }),
+    "B U13 Jacksonville FC · Academy",
+  );
+  assert.doesNotMatch(favoriteSlotLabel({ ...sporting, tier: "MLS-NEXT" }), /\bLeague\b/);
 });
 
 test("division chips name the four leagues and keep age and conference", () => {

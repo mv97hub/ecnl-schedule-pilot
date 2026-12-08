@@ -5,15 +5,15 @@ import { useQuery } from "@tanstack/react-query";
 import { Chip, Crest, GoldButton, Hit, OutlineButton } from "@/components/ui";
 import { useAccount } from "@/store/account";
 import { CLUB_SEARCH_LIMIT, fetchClub, fetchClubChoices, fetchTeams, requestErrorText } from "@/lib/api";
-import { tierLabel } from "@/lib/leagues";
+import { favoriteSlotLabel, tableLeagueLabel } from "@/lib/leagues";
 import { MAX_FAVORITE_TEAMS, useFavorites } from "@/store/favorites";
 import { colors } from "@/theme";
 
-/** Same short line as the club squad buttons, for example "B U14 · ECNL-RL". */
+/** Club squad button. Sex, age, and the league name, for example "B U14 · ECNL RL". */
 function squadButtonLabel(squad: { gender?: "boys" | "girls"; age_group: string; tier?: string | null }): string {
   const mark = squad.gender === "girls" ? "G" : squad.gender === "boys" ? "B" : "";
   const age = squad.age_group.trim();
-  const level = tierLabel(squad.tier);
+  const level = tableLeagueLabel(squad.tier);
   const who = [mark, age].filter(Boolean).join(" ");
   return who ? `${who} · ${level}` : level;
 }
@@ -92,7 +92,7 @@ export function FavoritesEditor({
         const team = byId.get(id);
         return (
           <View key={id} style={{ backgroundColor: colors.white, borderRadius: 14, borderWidth: 1, borderColor: colors.line, padding: 12, gap: 8 }}>
-            <Text style={{ color: colors.ink, fontWeight: "800" }}>{team ? squadButtonLabel(team) : `Team ${id}`}</Text>
+            <Text style={{ color: colors.ink, fontWeight: "800" }}>{team ? favoriteSlotLabel(team) : `Team ${id}`}</Text>
             <Text style={{ color: colors.secondary }}>{index === 0 ? "Default" : `Slot ${index + 1}`}</Text>
             <View style={{ flexDirection: "row", gap: 8 }}>
               <View style={{ flex: 1 }}>

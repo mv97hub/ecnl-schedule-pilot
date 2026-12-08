@@ -34,6 +34,38 @@ export function homeKind(os: string, token: string | null): "weekend" | "dashboa
   return os === "android" ? "weekend" : "dashboard";
 }
 
+/**
+ * Home chips follow the device favorite list, in that order.
+ * An empty list drops every chip, including teams still sitting on a cached weekend.
+ * A club-wide weekend (no saved teams, club games on) keeps that club's squads.
+ */
+export function homeFavoriteChips<T extends { id: number }>(
+  teams: readonly T[],
+  favoriteIds: readonly number[],
+  clubGames = false,
+): T[] {
+  if (favoriteIds.length === 0) return clubGames ? [...teams] : [];
+  const byId = new Map(teams.map((team) => [team.id, team]));
+  const chips: T[] = [];
+  const seen = new Set<number>();
+  for (const id of favoriteIds) {
+    if (seen.has(id)) continue;
+    const team = byId.get(id);
+    if (!team) continue;
+    seen.add(id);
+    chips.push(team);
+  }
+  return chips;
+}
+
+/** Selected home teams are the chips still turned on. An empty chip list clears the cache. */
+export function homeEnabledIds(chipIds: readonly number[], turnedOff: readonly number[]): number[] {
+  if (chipIds.length === 0) return [];
+  const off = new Set(turnedOff);
+  const enabled = chipIds.filter((id) => !off.has(id));
+  return enabled.length > 0 ? enabled : [...chipIds];
+}
+
 export function easternDay(instant: Date): string {
   if (Number.isNaN(instant.getTime())) return "";
   const parts = new Intl.DateTimeFormat("en-US", {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { assembleDeviceWeekend, easternDay, homeKind, homeWindowEnd, sliderRangeEnd } from "./homeScreen.ts";
+import { assembleDeviceWeekend, easternDay, homeEnabledIds, homeFavoriteChips, homeKind, homeWindowEnd, sliderRangeEnd } from "./homeScreen.ts";
 import type { WeekendTeam } from "./types.ts";
 
 const boys: WeekendTeam = { id: 1, name: "Surf", age_group: "U15", gender: "boys", tier: "ECNL" };
@@ -196,6 +196,33 @@ test("the home slider defaults to three months and still reaches a later game", 
   assert.match(home, /<GameLinks/);
   assert.match(summary, /<TipCounts/);
   assert.doesNotMatch(summary, /No Family Tips Yet/);
+});
+
+test("empty favorites clear the home chips and the add button is available", () => {
+  const jacksonville = { id: 11, name: "Jacksonville FC" };
+  const sporting = { id: 17, name: "Sporting SA JAX" };
+  assert.deepEqual(homeFavoriteChips([jacksonville, sporting], []), []);
+  assert.deepEqual(homeEnabledIds([], [11, 17]), []);
+  assert.deepEqual(
+    homeFavoriteChips([jacksonville, sporting], [17, 11]).map((team) => team.id),
+    [17, 11],
+  );
+  assert.deepEqual(homeFavoriteChips([jacksonville, sporting], [], true).map((team) => team.id), [11, 17]);
+  const home = readFileSync(new URL("../components/SignedInHome.tsx", import.meta.url), "utf8");
+  const index = readFileSync(new URL("../app/(tabs)/index.tsx", import.meta.url), "utf8");
+  const editor = readFileSync(new URL("../components/FavoritesEditor.tsx", import.meta.url), "utf8");
+  assert.match(home, /homeFavoriteChips/);
+  assert.match(home, /Add favorite teams/);
+  assert.match(home, /router\.push\("\/profile-favorites"/);
+  assert.match(index, /homeFavoriteChips/);
+  assert.match(index, /Add favorite teams/);
+  assert.match(index, /router\.push\("\/profile-favorites"\)/);
+  assert.match(editor, /favoriteSlotLabel\(team\)/);
+  assert.match(editor, /Slot 1 is the default team on Schedules, Tables, and Matchup\./);
+  assert.match(editor, /Move up/);
+  assert.match(editor, /Move down/);
+  assert.match(editor, /label="Remove"/);
+  assert.match(editor, /index === 0 \? "Default" : `Slot \$\{index \+ 1\}`/);
 });
 
 test("home teams scroll in one row and the season slider sits under them", () => {
