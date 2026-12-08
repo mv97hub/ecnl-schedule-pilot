@@ -2,6 +2,7 @@ import { ImageResponse } from "next/og";
 import { NextRequest } from "next/server";
 import type { ReactElement, ReactNode } from "react";
 
+import { teamDisplayLabel } from "@/lib/format";
 import { leagueBadge, upcomingDirectMatch, upcomingLabel } from "@/lib/formatShareText";
 import type { HeadToHeadReport, Rollup, ScoutingAdvantage, ScoutingReport, TeamTape } from "@/lib/types";
 
@@ -115,12 +116,12 @@ function pointsPerGame(team: TeamTape): string {
   return (team.official_ppg ?? team.overall_record.ppg).toFixed(2);
 }
 
-function teamColumn(team: TeamTape, src: string | null) {
+function teamColumn(team: TeamTape, src: string | null, gender: "boys" | "girls") {
   const record = `${team.overall_record.w}-${team.overall_record.l}-${team.overall_record.d}`;
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", width: 360 }}>
       {crest(team.name, src)}
-      <div style={{ display: "flex", width: 340, marginTop: 14, justifyContent: "center", textAlign: "center", fontSize: 28, fontWeight: 800, lineHeight: 1.15 }}>{team.name}</div>
+      <div style={{ display: "flex", width: 340, marginTop: 14, justifyContent: "center", textAlign: "center", fontSize: 28, fontWeight: 800, lineHeight: 1.15 }}>{teamDisplayLabel({ name: team.name, age_group: team.age_group, gender, tier: team.tier })}</div>
       <div style={{ display: "flex", marginTop: 12, backgroundColor: GOLD, color: NAVY, fontSize: 20, fontWeight: 800, padding: "6px 12px", borderRadius: 12 }}>
         {team.conference_rank != null ? `#${team.conference_rank}` : "—"}
       </div>
@@ -201,7 +202,7 @@ function opponentFigure(name: string, row: Rollup, align: "flex-start" | "flex-e
   );
 }
 
-function matchupCard(data: HeadToHeadReport, crestA: string | null, crestB: string | null) {
+function matchupCard(data: HeadToHeadReport, crestA: string | null, crestB: string | null, gender: "boys" | "girls") {
   const left = data.team_a_stats;
   const right = data.team_b_stats;
   const shared = data.common_opponents_rollup;
@@ -212,11 +213,11 @@ function matchupCard(data: HeadToHeadReport, crestA: string | null, crestB: stri
       <div style={{ display: "flex", flexDirection: "column", flexGrow: 1, width: 1000 }}>
         <div style={{ display: "flex", width: 1000, fontSize: 16, fontWeight: 800, letterSpacing: 1.1, lineHeight: 1.3 }}>{leagueBadge(data)}</div>
         <div style={{ display: "flex", width: 1000, marginTop: 28, justifyContent: "space-between", alignItems: "center" }}>
-          {teamColumn(left, crestA)}
+          {teamColumn(left, crestA, gender)}
           {edgeMeter(report.edge_meter, report.favored_team)}
-          {teamColumn(right, crestB)}
+          {teamColumn(right, crestB, gender)}
         </div>
-        <div style={{ display: "flex", width: 1000, marginTop: 28, justifyContent: "center", textAlign: "center", fontSize: 36, fontWeight: 800, lineHeight: 1.2 }}>{verdictLine(report, left.name, right.name)}</div>
+        <div style={{ display: "flex", width: 1000, marginTop: 28, justifyContent: "center", textAlign: "center", fontSize: 36, fontWeight: 800, lineHeight: 1.2 }}>{verdictLine(report, teamDisplayLabel({ name: left.name, age_group: left.age_group, gender, tier: left.tier }), teamDisplayLabel({ name: right.name, age_group: right.age_group, gender, tier: right.tier }))}</div>
         {upcoming ? (
           <div style={{ display: "flex", width: 1000, marginTop: 12, justifyContent: "center", textAlign: "center", fontSize: 22, fontWeight: 700, lineHeight: 1.3 }}>{upcomingLabel(upcoming)}</div>
         ) : null}
@@ -224,8 +225,8 @@ function matchupCard(data: HeadToHeadReport, crestA: string | null, crestB: stri
         <div style={{ display: "flex", flexDirection: "column", width: 1000, padding: "22px 24px 26px", borderRadius: 28, backgroundColor: WHITE, border: "2px solid #E4E0D4", borderTop: "6px solid #F2B705" }}>
           <div style={{ display: "flex", fontSize: 16, fontWeight: 800, letterSpacing: 1.4 }}>COMMON OPPONENTS</div>
           <div style={{ display: "flex", width: 948, marginTop: 16, justifyContent: "space-between" }}>
-            {opponentFigure(left.name, shared.team_a_vs_common, "flex-start")}
-            {opponentFigure(right.name, shared.team_b_vs_common, "flex-end")}
+            {opponentFigure(teamDisplayLabel({ name: left.name, age_group: left.age_group, gender, tier: left.tier }), shared.team_a_vs_common, "flex-start")}
+            {opponentFigure(teamDisplayLabel({ name: right.name, age_group: right.age_group, gender, tier: right.tier }), shared.team_b_vs_common, "flex-end")}
           </div>
         </div>
         <div style={{ display: "flex", flexGrow: 1, minHeight: 24 }} />
@@ -274,12 +275,13 @@ export async function GET(request: NextRequest) {
     if (!response.ok) return fallbackCard(mark);
     const data = (await response.json()) as HeadToHeadReport;
     if (!data.team_a_stats?.name || !data.team_b_stats?.name || !data.scouting_report) return fallbackCard(mark);
+    const gender = request.nextUrl.searchParams.get("gender") === "girls" ? "girls" : "boys";
     const [crestA, crestB] = await Promise.all([loadCrest(data.team_a_stats.logo_url), loadCrest(data.team_b_stats.logo_url)]);
     try {
-      return matchupCard(data, crestA, crestB);
+      return matchupCard(data, crestA, crestB, gender);
     } catch (error) {
       rethrowNext(error);
-      return matchupCard(data, null, null);
+      return matchupCard(data, null, null, gender);
     }
   } catch (error) {
     rethrowNext(error);

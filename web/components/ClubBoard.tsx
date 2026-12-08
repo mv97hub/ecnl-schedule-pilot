@@ -9,7 +9,7 @@ import { ClubMark } from "@/components/ClubMark";
 import { KindBadge, kindWord } from "@/components/KindBadge";
 import { fetchClub, fetchClubs } from "@/lib/api";
 import { leagueQuery, parseCompetition, type CompetitionLeague } from "@/lib/leagues";
-import { goalDifference, mapsUrl } from "@/lib/format";
+import { goalDifference, mapsUrl, teamDisplayLabel } from "@/lib/format";
 import type { ClubDetail, ClubListItem, ClubRecord, ClubSquad, ClubVenue, WeekendScorecard, WeekendSquad } from "@/lib/types";
 
 const AGE_ORDER = ["U13", "U14", "U15", "U16", "U17", "U19", "U18/19"];
@@ -65,12 +65,18 @@ function ageIndex(ageGroup: string): number {
   return index === -1 ? AGE_ORDER.length : index;
 }
 
-function sideWord(gender: "boys" | "girls"): string {
-  return gender === "girls" ? "Girls" : "Boys";
-}
-
-function squadPhrase(squad: { age_group: string; gender: "boys" | "girls"; tier: string }): string {
-  return `${squad.age_group} ${sideWord(squad.gender)} ${squad.tier}`;
+function playedLabel(
+  squad: { team_id: number; age_group: string; gender: "boys" | "girls"; tier: string },
+  squads: ClubSquad[],
+  clubName: string,
+): string {
+  const named = squads.find((item) => item.id === squad.team_id);
+  return teamDisplayLabel({
+    name: named?.name || clubName,
+    age_group: squad.age_group,
+    gender: squad.gender,
+    tier: squad.tier,
+  });
 }
 
 function formatDay(iso: string): string {
@@ -82,10 +88,10 @@ function formatDay(iso: string): string {
 function resultRest(row: WeekendSquad): string {
   const score = row.goals_for != null && row.goals_against != null ? `${row.goals_for}\u2013${row.goals_against}` : "";
   const opponent = row.opponent_squad_name;
-  if (row.result === "W") return `${sideWord(row.gender)} ${row.tier} won against ${opponent}, ${score}`;
-  if (row.result === "L") return `${sideWord(row.gender)} ${row.tier} lost to ${opponent}, ${score}`;
-  if (row.result === "D") return `${sideWord(row.gender)} ${row.tier} drew with ${opponent}, ${score}`;
-  return `${sideWord(row.gender)} ${row.tier}`;
+  if (row.result === "W") return `won against ${opponent}${score ? `, ${score}` : ""}`;
+  if (row.result === "L") return `lost to ${opponent}${score ? `, ${score}` : ""}`;
+  if (row.result === "D") return `drew with ${opponent}${score ? `, ${score}` : ""}`;
+  return "";
 }
 
 function fieldMapsUrl(venue: ClubVenue): string {
@@ -110,7 +116,7 @@ function RankBox({ title, squads }: { title: string; squads: ClubSquad[] }) {
                 data-team-id={squad.id}
                 className="block text-[11px] font-semibold leading-tight text-navy underline-offset-2 hover:underline sm:text-xs"
               >
-                {squad.age_group}
+                {teamDisplayLabel(squad)}
               </Link>
               <p data-rank={rank} className="text-[11px] leading-tight text-ink sm:text-xs">
                 {rank}
@@ -151,7 +157,7 @@ function TeamRanks({ squads }: { squads: ClubSquad[] }) {
   );
 }
 
-function WeekendCard({ card }: { card: WeekendScorecard }) {
+function WeekendCard({ card, squads, clubName }: { card: WeekendScorecard; squads: ClubSquad[]; clubName: string }) {
   return (
     <article data-weekend-card data-opponent={card.opponent_name} className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
       <div className="flex items-start gap-3">
@@ -166,9 +172,9 @@ function WeekendCard({ card }: { card: WeekendScorecard }) {
         {card.squads.map((row) => (
           <li key={row.game_id} data-score-line data-played-on={row.played_on} className="border-t border-stone-100 py-2.5 text-sm text-ink">
             <Link href={`/?team=${row.team_id}`} data-team-id={row.team_id} className="font-medium text-navy underline-offset-4 hover:underline">
-              {row.age_group}
-            </Link>{" "}
-            {resultRest(row)}
+              {playedLabel(row, squads, clubName)}
+            </Link>
+            {resultRest(row) ? ` ${resultRest(row)}` : ""}
             <span className="text-stone-500"> · {formatDay(row.played_on)}</span>
             {kindWord(row.competition_kind) ? <span className="ml-2"><KindBadge kind={row.competition_kind} /></span> : null}
           </li>
@@ -200,7 +206,7 @@ function UpcomingBox({ club }: { club: ClubDetail }) {
                         <span key={squad.team_id} data-game-date={squad.game_date}>
                           {index > 0 ? ", " : ""}
                           <Link href={`/?team=${squad.team_id}`} data-team-id={squad.team_id} className="font-medium text-navy underline-offset-4 hover:underline">
-                            {squadPhrase(squad)}
+                            {playedLabel(squad, club.squads, club.name)}
                           </Link>
                           <span className="text-stone-500"> · {formatDay(squad.game_date)}</span>
                           {kindWord(squad.competition_kind) ? <span className="ml-2"><KindBadge kind={squad.competition_kind} /></span> : null}
@@ -400,7 +406,7 @@ export function ClubBoard({ clubId }: { clubId: string }) {
               ) : (
                 <div className="mt-3 grid grid-cols-1 gap-3">
                   {club.weekends.map((card) => (
-                    <WeekendCard key={`${card.opponent_club_id}-${card.weekend_start}`} card={card} />
+                    <WeekendCard key={`${card.opponent_club_id}-${card.weekend_start}`} card={card} squads={club.squads} clubName={club.name} />
                   ))}
                 </div>
               )}

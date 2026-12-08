@@ -4,6 +4,7 @@ import { Suspense } from "react";
 
 import { HeadToHeadBoard } from "@/components/HeadToHeadBoard";
 import { fetchHeadToHead } from "@/lib/api";
+import { teamDisplayLabel } from "@/lib/format";
 import { matchupDescription, matchupSearch } from "@/lib/formatShareText";
 
 type HeadToHeadQuery = {
@@ -36,9 +37,12 @@ export async function generateMetadata({ searchParams }: { searchParams: Promise
   }
   try {
     const data = await fetchHeadToHead(teamA, teamB, conferenceOnly(query));
-    const image = `/api/og/h2h?${matchupSearch(teamA, teamB, conferenceOnly(query), shareGender(query))}`;
-    const title = `${data.team_a_stats.name} vs ${data.team_b_stats.name} | ECNL H2H Scouting`;
-    const description = matchupDescription(data);
+    const gender = shareGender(query);
+    const image = `/api/og/h2h?${matchupSearch(teamA, teamB, conferenceOnly(query), gender)}`;
+    const leftName = teamDisplayLabel({ name: data.team_a_stats.name, age_group: data.team_a_stats.age_group, gender, tier: data.team_a_stats.tier });
+    const rightName = teamDisplayLabel({ name: data.team_b_stats.name, age_group: data.team_b_stats.age_group, gender, tier: data.team_b_stats.tier });
+    const title = `${leftName} vs ${rightName} | ECNL H2H Scouting`;
+    const description = matchupDescription(data, gender);
     return {
       title,
       description,

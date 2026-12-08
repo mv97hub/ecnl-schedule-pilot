@@ -93,12 +93,14 @@ test("home team pills name the age and side, and keep the club only when those m
   assert.equal(teamChip(otherRegional, [regional, otherRegional]), "U13 Boys RL · Florida Premier");
 });
 
-test("a home filter names the club, age, side, and RL, and keeps the last team on", () => {
+test("a home filter is sex, age, full name, then RL or AC, and keeps the last team on", () => {
   const jacksonville = { id: 7, name: "Jacksonville FC", age_group: "U16", gender: "boys" as const, tier: "ECNL-RL" };
   const sporting = { id: 2, name: "Sporting SA JAX", age_group: "U16", gender: "boys" as const, tier: "ECNL" };
-  assert.equal(teamFilterLabel(jacksonville), "Jacksonville FC · U16 Boys RL");
-  assert.equal(teamFilterLabel(sporting), "Sporting SA JAX · U16 Boys");
-  assert.equal(teamFilterLabel({ ...sporting, gender: "girls", age_group: "U13" }), "Sporting SA JAX · U13 Girls");
+  assert.equal(teamFilterLabel(jacksonville), "B U16 Jacksonville FC RL");
+  assert.equal(teamFilterLabel(sporting), "B U16 Sporting SA JAX");
+  assert.equal(teamFilterLabel({ ...sporting, gender: "girls", age_group: "U13" }), "G U13 Sporting SA JAX");
+  assert.equal(teamFilterLabel({ ...sporting, name: "Jacksonville", age_group: "U13", tier: "MLS-NEXT-2" }), "B U13 Jacksonville AC");
+  assert.equal(teamFilterLabel({ ...sporting, tier: "MLS-NEXT" }), "B U16 Sporting SA JAX");
   assert.deepEqual(toggleTeamSelection([7, 2], 2), [7]);
   assert.deepEqual(toggleTeamSelection([7], 7), [7]);
   assert.deepEqual(toggleTeamSelection([7], 2), [7, 2]);

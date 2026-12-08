@@ -1,3 +1,5 @@
+import { teamDisplayLabel } from "./format.ts";
+
 export type HomeSquad = {
   id: number;
   name: string;
@@ -15,13 +17,8 @@ export function isRegionalLeague(tier: string | null | undefined): boolean {
   return compactTier(tier) === "ECNLRL";
 }
 
-export function homeChipLabel(team: HomeSquad, options?: { name?: boolean }): string {
-  const side = team.gender === "girls" ? "Girls" : "Boys";
-  const mark = isRegionalLeague(team.tier) ? " RL" : "";
-  const base = `${team.age_group} ${side}${mark}`;
-  const name = team.name.trim();
-  if (options?.name && name) return `${base} · ${name}`;
-  return base;
+export function homeChipLabel(team: HomeSquad): string {
+  return teamDisplayLabel(team);
 }
 
 /** Match Up reads `league=mls-next` to load MLS teams. Without it, an MLS pair is treated as ECNL and the page stays empty or on Comparing clubs. */

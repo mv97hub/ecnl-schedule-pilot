@@ -495,7 +495,7 @@ export function FavoritesHome() {
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   {filterTeams.map((team) => {
                     const on = enabledTeams.includes(team.id);
-                    const compact = homeChipLabel(team);
+                    const label = homeChipLabel(team);
                     return (
                       <button
                         key={team.id}
@@ -503,12 +503,11 @@ export function FavoritesHome() {
                         aria-pressed={on}
                         data-team-id={team.id}
                         data-team-tier={team.tier ?? ""}
-                        data-chip={compact}
+                        data-chip={label}
                         onClick={() => toggleTeam(team.id)}
                         className={`inline-flex w-fit max-w-full shrink-0 rounded-full px-4 py-2 text-sm font-semibold md:px-3 md:py-1.5 md:font-medium ${on ? "bg-navy text-white" : "border border-stone-300 bg-white text-stone-500"}`}
                       >
-                        <span className="md:hidden">{compact}</span>
-                        <span className="hidden md:inline">{homeChipLabel(team, { name: true })}</span>
+                        {label}
                       </button>
                     );
                   })}

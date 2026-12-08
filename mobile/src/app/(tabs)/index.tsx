@@ -11,7 +11,8 @@ import { Card, Crest, Hit, Loading, Notice, PreferencesButton, ResultBadge, Save
 import { fetchDashboard } from "@/lib/api";
 import { homeKind } from "@/lib/homeScreen";
 import { formatKickoff } from "@/lib/format";
-import { countdown, ppg, squadBadge, teamScoreline, wdl } from "@/lib/present";
+import { teamDisplayLabel } from "@/lib/format";
+import { countdown, ppg, teamScoreline, wdl } from "@/lib/present";
 import { useAccount } from "@/store/account";
 import { useFavorites } from "@/store/favorites";
 import { colors } from "@/theme";
@@ -85,7 +86,7 @@ function UnsignedHome() {
           </View>
         ) : lead ? (
           <View style={{ gap: 4 }}>
-            <Text style={{ color: colors.white, fontSize: 28, fontWeight: "800" }}>{lead.name}</Text>
+            <Text style={{ color: colors.white, fontSize: 28, fontWeight: "800" }}>{teamDisplayLabel(lead)}</Text>
             <Text style={{ color: colors.white, fontVariant: ["tabular-nums"], fontWeight: "700" }}>
               {wdl(lead.record)} W-D-L · {lead.rank ? `#${lead.rank}` : "Unranked"} · {ppg(lead.ppg)} PPG
             </Text>
@@ -97,8 +98,8 @@ function UnsignedHome() {
           <View style={{ flexDirection: "row", gap: 8 }}>
             {teams.slice(0, 4).map((team) => (
               <View key={team.id} style={{ backgroundColor: colors.gold, borderRadius: 14, paddingHorizontal: 10, minHeight: 28, justifyContent: "center" }}>
-                <Text style={{ color: colors.navy, fontWeight: "800", fontVariant: ["tabular-nums"] }}>
-                  {squadBadge({ gender: team.gender, age_group: team.age_group, conference_rank: team.rank })}
+                <Text style={{ color: colors.navy, fontWeight: "800" }}>
+                  {teamDisplayLabel(team)}
                 </Text>
               </View>
             ))}
@@ -159,15 +160,12 @@ function TeamMatchCard({ team, width, now }: { team: MobileTeamCard; width: numb
   const score = team.last_result ? teamScoreline(team.last_result) : null;
   return (
     <View style={{ width, backgroundColor: colors.white, borderRadius: 18, borderWidth: 1, borderColor: colors.line, padding: 16, gap: 12 }}>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-        <Text style={{ color: colors.navy, fontWeight: "800" }}>
-          {team.age_group} · {team.tier}
-        </Text>
+      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+        <Text style={{ color: colors.ink, fontSize: 20, fontWeight: "800", flex: 1 }}>{teamDisplayLabel(team)}</Text>
         <Text style={{ color: colors.ink, fontVariant: ["tabular-nums"], fontWeight: "700" }}>
           {team.rank ? `#${team.rank}` : "—"} · {ppg(team.ppg)} PPG
         </Text>
       </View>
-      <Text style={{ color: colors.ink, fontSize: 20, fontWeight: "800" }}>{team.name}</Text>
       {game && when ? (
         <View style={{ gap: 4 }}>
           <Text style={{ color: colors.secondary }}>{countdown(game.starts_at, now)} · {when.weekday} {when.day}</Text>

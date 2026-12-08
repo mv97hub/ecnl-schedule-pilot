@@ -10,6 +10,7 @@ import { GenderPills } from "@/components/GenderPills";
 import { ResultMark } from "@/components/ResultMark";
 import { ShareMatchup } from "@/components/ShareMatchup";
 import { fetchHeadToHead, fetchTeams, fetchTeamsByIds } from "@/lib/api";
+import { teamDisplayLabel } from "@/lib/format";
 import { ageGroupsFor, leagueQuery, parseCompetition, parseLeagueGender, storedTier, tierLabel, tiersFor, type CompetitionLeague, type LeagueGender, type TierName } from "@/lib/leagues";
 import type { CommonGame, CommonOpponent, CountRecord, DirectMatch, HeadToHeadReport, OpponentMini, Rollup, ScoutingReport, SplitRecord, Team, TeamTape } from "@/lib/types";
 
@@ -157,6 +158,8 @@ function SideSelect({
   const others = (prefer ? inConference.filter((team) => !preferred.some((item) => item.id === team.id)) : pool).sort(byName);
   const visibleIds = new Set([...preferred, ...others, ...pool].map((team) => team.id));
   const listed = side.teamId && !visibleIds.has(side.teamId) ? teams.filter((team) => team.id === side.teamId) : [];
+  const gender = onGender?.gender ?? lockedGender;
+  const optionLabel = (team: Team) => teamDisplayLabel({ ...team, gender: team.gender ?? gender });
   const field = "h-9 min-w-0 flex-1 rounded-lg border border-stone-200 bg-white px-2 text-sm text-navy";
   const row = "flex items-center gap-2 text-xs font-medium text-stone-600";
   const title = "w-[5.75rem] shrink-0";
@@ -212,7 +215,7 @@ function SideSelect({
           <option value="">Choose a team</option>
           {listed.map((team) => (
             <option key={team.id} value={team.id}>
-              {team.name}
+              {optionLabel(team)}
             </option>
           ))}
           {preferred.length > 0 ? (
@@ -220,7 +223,7 @@ function SideSelect({
               <optgroup label="Same age group and tier">
                 {preferred.map((team) => (
                   <option key={team.id} value={team.id}>
-                    {team.name}
+                    {optionLabel(team)}
                   </option>
                 ))}
               </optgroup>
@@ -228,7 +231,7 @@ function SideSelect({
                 <optgroup label="Any team">
                   {others.map((team) => (
                     <option key={team.id} value={team.id}>
-                      {team.name} · {team.age_group}
+                      {optionLabel(team)}
                     </option>
                   ))}
                 </optgroup>
@@ -237,7 +240,7 @@ function SideSelect({
           ) : (
             pool.map((team) => (
               <option key={team.id} value={team.id}>
-                {team.name}
+                {optionLabel(team)}
               </option>
             ))
           )}
@@ -702,15 +705,18 @@ export function HeadToHeadBoard() {
 
   const left = report?.team_a_stats;
   const right = report?.team_b_stats;
+  const leftLabel = left ? teamDisplayLabel({ name: left.name, age_group: left.age_group, gender: activeGender, tier: left.tier }) : "";
+  const rightLabel = right ? teamDisplayLabel({ name: right.name, age_group: right.age_group, gender: activeGender, tier: right.tier }) : "";
   const crumbIdA = teamA ?? linkedA;
   const crumbIdB = teamB ?? linkedB;
-  const genderWord = activeGender === "girls" ? "Girls" : activeGender === "boys" ? "Boys" : "";
   const appliedCrumb = (id: number | null, stats: TeamTape | undefined, side: Filters) => {
     const fromStats = stats && id != null && stats.team_id === id ? stats : undefined;
     const fromList = id != null ? teams.find((team) => team.id === id) : undefined;
-    const name = fromStats?.name ?? fromList?.name ?? "Team";
+    const name = fromStats?.name ?? fromList?.name ?? "";
     const age = fromStats?.age_group ?? fromList?.age_group ?? (side.teamId === id ? side.ageGroup : "");
-    return { name, mark: genderWord && age ? `${genderWord} ${age}` : "" };
+    const tier = fromStats?.tier ?? fromList?.tier ?? (side.teamId === id ? side.tier : "");
+    const label = teamDisplayLabel({ name, age_group: age, gender: fromList?.gender ?? activeGender, tier });
+    return { name: label || "Team", mark: "" };
   };
   const crumbA = appliedCrumb(crumbIdA, left, sideA);
   const crumbB = appliedCrumb(crumbIdB, right, sideB);
@@ -869,24 +875,20 @@ export function HeadToHeadBoard() {
 
         {report && left && right && !loading && (
           <div className={`${finished && !editingMatchup ? "mt-3" : "mt-4"} space-y-4`}>
-            <ScoutingCard report={report.scouting_report} teamA={left.name} teamB={right.name} />
+            <ScoutingCard report={report.scouting_report} teamA={leftLabel} teamB={rightLabel} />
             <section className="rounded-2xl border border-stone-200 bg-white px-4 py-4 shadow-sm" aria-label="Direct Match Up">
               <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2">
                 <ClubMark name={left.name} src={left.logo_url} align="start" />
                 <h2 className="text-center text-lg font-semibold text-navy">Direct Match Up</h2>
                 <ClubMark name={right.name} src={right.logo_url} align="end" />
                 <div className="min-w-0">
-                  <p className="font-semibold text-navy">{left.name}</p>
-                  <p className="text-xs text-stone-500">
-                    {left.age_group} · {left.tier} · {left.conference}
-                  </p>
+                  <p className="font-semibold text-navy">{leftLabel}</p>
+                  <p className="text-xs text-stone-500">{left.conference}</p>
                 </div>
                 <div />
                 <div className="min-w-0 text-right">
-                  <p className="font-semibold text-navy">{right.name}</p>
-                  <p className="text-xs text-stone-500">
-                    {right.age_group} · {right.tier} · {right.conference}
-                  </p>
+                  <p className="font-semibold text-navy">{rightLabel}</p>
+                  <p className="text-xs text-stone-500">{right.conference}</p>
                 </div>
               </div>
               <Metric label="Conference rank" lead={better(left.conference_rank, right.conference_rank, false)} left={left.conference_rank == null ? "—" : `#${left.conference_rank}`} right={right.conference_rank == null ? "—" : `#${right.conference_rank}`} />
@@ -953,7 +955,7 @@ export function HeadToHeadBoard() {
             <section className="rounded-2xl border border-stone-200 bg-white px-4 py-4 shadow-sm" aria-label="Direct meetings">
               <h2 className="text-lg font-semibold text-navy">Direct meetings</h2>
               <p className="mt-1 text-sm text-stone-600">
-                {left.name} {report.direct_matches.summary.team_a_wins} wins · {right.name} {report.direct_matches.summary.team_b_wins} wins · {report.direct_matches.summary.draws} draws · Goals {report.direct_matches.summary.team_a_goals}–{report.direct_matches.summary.team_b_goals}
+                {leftLabel} {report.direct_matches.summary.team_a_wins} wins · {rightLabel} {report.direct_matches.summary.team_b_wins} wins · {report.direct_matches.summary.draws} draws · Goals {report.direct_matches.summary.team_a_goals}–{report.direct_matches.summary.team_b_goals}
               </p>
               {report.direct_matches.games.length === 0 ? (
                 <p className="mt-3 text-sm text-stone-500">These teams have not been scheduled against each other.</p>
@@ -962,15 +964,16 @@ export function HeadToHeadBoard() {
                   {[left, right].map((team) => {
                     const games = report.direct_matches.games.filter((game) => game.home_team_id === team.team_id);
                     return (
-                      <div key={team.team_id} aria-label={`Home games for ${team.name}`}>
-                        <p className="mb-2 text-[10px] font-medium uppercase tracking-wide text-stone-400">Home · {team.name}</p>
+                      <div key={team.team_id} aria-label={`Home games for ${team.team_id === left.team_id ? leftLabel : rightLabel}`}>
+                        <p className="mb-2 text-[10px] font-medium uppercase tracking-wide text-stone-400">Home · {team.team_id === left.team_id ? leftLabel : rightLabel}</p>
                         {games.length === 0 ? (
                           <p className="text-sm text-stone-500">No home meeting</p>
                         ) : (
                           <div className="space-y-2">
                             {games.map((game) => {
-                              const awayName = game.away_team_id === left.team_id ? left.name : right.name;
-                              return <MeetingCard key={game.game_id} game={game} homeName={team.name} awayName={awayName} />;
+                              const awayName = game.away_team_id === left.team_id ? leftLabel : rightLabel;
+                              const homeName = team.team_id === left.team_id ? leftLabel : rightLabel;
+                              return <MeetingCard key={game.game_id} game={game} homeName={homeName} awayName={awayName} />;
                             })}
                           </div>
                         )}
@@ -1005,8 +1008,8 @@ export function HeadToHeadBoard() {
                 <div className="mt-3 rounded-xl bg-stone-50 px-3 py-3" aria-label="Performance vs Shared Opponents">
                   <p className="text-[10px] font-medium uppercase tracking-wide text-stone-400">Performance vs shared opponents</p>
                   <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                    <RollupLine name={left.name} row={commonRollupA} lead={rollupLead === "a"} />
-                    <RollupLine name={right.name} row={commonRollupB} lead={rollupLead === "b"} />
+                    <RollupLine name={leftLabel} row={commonRollupA} lead={rollupLead === "a"} />
+                    <RollupLine name={rightLabel} row={commonRollupB} lead={rollupLead === "b"} />
                   </div>
                 </div>
               )}
@@ -1029,7 +1032,7 @@ export function HeadToHeadBoard() {
                           {row.conference_ppg == null ? "PPG —" : `PPG ${row.conference_ppg.toFixed(2)}`}
                         </p>
                         <p className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ${row.advantage === "incomplete" || row.advantage === "even" ? "bg-stone-100 text-stone-600" : "bg-gold/20 text-navy"}`}>
-                          {edgeLabel(row, left.name, right.name)}
+                          {edgeLabel(row, leftLabel, rightLabel)}
                         </p>
                       </div>
                       <MeetingList games={row.team_b_games} summary={row.team_b_summary} align="start" />

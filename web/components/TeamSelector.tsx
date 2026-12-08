@@ -3,7 +3,7 @@
 import { ChevronDown, Search } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
-import { teamLabel } from "@/lib/format";
+import { teamDisplayLabel } from "@/lib/format";
 import type { Team } from "@/lib/types";
 
 type TeamSelectorProps = {
@@ -61,7 +61,7 @@ export function TeamSelector({ teams, selectedId, onSelect, loading, placeholder
           aria-autocomplete="list"
           autoComplete="off"
           disabled={loading}
-          value={open ? query : selected ? teamLabel(selected.name, selected.age_group) : query}
+          value={open ? query : selected ? teamDisplayLabel(selected) : query}
           onChange={(event) => {
             setQuery(event.target.value);
             setOpen(true);
@@ -100,13 +100,10 @@ export function TeamSelector({ teams, selectedId, onSelect, loading, placeholder
                     }`}
                   >
                     <span>
-                      <span className="block font-medium">{team.name}</span>
+                      <span className="block font-medium">{teamDisplayLabel(team)}</span>
                       <span className="block text-xs text-slate-500">
                         {team.city}, {team.state}
                       </span>
-                    </span>
-                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold tracking-wide text-slate-600 uppercase">
-                      {team.age_group}
                     </span>
                   </button>
                 </li>

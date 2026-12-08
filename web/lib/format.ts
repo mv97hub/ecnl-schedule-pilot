@@ -50,6 +50,27 @@ export function teamLabel(name: string, ageGroup: string): string {
   return `${name} · ${ageGroup}`;
 }
 
+/** RL for ECNL-RL, AC for MLS NEXT Academy. ECNL and MLS NEXT League add nothing. */
+export function teamMark(tier: string | null | undefined): string {
+  const compact = (tier ?? "").replace(/[\s_-]+/g, "").toUpperCase();
+  if (compact === "ECNLRL") return "RL";
+  if (compact === "MLSNEXT2") return "AC";
+  return "";
+}
+
+/** Sex initial, age, full team name, then RL or AC. Example: "B U16 Sporting SA JAX RL". */
+export function teamDisplayLabel(team: {
+  name?: string | null;
+  age_group?: string | null;
+  gender?: "boys" | "girls" | null;
+  tier?: string | null;
+}): string {
+  const sex = team.gender === "girls" ? "G" : team.gender === "boys" ? "B" : "";
+  const age = (team.age_group ?? "").trim();
+  const name = (team.name ?? "").replace(/\s+/g, " ").trim();
+  return [sex, age, name, teamMark(team.tier)].filter(Boolean).join(" ");
+}
+
 export type EasternStamp = {
   year: number;
   month: number;

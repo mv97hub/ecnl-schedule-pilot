@@ -2,6 +2,7 @@ import { ImageResponse } from "next/og";
 import { NextRequest } from "next/server";
 import type { ReactElement, ReactNode } from "react";
 
+import { teamDisplayLabel } from "@/lib/format";
 import { leagueBadge, upcomingDirectMatch, upcomingLabel } from "@/lib/formatShareText";
 import type { HeadToHeadReport, TeamTape } from "@/lib/types";
 
@@ -50,7 +51,7 @@ function fallbackCard(mark: string) {
   );
 }
 
-function teamBox(team: TeamTape, accent: string) {
+function teamBox(team: TeamTape, accent: string, gender: "boys" | "girls") {
   const home = team.home_record.gp > 0 ? team.home_record.ppg.toFixed(2) : null;
   const away = team.away_record.gp > 0 ? team.away_record.ppg.toFixed(2) : null;
   return (
@@ -65,7 +66,7 @@ function teamBox(team: TeamTape, accent: string) {
         backgroundColor: "#0f172a",
       }}
     >
-      <div style={{ display: "flex", fontSize: 24, fontWeight: 700 }}>{team.name}</div>
+      <div style={{ display: "flex", fontSize: 24, fontWeight: 700 }}>{teamDisplayLabel({ name: team.name, age_group: team.age_group, gender, tier: team.tier })}</div>
       {team.conference_rank != null ? (
         <div style={{ display: "flex", alignItems: "flex-end", marginTop: 8 }}>
           <div style={{ display: "flex", marginRight: 10, marginBottom: 8, fontSize: 18, color: "#94a3b8" }}>Rank</div>
@@ -107,7 +108,7 @@ function predictorGauge(meter: number, caption: string, club: string | null) {
   );
 }
 
-function matchupCard(data: HeadToHeadReport, mark: string) {
+function matchupCard(data: HeadToHeadReport, mark: string, gender: "boys" | "girls") {
   const left = data.team_a_stats;
   const right = data.team_b_stats;
   const shared = data.common_opponents_rollup;
@@ -116,7 +117,9 @@ function matchupCard(data: HeadToHeadReport, mark: string) {
   const sharedTitle = `Performance vs. ${count} Shared Opponent${count === 1 ? "" : "s"}`;
   const gd = (value: number) => (value > 0 ? `+${value}` : String(value));
   const meter = data.scouting_report.edge_meter;
-  const favored = meter > 0 ? left.name : meter < 0 ? right.name : null;
+  const leftName = teamDisplayLabel({ name: left.name, age_group: left.age_group, gender, tier: left.tier });
+  const rightName = teamDisplayLabel({ name: right.name, age_group: right.age_group, gender, tier: right.tier });
+  const favored = meter > 0 ? leftName : meter < 0 ? rightName : null;
   return graphic(
     shell(
       <div style={{ display: "flex", flexDirection: "column", width: 1144 }}>
@@ -128,9 +131,9 @@ function matchupCard(data: HeadToHeadReport, mark: string) {
           <div style={{ display: "flex", fontSize: 16, color: "#e2e8f0" }}>{upcoming ? upcomingLabel(upcoming) : ""}</div>
         </div>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: 1144, marginTop: 10 }}>
-          {teamBox(left, "#F2B705")}
+          {teamBox(left, "#F2B705", gender)}
           {predictorGauge(meter, data.scouting_report.verdict_headline, favored)}
-          {teamBox(right, "#38bdf8")}
+          {teamBox(right, "#38bdf8", gender)}
         </div>
         <div style={{ display: "flex", flexDirection: "column", width: 1144, marginTop: 12, border: "1px solid #38bdf8", borderRadius: 16, padding: "14px 16px" }}>
           <div style={{ display: "flex", fontSize: 16, color: "#94a3b8" }}>{sharedTitle}</div>
@@ -180,7 +183,7 @@ export async function GET(request: NextRequest) {
     if (!response.ok) return fallbackCard(mark);
     const data = (await response.json()) as HeadToHeadReport;
     if (!data.team_a_stats?.name || !data.team_b_stats?.name || !data.scouting_report) return fallbackCard(mark);
-    return matchupCard(data, mark);
+    return matchupCard(data, mark, request.nextUrl.searchParams.get("gender") === "girls" ? "girls" : "boys");
   } catch (error) {
     rethrowNext(error);
     return fallbackCard(mark);

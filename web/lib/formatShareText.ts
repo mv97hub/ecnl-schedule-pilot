@@ -1,3 +1,4 @@
+import { teamDisplayLabel } from "@/lib/format";
 import type { LeagueGender } from "@/lib/leagues";
 import type { CommonGame, DirectMatch, HeadToHeadReport, SplitRecord, TeamTape } from "@/lib/types";
 
@@ -92,8 +93,12 @@ function splitLine(label: string, row: SplitRecord): string | null {
   return `${label} points per game: ${ppg(row.ppg)}`;
 }
 
-function tapeLines(team: TeamTape): string[] {
-  const lines = [`*${team.name}*`];
+function namedTape(team: TeamTape, gender?: LeagueGender | null): string {
+  return teamDisplayLabel({ name: team.name, age_group: team.age_group, gender, tier: team.tier });
+}
+
+function tapeLines(team: TeamTape, gender?: LeagueGender | null): string[] {
+  const lines = [`*${namedTape(team, gender)}*`];
   lines.push(team.conference_rank != null ? `Rank ${team.conference_rank}` : "No conference rank");
   lines.push(`Wins-losses-draws: ${record(team)}`);
   lines.push(`Points per game: ${ppg(team.overall_record.ppg)}`);
@@ -106,14 +111,14 @@ function tapeLines(team: TeamTape): string[] {
   return lines;
 }
 
-export function matchupDescription(data: HeadToHeadReport): string {
+export function matchupDescription(data: HeadToHeadReport, gender?: LeagueGender | null): string {
   const left = data.team_a_stats;
   const right = data.team_b_stats;
   const shared = data.common_opponents_rollup;
-  return `${data.scouting_report.verdict_headline}. ${left.name} ${ppg(left.overall_record.ppg)} PPG, ${right.name} ${ppg(right.overall_record.ppg)} PPG. Shared opponents ${ppg(shared.team_a_vs_common.ppg)} vs ${ppg(shared.team_b_vs_common.ppg)} PPG.`;
+  return `${data.scouting_report.verdict_headline}. ${namedTape(left, gender)} ${ppg(left.overall_record.ppg)} PPG, ${namedTape(right, gender)} ${ppg(right.overall_record.ppg)} PPG. Shared opponents ${ppg(shared.team_a_vs_common.ppg)} vs ${ppg(shared.team_b_vs_common.ppg)} PPG.`;
 }
 
-export function formatMatchupForChat(data: HeadToHeadReport, pageUrl: string): string {
+export function formatMatchupForChat(data: HeadToHeadReport, pageUrl: string, gender?: LeagueGender | null): string {
   const left = data.team_a_stats;
   const right = data.team_b_stats;
   const shared = data.common_opponents_rollup;
@@ -122,16 +127,16 @@ export function formatMatchupForChat(data: HeadToHeadReport, pageUrl: string): s
   const upcoming = upcomingDirectMatch(data);
   const lines = [
     `⚽ *ECNL MATCHUP PREVIEW (${ageTierLabel(data)})*`,
-    `*${left.name}* vs. *${right.name}*`,
+    `*${namedTape(left, gender)}* vs. *${namedTape(right, gender)}*`,
   ];
   if (upcoming) lines.push(`📅 ${upcomingLabel(upcoming).replace(" | ", " | 📍 ")}`);
-  lines.push("", "📊 *TALE OF THE TAPE*", "Points per game: 3 points for a win, 1 for a draw.", "", ...tapeLines(left), "", ...tapeLines(right), "");
+  lines.push("", "📊 *TALE OF THE TAPE*", "Points per game: 3 points for a win, 1 for a draw.", "", ...tapeLines(left, gender), "", ...tapeLines(right, gender), "");
   lines.push(
     `⚔️ *SHARED OPPONENTS (${clubLabel})*`,
     "How each club did against the same opponents.",
     `Points per game: ${ppg(shared.team_a_vs_common.ppg)} vs ${ppg(shared.team_b_vs_common.ppg)}`,
     `Goal difference: ${signed(shared.team_a_vs_common.gd)} vs ${signed(shared.team_b_vs_common.gd)} (goals scored minus goals allowed)`,
-    `${left.name} | ${right.name}`,
+    `${namedTape(left, gender)} | ${namedTape(right, gender)}`,
   );
   for (const row of data.common_opponents.slice(0, 4)) {
     lines.push(`${row.name}: ${compactResults(row.team_a_games)} | ${compactResults(row.team_b_games)}`);
