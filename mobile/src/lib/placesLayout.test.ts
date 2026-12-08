@@ -111,9 +111,12 @@ test("the field screen stacks the tip icons, scorecard, map, and lists", () => {
   assert.doesNotMatch(detail, /author_name/);
 });
 
-test("the matchup header keeps the result and drops the explanatory line", () => {
+test("the matchup header keeps the edge bar and drops the verdict line", () => {
   const matchup = readFileSync(new URL("../app/(tabs)/matchup.tsx", import.meta.url), "utf8");
-  assert.match(matchup, /verdictSentence/);
+  assert.match(matchup, /const sentence = verdictSentence\(/);
+  assert.match(matchup, /<EdgeMeter/);
+  assert.doesNotMatch(matchup, />\{verdictSentence/);
+  assert.doesNotMatch(matchup, /MATCHUP/);
   assert.doesNotMatch(matchup, /Tap either side to choose teams/);
   assert.doesNotMatch(matchup, /same gender\./);
 });

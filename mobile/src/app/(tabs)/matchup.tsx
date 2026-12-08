@@ -107,27 +107,19 @@ export default function MatchupScreen() {
       contentInsetAdjustmentBehavior="never"
       refreshControl={<RefreshControl refreshing={report.isRefetching} tintColor={colors.white} onRefresh={() => void report.refetch()} />}
     >
-      <View style={{ backgroundColor: colors.navy, paddingTop: insets.top + 16, paddingHorizontal: 20, paddingBottom: 20, gap: 14 }}>
-        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-          <Text style={{ color: colors.gold, fontWeight: "800" }}>MATCHUP</Text>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+      <View style={{ backgroundColor: colors.navy, paddingTop: insets.top + 16, paddingHorizontal: 20, paddingBottom: 18, gap: 12 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Slot name={left ? leftLabel : "Your team"} logo={left?.logo_url} onPress={() => setSlot("a")} />
+          <Text style={{ color: colors.white, fontWeight: "800" }}>vs</Text>
+          <Slot name={right ? rightLabel : "Opponent"} logo={right?.logo_url} onPress={() => setSlot("b")} />
+          <View style={{ alignItems: "center" }}>
             <PreferencesButton />
             <Hit label="Share matchup" onPress={() => void share()}>
               <Text style={{ color: colors.white, fontWeight: "700" }}>Share</Text>
             </Hit>
           </View>
         </View>
-        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-          <Slot name={left ? leftLabel : "Your team"} logo={left?.logo_url} onPress={() => setSlot("a")} />
-          <Text style={{ color: colors.white, fontWeight: "800", marginTop: 22 }}>vs</Text>
-          <Slot name={right ? rightLabel : "Opponent"} logo={right?.logo_url} onPress={() => setSlot("b")} />
-        </View>
-        {report.data && left && right ? (
-          <View style={{ gap: 8 }}>
-            <Text style={{ color: colors.white, fontSize: 26, fontWeight: "800" }}>{verdictSentence(report.data.scouting_report, leftLabel, rightLabel)}</Text>
-            <EdgeMeter value={report.data.scouting_report.edge_meter} favored={report.data.scouting_report.favored_team} />
-          </View>
-        ) : null}
+        {report.data && left && right ? <EdgeMeter value={report.data.scouting_report.edge_meter} favored={report.data.scouting_report.favored_team} /> : null}
       </View>
       <View style={{ padding: 16, gap: 12 }}>
         <SavedDataNote query={report} />

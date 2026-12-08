@@ -3,13 +3,12 @@ import FontAwesome from "@expo/vector-icons/FontAwesome";
 import { useLocalSearchParams, useRouter, type Href } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { FieldMap } from "@/components/FieldMap";
 import type { MapPoint } from "@/components/fieldMap";
 import { TipVotes } from "@/components/TipVotes";
-import { Card, Chip, Crest, GoldButton, Hit, Loading, Notice, PreferencesButton, Segmented } from "@/components/ui";
-import { ApiError, fetchClubChoices, fetchClubLocations, fetchClubMap, fetchLocationDetail, postVote } from "@/lib/api";
+import { Card, Chip, Crest, GoldButton, Hit, Loading, NavyHeader, Notice, Segmented } from "@/components/ui";
+import { ApiError, CLUB_SEARCH_LIMIT, fetchClubChoices, fetchClubLocations, fetchClubMap, fetchLocationDetail, postVote } from "@/lib/api";
 import { placePath, signInPath } from "@/lib/finishSignIn";
 import { formatKickoff } from "@/lib/format";
 import { categoryLabel, countLabel, scoreText, sortTips } from "@/lib/placeCopy";
@@ -55,7 +54,6 @@ function one(value: string | string[] | undefined): string | undefined {
 }
 
 export default function PlacesScreen() {
-  const insets = useSafeAreaInsets();
   const router = useRouter();
   const favoriteClubId = useFavorites((state) => state.favoriteClubId);
   const token = useAccount((state) => state.token);
@@ -138,13 +136,12 @@ export default function PlacesScreen() {
     router.push(fieldPath(locations.data, field, extra) as Href);
   }
 
+  const clubName = locations.data?.club_name?.trim() ?? "";
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.bone }}>
-      <View style={{ paddingTop: insets.top + 12, paddingHorizontal: 20, gap: 12 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Text style={{ color: colors.navy, fontSize: 28, fontWeight: "800", flex: 1 }}>Places</Text>
-          <PreferencesButton color={colors.navy} />
-        </View>
+      <NavyHeader title={clubName || "Places"} logoName={clubName || null} logoUri={locations.data?.logo_url} />
+      <View style={{ paddingHorizontal: 20, paddingTop: 12, gap: 12 }}>
         <TextInput
           value={draft}
           onChangeText={setDraft}
@@ -160,7 +157,7 @@ export default function PlacesScreen() {
               {search.isPending ? <Text style={{ color: colors.secondary }}>Searching clubs…</Text> : null}
               {search.isError ? <Text style={{ color: colors.loss, fontWeight: "700" }}>Club search failed.</Text> : null}
               {!search.isPending && !search.isError && (search.data ?? []).length === 0 ? <Text style={{ color: colors.secondary }}>No clubs match.</Text> : null}
-              {(search.data ?? []).slice(0, 8).map((item) => (
+              {(search.data ?? []).slice(0, CLUB_SEARCH_LIMIT).map((item) => (
                 <Hit
                   key={String(item.id)}
                   label={item.name}
@@ -177,15 +174,7 @@ export default function PlacesScreen() {
             </View>
           </ScrollView>
         ) : null}
-        {locations.data ? (
-          <View style={{ gap: 12 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-              <Crest uri={locations.data.logo_url} name={locations.data.club_name} size={36} />
-              <Text style={{ color: colors.ink, fontSize: 20, fontWeight: "800", flex: 1 }}>{locations.data.club_name}</Text>
-            </View>
-            <Segmented value={section} onChange={setSection} idleColor={colors.secondary} options={[...PLACE_TABS]} />
-          </View>
-        ) : null}
+        {locations.data ? <Segmented value={section} onChange={setSection} idleColor={colors.secondary} options={[...PLACE_TABS]} /> : null}
       </View>
 
       <View style={{ flex: 1 }} onLayout={(event) => setBodyHeight(event.nativeEvent.layout.height)}>

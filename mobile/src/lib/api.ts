@@ -159,6 +159,12 @@ export function fetchClubs(q?: string, league?: "mls-next"): Promise<ClubListIte
 export type ClubSearchRow = ClubListItem & { league: "ECNL" | "MLS NEXT" };
 
 /**
+ * How many clubs a phone search list shows.
+ * GET /clubs?all=true already returns every match. Without `all`, the API cap is 30.
+ */
+export const CLUB_SEARCH_LIMIT = 20;
+
+/**
  * An empty query stays the ECNL club list. A typed name also asks for MLS NEXT
  * and tags each row with the request that returned it.
  */

@@ -3,9 +3,8 @@ import FontAwesome from "@expo/vector-icons/FontAwesome";
 import { useRouter, type Href } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { Modal, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { Chip, Crest, GoldButton, Hit, Loading, Notice, OutlineButton, PreferencesButton, ResultBadge, SavedDataNote, Segmented } from "@/components/ui";
+import { Chip, Crest, GoldButton, Hit, Loading, NavyHeader, Notice, OutlineButton, ResultBadge, SavedDataNote, Segmented } from "@/components/ui";
 import { fetchSchedule, fetchTeams } from "@/lib/api";
 import { clubPlacesPath } from "@/lib/finishSignIn";
 import { formatKickoff, scheduleChipLabel, teamDisplayLabel } from "@/lib/format";
@@ -17,7 +16,6 @@ import { colors } from "@/theme";
 import type { Game, ScheduleFilter, Team } from "@/lib/types";
 
 export default function SchedulesScreen() {
-  const insets = useSafeAreaInsets();
   const router = useRouter();
   const favorites = useFavorites((state) => state.favoriteTeamIds);
   const active = useSession((state) => state.activeTeamId);
@@ -108,23 +106,18 @@ export default function SchedulesScreen() {
           />
         }
       >
-        <View style={{ backgroundColor: colors.navy, paddingTop: insets.top + 16, paddingHorizontal: 20, paddingBottom: 18, gap: 8 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-            <Crest uri={schedule.data?.logo_url} name={team?.name ?? "Team"} size={52} />
-            <View style={{ flex: 1 }}>
-              <Text style={{ color: colors.white, fontSize: 24, fontWeight: "800" }}>{team ? teamDisplayLabel(team) : "Schedules"}</Text>
-              <Text style={{ color: "rgba(255,255,255,0.8)" }}>
-                {team ? (summary?.conference ?? shortConference(team.conference)) : "Pick a team"}
-              </Text>
-            </View>
-            <PreferencesButton />
-          </View>
+        <NavyHeader
+          title={team ? teamDisplayLabel(team) : "Schedules"}
+          subtitle={team ? (summary?.conference ?? shortConference(team.conference)) : "Pick a team"}
+          logoName={team?.name}
+          logoUri={schedule.data?.logo_url ?? team?.logo_url}
+        >
           {summary ? (
             <Text style={{ color: colors.white, fontSize: 18, fontWeight: "800", fontVariant: ["tabular-nums"] }}>
               {wdlFromSummary(summary.overall_record)} W-D-L · {summary.conference_rank ? `#${summary.conference_rank}` : "Unranked"}
             </Text>
           ) : null}
-        </View>
+        </NavyHeader>
 
         <SavedDataNote query={schedule} style={{ paddingHorizontal: 16, paddingTop: 12 }} />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, padding: 16 }}>

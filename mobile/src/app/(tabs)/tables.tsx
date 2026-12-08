@@ -1,9 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Modal, RefreshControl, ScrollView, Text, View, type ViewStyle } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { Chip, Crest, GoldButton, Hit, Loading, Notice, PreferencesButton, ProjectionBar, ResultBadge, SavedDataNote, Segmented } from "@/components/ui";
+import { Chip, Crest, GoldButton, Hit, Loading, NavyHeader, Notice, ProjectionBar, ResultBadge, SavedDataNote, Segmented } from "@/components/ui";
 import { fetchPredicted, fetchStandings, fetchTeams, requestErrorText } from "@/lib/api";
 import { AGE_GROUPS, CONFERENCES, TIERS, ageGroupsFor, divisionChipLabel, tableLeagueLabel, tiersFor, type CompetitionLeague, type LeagueGender } from "@/lib/leagues";
 import { shareText } from "@/lib/maps";
@@ -29,7 +28,6 @@ function divisionOf(team: Team): Division | null {
 }
 
 export default function TablesScreen() {
-  const insets = useSafeAreaInsets();
   const favorites = useFavorites((state) => state.favoriteTeamIds);
   const activeTeamId = useSession((state) => state.activeTeamId);
   const activeDivision = useSession((state) => state.activeDivision);
@@ -119,6 +117,8 @@ export default function TablesScreen() {
     if (chosen) setActiveDivision(chosen);
   }
 
+  const headerTeam = chosen && selected.data && teamDivision && divisionKey(teamDivision) === chosenKey ? selected.data : null;
+
   async function shareProjected() {
     const rows = projected.data?.rows ?? [];
     if (!chosen || rows.length === 0) return;
@@ -137,16 +137,14 @@ export default function TablesScreen() {
       style={{ flex: 1, backgroundColor: colors.bone }}
       contentContainerStyle={{ paddingBottom: 32 }}
       contentInsetAdjustmentBehavior="never"
-      refreshControl={<RefreshControl refreshing={active.isRefetching} tintColor={colors.navy} onRefresh={() => void active.refetch()} />}
+      refreshControl={<RefreshControl refreshing={active.isRefetching} tintColor={colors.white} onRefresh={() => void active.refetch()} />}
     >
-      <View style={{ backgroundColor: colors.navy, paddingTop: insets.top + 16, paddingHorizontal: 20, paddingBottom: 18, gap: 6 }}>
-        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-          <Text style={{ color: colors.gold, fontWeight: "800" }}>TABLES</Text>
-          <PreferencesButton />
-        </View>
-        <Text style={{ color: colors.white, fontSize: 26, fontWeight: "800" }}>{chosen ? `${chosen.conference} · ${chosen.age_group}` : "Pick a division"}</Text>
-        <Text style={{ color: "rgba(255,255,255,0.75)" }}>{chosen ? `${tableLeagueLabel(chosen.tier)} · ${chosen.gender === "girls" ? "Girls" : "Boys"}` : ""}</Text>
-      </View>
+      <NavyHeader
+        title={chosen ? `${chosen.conference} · ${chosen.age_group}` : "Tables"}
+        subtitle={chosen ? `${tableLeagueLabel(chosen.tier)} · ${chosen.gender === "girls" ? "Girls" : "Boys"}` : null}
+        logoName={headerTeam?.name}
+        logoUri={headerTeam?.logo_url}
+      />
       <View style={{ padding: 16, gap: 14 }}>
         <SavedDataNote query={active} />
         <Segmented
