@@ -274,7 +274,16 @@ export default function PlacesScreen() {
         ) : null}
         {locations.data && section === "ratings" ? (
           <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 32 }} refreshControl={refresh}>
-            <ClubRatings scores={locations.data.aggregate} />
+            <ClubRatings
+              scores={locations.data.aggregate}
+              onAdd={() => {
+                if (!token || token === "preview" || !clubId) {
+                  router.push(signInPath(`/places?club=${encodeURIComponent(clubId ?? "")}`) as Href);
+                  return;
+                }
+                router.push(`/rating?club=${encodeURIComponent(clubId)}` as Href);
+              }}
+            />
           </ScrollView>
         ) : null}
       </View>
@@ -336,7 +345,7 @@ async function voteTip(
   }
 }
 
-function ClubRatings({ scores }: { scores: LocationAggregate }) {
+function ClubRatings({ scores, onAdd }: { scores: LocationAggregate; onAdd: () => void }) {
   const line = scores.ratings_count === 0 || scores.overall == null
     ? "No ratings yet"
     : `${scoreText(scores.overall)} overall · ${countLabel(scores.ratings_count, "rating", "ratings")}`;
@@ -358,6 +367,9 @@ function ClubRatings({ scores }: { scores: LocationAggregate }) {
             </View>
           );
         })}
+      </View>
+      <View style={{ alignSelf: "stretch", flexDirection: "row", justifyContent: "flex-end" }}>
+        <GoldButton label="Add a rating" onPress={onAdd} />
       </View>
     </View>
   );

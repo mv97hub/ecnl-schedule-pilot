@@ -63,6 +63,28 @@ function between(source: string, start: string, end: string): string {
   return source.slice(from, to);
 }
 
+test("add a rating sits under the scores and saves through the existing rate API", () => {
+  const form = readFileSync(new URL("../components/AddRating.tsx", import.meta.url), "utf8");
+  const screen = readFileSync(new URL("../app/rating.tsx", import.meta.url), "utf8");
+  const appJson = readFileSync(new URL("../../app.json", import.meta.url), "utf8");
+  for (const label of ["Field quality", "Referees", "Parent vibe", "Parking", "Amenities"]) {
+    assert.equal(form.split(`label: "${label}"`).length - 1, 1);
+  }
+  assert.match(form, /postRating/);
+  assert.match(form, /label=\{saving \? "Saving" : "Save"\}/);
+  assert.doesNotMatch(form, /TextInput|HOTEL|RESTAURANT|SIDELINE_TIP/);
+  assert.match(screen, /invalidateQueries\(\{ queryKey: \["locations", "club"\] \}\)/);
+  assert.match(screen, /router\.back\(\)/);
+  assert.match(appJson, /"version": "1\.1\.5"/);
+  const clubRatings = places.slice(places.indexOf("function ClubRatings"), places.indexOf("function ClubThings"));
+  assert.ok(clubRatings.indexOf("No ratings yet") < clubRatings.indexOf("CLUB_SCORES.map"));
+  assert.ok(clubRatings.indexOf("CLUB_SCORES.map") < clubRatings.indexOf('label="Add a rating"'));
+  assert.match(between(places, 'section === "ratings"', "function nextGameLine"), /\/rating\?club=/);
+  assert.doesNotMatch(between(places, 'section === "maps"', 'section === "fields"'), /Add a rating|\/rating\?club=/);
+  assert.doesNotMatch(between(places, 'section === "fields"', 'section === "tips"'), /Add a rating|\/rating\?club=/);
+  assert.doesNotMatch(between(places, 'section === "tips"', 'section === "ratings"'), /Add a rating|\/rating\?club=/);
+});
+
 test("the field screen stacks the tip icons, scorecard, map, and lists", () => {
   const addTip = detail.indexOf('label="Add a family tip"');
   const counts = detail.indexOf("<TipCounts");
