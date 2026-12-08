@@ -1,8 +1,8 @@
 import { Stack, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Modal, ScrollView, Text, TextInput, View } from "react-native";
 
-import { Card, GoldButton, Hit, Loading, OutlineButton } from "@/components/ui";
+import { Card, GoldButton, Hit, Loading, OutlineButton, SheetDoneButton } from "@/components/ui";
 import { ApiError, deleteHomeAddress, fetchAuthMe, putHomeAddress } from "@/lib/api";
 import { useAccount } from "@/store/account";
 import { colors } from "@/theme";
@@ -107,11 +107,7 @@ export default function HomeAddressScreen() {
       <Stack.Screen
         options={{
           title: "Home address",
-          headerRight: () => (
-            <Pressable accessibilityRole="button" accessibilityLabel="Done" onPress={() => router.back()} hitSlop={8} style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 4 }}>
-              <Text style={{ color: colors.navy, fontSize: 17, fontWeight: "700" }}>Done</Text>
-            </Pressable>
-          ),
+          headerRight: () => <SheetDoneButton onPress={() => router.back()} />,
         }}
       />
       <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1, backgroundColor: colors.bone }} contentContainerStyle={{ padding: 20, gap: 12, paddingBottom: 40 }}>

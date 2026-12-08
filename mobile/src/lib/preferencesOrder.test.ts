@@ -7,12 +7,14 @@ test("signed-in preferences lists Favorite Teams, home address, the account card
   const teams = screen.lastIndexOf('label="Favorite Teams"');
   const home = screen.indexOf('label="Home address"');
   const card = screen.indexOf("user.display_name");
-  const signOut = screen.indexOf('GoldButton label="Sign out"');
+  const signOut = screen.indexOf("<AccountSignOut");
   const remove = screen.indexOf('label="Delete account"');
   assert.doesNotMatch(screen, /label="Favorites"/);
+  assert.doesNotMatch(screen, /GoldButton label="Sign out"/);
   assert.ok(teams > 0 && teams < home && home < card && card < signOut && signOut < remove);
-  assert.match(screen, /color: colors\.navy, fontSize: 17, fontWeight: "800" \}\}>Done</);
-  assert.match(screen, /accessibilityLabel="Done" onPress=\{\(\) => router\.back\(\)\}/);
+  assert.match(screen, /SheetDoneButton onPress=\{\(\) => router\.back\(\)\}/);
+  assert.match(screen, /alignSelf: "flex-start", backgroundColor: colors\.white, borderWidth: 1, borderColor: colors\.navy/);
+  assert.match(screen, /fontSize: 13, fontWeight: "600" \}\}>Sign out/);
 });
 
 test("signed-out preferences opens favorite teams, then a sign-in pop-up with skip", () => {
@@ -23,19 +25,33 @@ test("signed-out preferences opens favorite teams, then a sign-in pop-up with sk
   assert.match(screen, /router\.push\("\/profile-favorites"/);
   assert.match(screen, /<SignInButtons from="profile" next=\{null\} \/>/);
   assert.match(screen, /label="Skip" onPress=\{\(\) => setSignInOpen\(false\)\}/);
+  assert.match(screen, /visible=\{signInOpen && !user\}/);
+  assert.match(screen, /if \(user\) setSignInOpen\(false\)/);
   assert.doesNotMatch(screen, /FavoritesEditor|markSignInSeen|Skip sign-in/);
 });
 
-test("home address sheet closes from a navy Done button and still changes or clears", () => {
-  const screen = readFileSync(new URL("../app/home-address.tsx", import.meta.url), "utf8");
-  assert.match(screen, /color: colors\.navy, fontSize: 17, fontWeight: "700" \}\}>Done</);
-  assert.match(screen, /onPress=\{\(\) => router\.back\(\)\}/);
-  assert.match(screen, /label="Change"/);
-  assert.match(screen, /onPress=\{\(\) => setEditing\(true\)\}/);
-  assert.match(screen, /label="Clear"/);
-  assert.match(screen, /onPress=\{\(\) => void clear\(\)\}/);
-  const done = screen.indexOf(">Done<");
-  const change = screen.indexOf('label="Change"');
-  const clear = screen.indexOf('label="Clear"');
+test("home address and favorite teams close from the same gold Done pill", () => {
+  const home = readFileSync(new URL("../app/home-address.tsx", import.meta.url), "utf8");
+  const favorites = readFileSync(new URL("../app/profile-favorites.tsx", import.meta.url), "utf8");
+  const ui = readFileSync(new URL("../components/ui.tsx", import.meta.url), "utf8");
+  const theme = readFileSync(new URL("../theme.ts", import.meta.url), "utf8");
+  assert.match(home, /SheetDoneButton onPress=\{\(\) => router\.back\(\)\}/);
+  assert.doesNotMatch(home, />Done</);
+  assert.match(home, /label="Change"/);
+  assert.match(home, /onPress=\{\(\) => setEditing\(true\)\}/);
+  assert.match(home, /label="Clear"/);
+  assert.match(home, /onPress=\{\(\) => void clear\(\)\}/);
+  const done = home.indexOf("SheetDoneButton");
+  const change = home.indexOf('label="Change"');
+  const clear = home.indexOf('label="Clear"');
   assert.ok(done > 0 && done < change && change < clear);
+  assert.match(favorites, /title: "Favorites"/);
+  assert.match(favorites, /SheetDoneButton onPress=\{close\}/);
+  assert.doesNotMatch(favorites, /onDone|doneLabel|GoldButton|>Done</);
+  assert.match(ui, /function SheetDoneButton/);
+  assert.match(ui, /accessibilityLabel="Done"/);
+  assert.match(ui, /backgroundColor: colors\.gold/);
+  assert.match(ui, /color: colors\.navy, fontSize: 15, fontWeight: "800" \}\}>Done/);
+  assert.match(theme, /gold: "#F2B705"/);
+  assert.match(theme, /navy: "#14284B"/);
 });
