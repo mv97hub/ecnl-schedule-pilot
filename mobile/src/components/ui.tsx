@@ -131,6 +131,23 @@ export function GoldButton({ label, onPress, disabled }: { label: string; onPres
   );
 }
 
+/** Small gold pill for the top right of a sheet. Navy text on gold (#F2B705). */
+export function SheetDoneButton({ onPress }: { onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Done"
+      onPress={onPress}
+      hitSlop={8}
+      style={{ minHeight: 44, justifyContent: "center", paddingLeft: 8 }}
+    >
+      <View style={{ backgroundColor: colors.gold, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5 }}>
+        <Text style={{ color: colors.navy, fontSize: 15, fontWeight: "800" }}>Done</Text>
+      </View>
+    </Pressable>
+  );
+}
+
 export function OutlineButton({ label, onPress }: { label: string; onPress: () => void }) {
   return (
     <Hit label={label} onPress={onPress} style={{ borderRadius: 12, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.white, paddingHorizontal: 14, alignItems: "center" }}>
