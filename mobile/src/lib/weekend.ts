@@ -1,3 +1,4 @@
+import { teamDisplayLabel } from "./format.ts";
 import type { WeekendGame, WeekendNote, WeekendTeam } from "./types.ts";
 
 function kickoffClock(startsAt: string, timeZone: string): string {
@@ -47,8 +48,7 @@ export function dayLabel(day: string): string {
 }
 
 export function squadLabel(game: Pick<WeekendGame, "squad">): string {
-  const side = game.squad.gender === "girls" ? "Girls" : "Boys";
-  return `${game.squad.age_group} ${side}`;
+  return teamDisplayLabel(game.squad);
 }
 
 function regionalLeague(tier: string | null | undefined): boolean {
@@ -70,12 +70,9 @@ export function teamChip(team: WeekendTeam, teams: readonly WeekendTeam[] = []):
   return sharesLabel ? `${base} · ${team.name}` : base;
 }
 
-/** Scrollable home filter. Always the club name, age, and side, plus RL when that team is RL. */
+/** Scrollable home filter. Sex initial, age, full name, then RL or AC. */
 export function teamFilterLabel(team: WeekendTeam): string {
-  const side = team.gender === "girls" ? "Girls" : "Boys";
-  const mark = regionalLeague(team.tier) ? " RL" : "";
-  const name = team.name.replace(/\s+-\s*$/, "").replace(/\s+/g, " ").trim();
-  return name ? `${name} · ${team.age_group} ${side}${mark}` : `${team.age_group} ${side}${mark}`;
+  return teamDisplayLabel(team);
 }
 
 /** Tap selects or unselects. The last selected team stays on. */

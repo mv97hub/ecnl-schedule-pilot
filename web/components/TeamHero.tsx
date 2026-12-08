@@ -2,7 +2,7 @@ import Link from "next/link";
 
 import { ClubMark } from "@/components/ClubMark";
 import { ResultMark } from "@/components/ResultMark";
-import { easternStamp, goalDifference } from "@/lib/format";
+import { easternStamp, goalDifference, teamDisplayLabel } from "@/lib/format";
 import type { LeagueGender } from "@/lib/leagues";
 import type { Game, Team, TeamRecordSummary } from "@/lib/types";
 
@@ -23,7 +23,6 @@ export function TeamHero({
   team,
   summary,
   games,
-  ageLabel,
   logoUrl,
   clubId,
   gender,
@@ -31,7 +30,6 @@ export function TeamHero({
   team: Team;
   summary: TeamRecordSummary;
   games: Game[];
-  ageLabel: string;
   logoUrl?: string | null;
   clubId?: number | null;
   gender: LeagueGender;
@@ -58,7 +56,7 @@ export function TeamHero({
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <div className="flex min-w-0 items-center gap-3">
           {clubId != null ? (
-            <Link href={`/clubs/${clubId}`} aria-label={`${team.name} club`} className="shrink-0 rounded-lg">
+            <Link href={`/clubs/${clubId}`} aria-label={`${teamDisplayLabel({ ...team, gender })} club`} className="shrink-0 rounded-lg">
               <ClubMark name={team.name} src={logoUrl} />
             </Link>
           ) : (
@@ -68,12 +66,11 @@ export function TeamHero({
             <h2 className="text-xl font-semibold tracking-tight text-navy">
               {clubId != null ? (
                 <Link href={`/clubs/${clubId}`} className="underline-offset-4 hover:underline">
-                  {team.name}
+                  {teamDisplayLabel({ ...team, gender })}
                 </Link>
               ) : (
-                team.name
+                teamDisplayLabel({ ...team, gender })
               )}
-              <span className="ml-2 text-sm font-medium text-stone-500">{ageLabel}</span>
             </h2>
             <p className="text-xs text-stone-500">
               {team.city ? `${team.city}${team.state ? `, ${team.state}` : ""}` : null}

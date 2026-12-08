@@ -12,6 +12,7 @@ import { Card, Crest, Hit, Loading, Notice, PreferencesButton } from "@/componen
 import { fetchSchedule, fetchWeekend } from "@/lib/api";
 import { loadDeviceWeekend } from "@/lib/deviceWeekend";
 import { placePath } from "@/lib/finishSignIn";
+import { teamDisplayLabel } from "@/lib/format";
 import { easternDay, homeWindowEnd, sliderRangeEnd } from "@/lib/homeScreen";
 import { lastPlayedChips, type RecentChip } from "@/lib/recentGames";
 import {
@@ -86,7 +87,7 @@ export function SignedInHome({ token }: { token: string | null }) {
   const recentChips = lastPlayedChips(
     recentTeams.flatMap((team, index) => {
       if (!enabledTeams.includes(team.id)) return [];
-      const squadLabel = `${team.age_group} ${team.gender === "girls" ? "Girls" : "Boys"}`;
+      const squadLabel = teamDisplayLabel(team);
       return (scheduleQueries[index]?.data?.games ?? []).map((game) => ({
         id: game.id,
         startsAt: game.starts_at,

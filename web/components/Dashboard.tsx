@@ -15,7 +15,7 @@ import { SeasonTimeline } from "@/components/SeasonTimeline";
 import { TeamHero } from "@/components/TeamHero";
 import { TeamSelector } from "@/components/TeamSelector";
 import { fetchDataRefresh, fetchSchedule, fetchTeams, fetchTeamsByIds } from "@/lib/api";
-import { formatDataAsOf } from "@/lib/format";
+import { formatDataAsOf, teamDisplayLabel } from "@/lib/format";
 import { useAccount } from "@/lib/useAccount";
 import { AGE_GROUPS, ageGroupsFor, leagueQuery, parseCompetition, parseLeagueGender, storedTier, tierLabel, tiersFor, type CompetitionLeague, type LeagueGender, type TierName } from "@/lib/leagues";
 import { rememberSquad, rememberedSquad, shortConference } from "@/lib/selection";
@@ -257,7 +257,6 @@ export function Dashboard() {
   );
   const selected = teams.find((team) => team.id === selectedId) ?? null;
   const visible = selected && teamTier(selected) === tier && selected.conference === conference && selected.age_group === ageGroup ? selected : null;
-  const ageLabel = ageOptions.find((item) => item.value === ageGroup)?.label ?? ageGroup;
   const shownGames = games.filter((game) => {
     if (filter !== "all" && game.side !== filter) return false;
     if (eventFilter !== "all" && eventKind(game) !== eventFilter) return false;
@@ -468,9 +467,9 @@ export function Dashboard() {
       </header>
 
       <main className="mx-auto max-w-6xl px-6 py-8">
-        {visible && conference && <BreadcrumbTrail items={[tier, conference, visible.name, ageLabel]} />}
+        {visible && conference && <BreadcrumbTrail items={[tier, conference, teamDisplayLabel({ ...visible, gender })]} />}
         {visible && summary && (
-          <TeamHero team={visible} summary={summary} games={games} ageLabel={ageLabel} logoUrl={teamLogo} clubId={clubId} gender={gender} />
+          <TeamHero team={visible} summary={summary} games={games} logoUrl={teamLogo} clubId={clubId} gender={gender} />
         )}
         {visible && conferenceGames.length > 0 && <SeasonTimeline games={conferenceGames} />}
 
@@ -510,11 +509,11 @@ export function Dashboard() {
               ) : shownGames.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-16 text-center text-slate-500">No games in this filter.</div>
               ) : (
-                <ScheduleBoard games={shownGames} view={view} teamName={visible.name} teamId={visible.id} teamLogo={teamLogo} clubKeys={clubKeys} />
+                <ScheduleBoard games={shownGames} view={view} teamName={teamDisplayLabel({ ...visible, gender })} teamId={visible.id} teamLogo={teamLogo} clubKeys={clubKeys} />
               )}
             </div>
             <aside className="min-w-0" aria-label="Season calendar">
-              <CalendarView games={shownGames} teamName={visible.name} teamId={visible.id} clubKeys={clubKeys} />
+              <CalendarView games={shownGames} teamName={teamDisplayLabel({ ...visible, gender })} teamId={visible.id} clubKeys={clubKeys} />
             </aside>
           </div>
         )}

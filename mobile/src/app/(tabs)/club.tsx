@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Card, Crest, Hit, Loading, Notice, PreferencesButton, ResultBadge, SavedDataNote } from "@/components/ui";
 import { fetchClub, fetchClubChoices, fetchTeams } from "@/lib/api";
+import { teamDisplayLabel } from "@/lib/format";
 import { openMaps } from "@/lib/maps";
 import { ordinal, signed, wdl } from "@/lib/present";
 import { useFavorites } from "@/store/favorites";
@@ -123,6 +124,15 @@ function ClubBody({ detail, onSquad, onYourClub }: { detail: ClubDetail; onSquad
   function toggle(key: keyof typeof open) {
     setOpen((current) => ({ ...current, [key]: !current[key] }));
   }
+  function playedLabel(squad: { team_id: number; age_group: string; gender: "boys" | "girls"; tier: string }): string {
+    const named = detail.squads.find((item) => item.id === squad.team_id);
+    return teamDisplayLabel({
+      name: named?.name || detail.name,
+      age_group: squad.age_group,
+      gender: squad.gender,
+      tier: squad.tier,
+    });
+  }
   return (
     <View style={{ padding: 20, gap: 16 }}>
       <View style={{ alignItems: "center", gap: 8 }}>
@@ -146,13 +156,12 @@ function ClubBody({ detail, onSquad, onYourClub }: { detail: ClubDetail; onSquad
         {detail.squads.map((squad) => (
           <Hit
             key={squad.id}
-            label={`Open ${squad.name} ${squad.age_group}`}
+            label={`Open ${teamDisplayLabel(squad)}`}
             onPress={() => onSquad(squad)}
             style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.line }}
           >
             <View style={{ flex: 1 }}>
-              <Text style={{ color: colors.ink, fontWeight: "700" }}>{squad.name}</Text>
-              <Text style={{ color: colors.secondary, marginTop: 2 }}>{squadLine(squad)}</Text>
+              <Text style={{ color: colors.ink, fontWeight: "700" }}>{teamDisplayLabel(squad)}</Text>
             </View>
             <Text style={{ color: colors.navy, fontWeight: "800", fontVariant: ["tabular-nums"] }}>{squad.conference_rank == null ? "—" : ordinal(squad.conference_rank)}</Text>
           </Hit>
@@ -173,7 +182,7 @@ function ClubBody({ detail, onSquad, onYourClub }: { detail: ClubDetail; onSquad
             {card.squads.map((squad) => (
               <View key={squad.game_id} style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8 }}>
                 {squad.result ? <ResultBadge result={squad.result} score={squad.goals_for != null && squad.goals_against != null ? `${squad.goals_for}–${squad.goals_against}` : null} /> : null}
-                <Text style={{ color: colors.ink }}>{squad.age_group} {squad.gender === "girls" ? "Girls" : "Boys"}</Text>
+                <Text style={{ color: colors.ink }}>{playedLabel(squad)}</Text>
               </View>
             ))}
           </Card>
@@ -190,7 +199,7 @@ function ClubBody({ detail, onSquad, onYourClub }: { detail: ClubDetail; onSquad
             </View>
             {opponent.squads.map((squad) => (
               <Text key={`${squad.team_id}-${squad.game_date}`} style={{ color: colors.secondary, marginTop: 6 }}>
-                {squad.age_group} {squad.gender === "girls" ? "Girls" : "Boys"} · {squad.game_date}
+                {playedLabel(squad)} · {squad.game_date}
               </Text>
             ))}
           </Card>
@@ -211,12 +220,6 @@ function ClubBody({ detail, onSquad, onYourClub }: { detail: ClubDetail; onSquad
       </Fold>
     </View>
   );
-}
-
-function squadLine(squad: ClubSquad): string {
-  const side = squad.gender === "girls" ? "Girls" : "Boys";
-  const tier = squad.tier === "ECNL-RL" ? "RL" : squad.tier;
-  return `${squad.age_group} ${side} ${tier} · ${squad.conference}`;
 }
 
 function Fold({ title, open, onPress, children }: { title: string; open: boolean; onPress: () => void; children: ReactNode }) {

@@ -7,8 +7,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Card, Chip, Crest, EdgeMeter, GoldButton, Hit, Loading, Notice, PreferencesButton, ResultBadge, SavedDataNote, Segmented } from "@/components/ui";
 import { fetchDashboard, fetchHeadToHead, fetchTeams, websiteOrigin } from "@/lib/api";
+import { teamDisplayLabel } from "@/lib/format";
 import { matchupSearch } from "@/lib/formatShareText";
-import { leagueOfTier, leagueQuery, tierLabel, type CompetitionLeague, type LeagueGender } from "@/lib/leagues";
+import { leagueOfTier, leagueQuery, type CompetitionLeague, type LeagueGender } from "@/lib/leagues";
 import { shareText } from "@/lib/maps";
 import { verdictSentence } from "@/lib/present";
 import { useFavorites } from "@/store/favorites";
@@ -16,20 +17,13 @@ import { useSession } from "@/store/session";
 import { colors, resultColor } from "@/theme";
 import type { CommonGame, CommonOpponent, CountRecord, DirectMatch, FormGame, SplitRecord, TeamTape } from "@/lib/types";
 
-/** "B U15 · ECNL" or "G U16 · ECNL-RL". The letter is omitted until gender is known. */
-function squadIdentity(ageGroup: string | null | undefined, tier: string | null | undefined, gender: LeagueGender | null | undefined): string {
-  const mark = gender === "girls" ? "G" : gender === "boys" ? "B" : "";
-  const age = ageGroup?.trim() ?? "";
-  const level = tierLabel(tier);
-  const who = [mark, age].filter(Boolean).join(" ");
-  if (who && level) return `${who} · ${level}`;
-  return who || level;
-}
-
-/** Club name plus squad identity, for example "Florida Kraze Krush B U15 · ECNL". */
-function squadLabel(name: string, identity: string | null | undefined): string {
-  const line = identity?.trim();
-  return line ? `${name} ${line}` : name;
+function namedTeam(
+  team: { name: string; age_group: string; tier?: string | null } | null | undefined,
+  gender: LeagueGender | null | undefined,
+  fallback = "",
+): string {
+  if (!team?.name) return fallback;
+  return teamDisplayLabel({ name: team.name, age_group: team.age_group, gender, tier: team.tier });
 }
 
 function isPng(bytes: Uint8Array): boolean {
@@ -86,16 +80,16 @@ export default function MatchupScreen() {
   const cardB = dashboard.data?.teams.find((team) => team.id === teamB);
   const genderA = sideA.data?.gender ?? cardA?.gender ?? sideB.data?.gender ?? cardB?.gender;
   const genderB = sideB.data?.gender ?? cardB?.gender ?? sideA.data?.gender ?? cardA?.gender;
-  const leftIdentity = left ? squadIdentity(left.age_group, left.tier, genderA) : "";
-  const rightIdentity = right ? squadIdentity(right.age_group, right.tier, genderB) : "";
+  const leftLabel = namedTeam(left, genderA);
+  const rightLabel = namedTeam(right, genderB, "Opponent");
   const lockedGender: LeagueGender | undefined = slot === "b" ? (sideA.data?.gender ?? cardA?.gender) : undefined;
   const lockedLeague: CompetitionLeague | undefined = slot === "b" ? leagueOfTier(sideA.data?.tier ?? cardA?.tier) : undefined;
 
   async function share() {
     if (!report.data || !left || !right || teamA == null || teamB == null || teamA === teamB || sharing.current) return;
     sharing.current = true;
-    const sentence = verdictSentence(report.data.scouting_report, left.name, right.name);
-    const message = `Premier Gameday HQ\n${left.name} vs ${right.name}\n${sentence}\n${report.data.scouting_report.projected_tempo}\nNot affiliated with ECNL.`;
+    const sentence = verdictSentence(report.data.scouting_report, leftLabel, rightLabel);
+    const message = `Premier Gameday HQ\n${leftLabel} vs ${rightLabel}\n${sentence}\n${report.data.scouting_report.projected_tempo}\nNot affiliated with ECNL.`;
     const gender = cardA?.gender ?? cardB?.gender;
     try {
       await presentMatchupImage(teamA, teamB, gender);
@@ -124,13 +118,13 @@ export default function MatchupScreen() {
           </View>
         </View>
         <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-          <Slot name={left?.name ?? "Your team"} identity={leftIdentity} logo={left?.logo_url} onPress={() => setSlot("a")} />
+          <Slot name={left ? leftLabel : "Your team"} logo={left?.logo_url} onPress={() => setSlot("a")} />
           <Text style={{ color: colors.white, fontWeight: "800", marginTop: 22 }}>vs</Text>
-          <Slot name={right?.name ?? "Opponent"} identity={rightIdentity} logo={right?.logo_url} onPress={() => setSlot("b")} />
+          <Slot name={right ? rightLabel : "Opponent"} logo={right?.logo_url} onPress={() => setSlot("b")} />
         </View>
         {report.data && left && right ? (
           <View style={{ gap: 8 }}>
-            <Text style={{ color: colors.white, fontSize: 26, fontWeight: "800" }}>{verdictSentence(report.data.scouting_report, squadLabel(left.name, leftIdentity), squadLabel(right.name, rightIdentity))}</Text>
+            <Text style={{ color: colors.white, fontSize: 26, fontWeight: "800" }}>{verdictSentence(report.data.scouting_report, leftLabel, rightLabel)}</Text>
             <EdgeMeter value={report.data.scouting_report.edge_meter} favored={report.data.scouting_report.favored_team} />
             <Text style={{ alignSelf: "flex-start", backgroundColor: colors.gold, color: colors.navy, fontWeight: "800", paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, overflow: "hidden" }}>
               {report.data.scouting_report.projected_tempo}
@@ -154,18 +148,18 @@ export default function MatchupScreen() {
                 { value: "common", label: "Common" },
               ]}
             />
-            {view === "stats" && left && right ? <StatsTable left={left} right={right} leftIdentity={leftIdentity} rightIdentity={rightIdentity} /> : null}
+            {view === "stats" && left && right ? <StatsTable left={left} right={right} leftLabel={leftLabel} rightLabel={rightLabel} /> : null}
             {view === "direct" && left ? (
               <DirectMeetings
                 games={report.data.direct_matches.games}
                 summary={report.data.direct_matches.summary}
                 leftId={left.team_id}
-                leftName={squadLabel(left.name, leftIdentity)}
-                rightName={squadLabel(right?.name ?? "Opponent", rightIdentity)}
+                leftName={leftLabel}
+                rightName={right ? rightLabel : "Opponent"}
               />
             ) : null}
             {view === "common" && left && right ? (
-              <CommonOpponents rows={report.data.common_opponents} leftName={squadLabel(left.name, leftIdentity)} rightName={squadLabel(right.name, rightIdentity)} />
+              <CommonOpponents rows={report.data.common_opponents} leftName={leftLabel} rightName={rightLabel} />
             ) : null}
           </>
         ) : null}
@@ -185,14 +179,12 @@ export default function MatchupScreen() {
   );
 }
 
-function Slot({ name, identity, logo, onPress }: { name: string; identity?: string; logo?: string | null; onPress: () => void }) {
-  const line = identity?.trim();
+function Slot({ name, logo, onPress }: { name: string; logo?: string | null; onPress: () => void }) {
   return (
     <View style={{ flex: 1, alignItems: "center" }}>
-      <Hit label={`Change ${squadLabel(name, line)}`} onPress={onPress} style={{ alignSelf: "stretch", alignItems: "center", gap: 6 }}>
+      <Hit label={`Change ${name}`} onPress={onPress} style={{ alignSelf: "stretch", alignItems: "center", gap: 6 }}>
         <Crest uri={logo} name={name} size={56} />
-        <Text style={{ color: colors.white, fontWeight: "800", textAlign: "center" }} numberOfLines={2}>{name}</Text>
-        {line ? <Text style={{ color: colors.white, fontSize: 13, fontWeight: "700", textAlign: "center" }}>{line}</Text> : null}
+        <Text style={{ color: colors.white, fontWeight: "800", textAlign: "center" }}>{name}</Text>
       </Hit>
     </View>
   );
@@ -280,7 +272,7 @@ function FormMarks({ games, align }: { games: FormGame[]; align: "left" | "right
   );
 }
 
-function StatsTable({ left, right, leftIdentity, rightIdentity }: { left: TeamTape; right: TeamTape; leftIdentity: string; rightIdentity: string }) {
+function StatsTable({ left, right, leftLabel, rightLabel }: { left: TeamTape; right: TeamTape; leftLabel: string; rightLabel: string }) {
   const rows: { label: string; left: ReactNode; right: ReactNode; lead: Side }[] = [
     {
       label: "Conference rank",
@@ -333,17 +325,11 @@ function StatsTable({ left, right, leftIdentity, rightIdentity }: { left: TeamTa
   ];
   return (
     <Card>
-      <View accessibilityLabel={`${squadLabel(left.name, leftIdentity)} on the left, ${squadLabel(right.name, rightIdentity)} on the right`} style={{ gap: 2 }}>
+      <View accessibilityLabel={`${leftLabel} on the left, ${rightLabel} on the right`} style={{ gap: 2 }}>
         <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, paddingBottom: 6 }}>
-          <View style={{ flex: 1 }}>
-            <Text style={{ color: colors.navy, fontWeight: "800", textAlign: "left" }} numberOfLines={3}>{left.name}</Text>
-            {leftIdentity ? <Text style={{ color: colors.secondary, fontSize: 13, fontWeight: "700", textAlign: "left" }}>{leftIdentity}</Text> : null}
-          </View>
+          <Text style={{ color: colors.navy, fontWeight: "800", textAlign: "left", flex: 1 }}>{leftLabel}</Text>
           <View style={{ width: 92 }} />
-          <View style={{ flex: 1 }}>
-            <Text style={{ color: colors.navy, fontWeight: "800", textAlign: "right" }} numberOfLines={3}>{right.name}</Text>
-            {rightIdentity ? <Text style={{ color: colors.secondary, fontSize: 13, fontWeight: "700", textAlign: "right" }}>{rightIdentity}</Text> : null}
-          </View>
+          <Text style={{ color: colors.navy, fontWeight: "800", textAlign: "right", flex: 1 }}>{rightLabel}</Text>
         </View>
         {rows.map((row) => (
           <View key={row.label} style={{ flexDirection: "row", alignItems: "center", gap: 8, borderTopWidth: 1, borderTopColor: colors.line, paddingVertical: 6 }}>
@@ -421,11 +407,11 @@ function CommonOpponents({ rows, leftName, rightName }: { rows: CommonOpponent[]
           <Text style={{ color: colors.ink, fontWeight: "800" }}>{opponent.name}</Text>
           <View style={{ flexDirection: "row", gap: 12, marginTop: 8 }}>
             <View style={{ flex: 1, gap: 2 }}>
-              <Text style={{ color: colors.secondary, fontSize: 12 }} numberOfLines={3}>{leftName}</Text>
+              <Text style={{ color: colors.secondary, fontSize: 12 }}>{leftName}</Text>
               <Text style={{ color: colors.ink, fontWeight: "700" }}>{sideResults(opponent.team_a_games)}</Text>
             </View>
             <View style={{ flex: 1, gap: 2 }}>
-              <Text style={{ color: colors.secondary, fontSize: 12 }} numberOfLines={3}>{rightName}</Text>
+              <Text style={{ color: colors.secondary, fontSize: 12 }}>{rightName}</Text>
               <Text style={{ color: colors.ink, fontWeight: "700" }}>{sideResults(opponent.team_b_games)}</Text>
             </View>
           </View>
@@ -485,9 +471,9 @@ function TeamSheet({
           style={{ minHeight: 44, borderRadius: 12, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 12, color: colors.ink }}
         />
         {rows.slice(0, 20).map((team) => (
-          <Hit key={team.id} label={team.name} onPress={() => onPick(team.id)} style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
+          <Hit key={team.id} label={teamDisplayLabel({ ...team, gender: who })} onPress={() => onPick(team.id)} style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
             <Crest uri={team.logo_url} name={team.name} size={32} />
-            <Text style={{ color: colors.ink, fontWeight: "800", flex: 1 }}>{team.name} · {team.age_group} · {tierLabel(team.tier)}</Text>
+            <Text style={{ color: colors.ink, fontWeight: "800", flex: 1 }}>{teamDisplayLabel({ ...team, gender: who })}</Text>
           </Hit>
         ))}
         <GoldButton label="Close" onPress={onClose} />

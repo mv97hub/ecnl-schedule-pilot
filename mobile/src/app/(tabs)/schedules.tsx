@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Chip, Crest, GoldButton, Hit, Loading, Notice, OutlineButton, PreferencesButton, ResultBadge, SavedDataNote, Segmented } from "@/components/ui";
 import { fetchSchedule, fetchTeams } from "@/lib/api";
-import { formatKickoff, scheduleChipLabel } from "@/lib/format";
+import { formatKickoff, scheduleChipLabel, teamDisplayLabel } from "@/lib/format";
 import { CONFERENCES, TIERS, ageGroupsFor, leagueQuery, tierLabel, tiersFor, type CompetitionLeague, type LeagueGender } from "@/lib/leagues";
 import { conferenceNames, countdown, kickoffStillAhead, placeLabel, shortConference, teamScoreline, wdlFromSummary } from "@/lib/present";
 import { useFavorites } from "@/store/favorites";
@@ -111,9 +111,9 @@ export default function SchedulesScreen() {
           <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
             <Crest uri={schedule.data?.logo_url} name={team?.name ?? "Team"} size={52} />
             <View style={{ flex: 1 }}>
-              <Text style={{ color: colors.white, fontSize: 24, fontWeight: "800" }}>{team?.name ?? "Schedules"}</Text>
+              <Text style={{ color: colors.white, fontSize: 24, fontWeight: "800" }}>{team ? teamDisplayLabel(team) : "Schedules"}</Text>
               <Text style={{ color: "rgba(255,255,255,0.8)" }}>
-                {team ? `${team.age_group} · ${tierLabel(team.tier)} · ${summary?.conference ?? shortConference(team.conference)}` : "Pick a team"}
+                {team ? (summary?.conference ?? shortConference(team.conference)) : "Pick a team"}
               </Text>
             </View>
             <PreferencesButton />
@@ -317,12 +317,9 @@ function BrowseSheet({ visible, onClose, onPick }: { visible: boolean; onClose: 
           style={{ minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.white, paddingHorizontal: 12, color: colors.ink }}
         />
         {rows.slice(0, 20).map((team) => (
-          <Hit key={team.id} label={team.name} onPress={() => onPick(team.id)} style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+          <Hit key={team.id} label={teamDisplayLabel(team)} onPress={() => onPick(team.id)} style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
             <Crest uri={team.logo_url} name={team.name} size={32} />
-            <View style={{ flex: 1 }}>
-              <Text style={{ color: colors.ink, fontWeight: "800" }}>{team.name}</Text>
-              <Text style={{ color: colors.secondary }}>{team.age_group} · {shortConference(team.conference)}</Text>
-            </View>
+            <Text style={{ color: colors.ink, fontWeight: "800", flex: 1 }}>{teamDisplayLabel(team)}</Text>
           </Hit>
         ))}
         <GoldButton label="Close" onPress={onClose} />
