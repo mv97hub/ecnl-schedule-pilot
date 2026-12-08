@@ -34,6 +34,67 @@ export function homeKind(os: string, token: string | null): "weekend" | "dashboa
   return os === "android" ? "weekend" : "dashboard";
 }
 
+/**
+ * Home chips follow the device favorite list, in that order.
+ * An empty list drops every chip, including squads still sitting on a cached club-wide weekend.
+ * Home passes club games as false so that cache cannot keep the previous club's squads.
+ */
+export function homeFavoriteChips<T extends { id: number }>(
+  teams: readonly T[],
+  favoriteIds: readonly number[],
+  clubGames = false,
+): T[] {
+  if (favoriteIds.length === 0) return clubGames ? [...teams] : [];
+  const byId = new Map(teams.map((team) => [team.id, team]));
+  const chips: T[] = [];
+  const seen = new Set<number>();
+  for (const id of favoriteIds) {
+    if (seen.has(id)) continue;
+    const team = byId.get(id);
+    if (!team) continue;
+    seen.add(id);
+    chips.push(team);
+  }
+  return chips;
+}
+
+/**
+ * A club name is shown only when it was loaded for the club saved on the phone.
+ * A cached weekend from another club, or a name that arrived before that club was known, stays off Home.
+ */
+export function visibleHomeClub(
+  savedClubId: string | null | undefined,
+  loadedClubId: string | number | null | undefined,
+  cachedClubName: string | null | undefined,
+): string | null {
+  const saved = (savedClubId ?? "").trim();
+  const loaded = loadedClubId == null ? "" : String(loadedClubId).trim();
+  if (!saved || saved !== loaded) return null;
+  const name = (cachedClubName ?? "").trim();
+  return name || null;
+}
+
+/** An empty favorite list asks for teams, even when a cached weekend still lists club games. */
+export function homeShowsAddFavorites(favoriteTeamIds: readonly number[]): boolean {
+  return favoriteTeamIds.length === 0;
+}
+
+/** Keep team rows already shown so a chip can drop or move before the next weekend response. */
+export function rememberedHomeTeams<T extends { id: number }>(remembered: readonly T[], incoming: readonly T[]): T[] {
+  const byId = new Map<number, T>();
+  for (const team of remembered) byId.set(team.id, team);
+  for (const team of incoming) byId.set(team.id, team);
+  return [...byId.values()];
+}
+
+/** Selected home teams are the chips still turned on. An empty chip list clears the cache. */
+export function homeEnabledIds(chipIds: readonly number[], turnedOff: readonly number[]): number[] {
+  if (chipIds.length === 0) return [];
+  const off = new Set(turnedOff);
+  const enabled = chipIds.filter((id) => !off.has(id));
+  return enabled.length > 0 ? enabled : [...chipIds];
+}
+
 export function easternDay(instant: Date): string {
   if (Number.isNaN(instant.getTime())) return "";
   const parts = new Intl.DateTimeFormat("en-US", {

@@ -67,6 +67,24 @@ export function tableLeagueLabel(tier: string | null | undefined): string {
   return "ECNL";
 }
 
+/**
+ * Saved favorite row. Sex, age, and the club or full team name, then the league
+ * written out: ECNL, ECNL RL, MLS Next, or Academy. Never the bare word League.
+ */
+export function favoriteSlotLabel(team: {
+  name?: string | null;
+  age_group?: string | null;
+  gender?: "boys" | "girls" | null;
+  tier?: string | null;
+}): string {
+  const sex = team.gender === "girls" ? "G" : team.gender === "boys" ? "B" : "";
+  const age = (team.age_group ?? "").trim();
+  const name = (team.name ?? "").replace(/\s+/g, " ").trim();
+  const who = [sex, age, name].filter(Boolean).join(" ");
+  const league = tableLeagueLabel(team.tier);
+  return who ? `${who} · ${league}` : league;
+}
+
 /** Division filter chip. League, then age, then conference: "ECNL U13 Florida". */
 export function divisionChipLabel(division: {
   tier?: string | null;
