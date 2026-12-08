@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { ShareProjectedSheet } from "@/components/ShareProjectedSheet";
 import { fetchPredictedStandings } from "@/lib/api";
-import type { LeagueGender } from "@/lib/leagues";
+import { divisionChipLabel, type LeagueGender } from "@/lib/leagues";
 import type { PredictedCell, PredictedFixture, PredictedRow, PredictedStandings } from "@/lib/types";
 
 const POINTS_LINE = "Predicted points are current points plus max(0, 3 − opponent PPG) for each remaining game.";
@@ -172,7 +172,7 @@ export function ProjectedBoard({ filters }: { filters: ProjectedFilters }) {
         </div>
       ) : rows.length === 0 ? (
         <div className="mt-6 rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-16 text-center text-slate-500">
-          No projected table for {filters.tier} {filters.conference} {filters.ageGroup} yet.
+          No projected table for {divisionChipLabel({ tier: filters.tier, age_group: filters.ageGroup, conference: filters.conference })} yet.
         </div>
       ) : (
         <>

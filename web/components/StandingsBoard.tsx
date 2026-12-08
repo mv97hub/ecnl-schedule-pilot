@@ -9,9 +9,25 @@ import { GenderPills } from "@/components/GenderPills";
 import { ProjectedBoard } from "@/components/ProjectedBoard";
 import { ResultMark } from "@/components/ResultMark";
 import { fetchStandings, fetchTeams } from "@/lib/api";
-import { PLAYOFF_SPOTS, ageGroupsFor, leagueQuery, parseCompetition, parseLeagueGender, storedTier, tierLabel, tiersFor, type CompetitionLeague, type LeagueGender, type TierName } from "@/lib/leagues";
+import { PLAYOFF_SPOTS, ageGroupsFor, divisionChipLabel, leagueQuery, parseCompetition, parseLeagueGender, storedTier, tableLeagueLabel, tiersFor, type CompetitionLeague, type LeagueGender, type TierName } from "@/lib/leagues";
 import { rememberedSquad, shortConference } from "@/lib/selection";
 import type { StandingRow, StandingsMode, Team } from "@/lib/types";
+
+function StandingMark({ name, src }: { name: string; src?: string | null }) {
+  const [failed, setFailed] = useState(false);
+  const url = src && !failed ? src : null;
+  const initials = name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
+  return (
+    <span className="inline-flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-stone-200 text-[11px] font-semibold text-ink" data-club-mark={url ? "logo" : "placeholder"}>
+      {url ? <img src={url} alt="" className="size-full object-contain" onError={() => setFailed(true)} /> : initials || "?"}
+    </span>
+  );
+}
 
 const AGES = new Set(["U13", "U14", "U15", "U16", "U17", "U18/19"]);
 const MLS_AGES = new Set(["U13", "U14", "U15", "U16", "U17", "U19"]);
@@ -255,6 +271,14 @@ export function StandingsBoard() {
   }, [applied]);
 
   const conferenceOptions = useMemo(() => conferencesFor(roster, applied?.tier ?? "ECNL"), [roster, applied?.tier]);
+  const logoById = useMemo(() => {
+    const logos = new Map<number, string>();
+    for (const team of roster) {
+      const logo = team.logo_url?.trim();
+      if (logo) logos.set(team.id, logo);
+    }
+    return logos;
+  }, [roster]);
   const read = readQuery(searchParams);
   const view = applied ?? {
     conference: read.conference || "Southeast",
@@ -369,7 +393,7 @@ export function StandingsBoard() {
             >
               {tiersFor(view.league).map((item) => (
                 <option key={item} value={item}>
-                  {tierLabel(item)}
+                  {tableLeagueLabel(item)}
                 </option>
               ))}
             </select>
@@ -454,7 +478,7 @@ export function StandingsBoard() {
           </div>
         ) : rows.length === 0 ? (
           <div className="mt-6 rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-16 text-center text-slate-500">
-            No {view.mode === "official" ? "official" : "played"} table for {view.tier} {view.conference} {view.ageGroup} yet.
+            No {view.mode === "official" ? "official" : "played"} table for {divisionChipLabel({ tier: view.tier, age_group: view.ageGroup, conference: view.conference })} yet.
           </div>
         ) : (
           <div className="mt-4 overflow-x-auto rounded-2xl border border-stone-200 bg-white shadow-sm">
@@ -473,6 +497,7 @@ export function StandingsBoard() {
                   const qualifying = view.league !== "MLS NEXT" && row.rank <= PLAYOFF_SPOTS;
                   const selected = view.team != null && row.team_id === view.team;
                   const diff = row.goal_diff > 0 ? `+${row.goal_diff}` : String(row.goal_diff);
+                  const logo = row.team_id == null ? null : logoById.get(row.team_id);
                   return (
                     <tr
                       key={`${row.rank}-${row.team_name}`}
@@ -481,13 +506,16 @@ export function StandingsBoard() {
                     >
                       <td className="px-4 py-4 text-stone-500">{row.rank}</td>
                       <td className="px-4 py-4 font-medium text-navy">
-                        {row.team_id == null ? (
-                          row.team_name
-                        ) : (
-                          <Link href={`/?team=${row.team_id}`} className="underline-offset-4 hover:underline">
-                            {row.team_name}
-                          </Link>
-                        )}
+                        <div className="flex min-w-0 items-center gap-2">
+                          <StandingMark name={row.team_name} src={logo} />
+                          {row.team_id == null ? (
+                            <span className="min-w-0">{row.team_name}</span>
+                          ) : (
+                            <Link href={`/?team=${row.team_id}`} className="min-w-0 underline-offset-4 hover:underline">
+                              {row.team_name}
+                            </Link>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-4 text-ink">{row.games_played}</td>
                       <td className="px-4 py-4 text-ink">

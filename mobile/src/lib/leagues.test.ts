@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ageGroupsFor, clubsQuery, leagueOfTier, leagueQuery, predictedQuery, standingsQuery, teamsQuery, tierLabel, tiersFor } from "./leagues.ts";
+import { ageGroupsFor, clubsQuery, divisionChipLabel, leagueOfTier, leagueQuery, predictedQuery, standingsQuery, tableLeagueLabel, teamsQuery, tierLabel, tiersFor } from "./leagues.ts";
 
 test("league comes from tier and ECNL stays the default", () => {
   assert.equal(leagueOfTier("MLS-NEXT"), "MLS NEXT");
@@ -23,6 +23,17 @@ test("MLS ages have no birth year and ECNL ages keep theirs", () => {
     ["U13", "U14", "U15", "U16", "U17", "U19"],
   );
   assert.equal(ageGroupsFor("girls")[0]?.label, "U13 / G2013");
+});
+
+test("division chips name the four leagues and keep age and conference", () => {
+  assert.equal(divisionChipLabel({ tier: "ECNL", age_group: "U13", conference: "Florida" }), "ECNL U13 Florida");
+  assert.equal(divisionChipLabel({ tier: "ECNL-RL", age_group: "U16", conference: "Florida - North" }), "ECNL RL U16 Florida - North");
+  assert.equal(divisionChipLabel({ tier: "ECNL RL", age_group: "U16", conference: "Florida" }), "ECNL RL U16 Florida");
+  assert.equal(divisionChipLabel({ tier: "MLS-NEXT", age_group: "U16", conference: "Florida" }), "MLS Next U16 Florida");
+  assert.equal(divisionChipLabel({ tier: "MLS NEXT", age_group: "U15", conference: "Texas" }), "MLS Next U15 Texas");
+  assert.equal(divisionChipLabel({ tier: "MLS-NEXT-2", age_group: "U13", conference: "Florida" }), "Academy U13 Florida");
+  assert.equal(tableLeagueLabel(undefined), "ECNL");
+  assert.equal(tableLeagueLabel("not-a-league"), "ECNL");
 });
 
 test("team id lookups stay on the query the installed app sends", () => {

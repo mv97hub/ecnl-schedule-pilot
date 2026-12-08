@@ -55,6 +55,29 @@ export function tierLabel(tier: string | null | undefined): string {
   return text || "ECNL";
 }
 
+/**
+ * Names a stored tier on a division chip.
+ * Keys are ECNL, ECNL-RL, MLS-NEXT, and MLS-NEXT-2. Anything else stays ECNL.
+ */
+export function tableLeagueLabel(tier: string | null | undefined): string {
+  const compact = (tier ?? "").replace(/[\s_-]+/g, "").toUpperCase();
+  if (compact === "ECNLRL") return "ECNL RL";
+  if (compact === "MLSNEXT") return "MLS Next";
+  if (compact === "MLSNEXT2") return "Academy";
+  return "ECNL";
+}
+
+/** Division filter chip. League, then age, then conference: "ECNL U13 Florida". */
+export function divisionChipLabel(division: {
+  tier?: string | null;
+  age_group?: string | null;
+  conference?: string | null;
+}): string {
+  const age = (division.age_group ?? "").trim();
+  const conference = (division.conference ?? "").trim();
+  return [tableLeagueLabel(division.tier), age, conference].filter(Boolean).join(" ");
+}
+
 export function ageGroupsFor(gender: LeagueGender, league: CompetitionLeague = "ECNL") {
   if (league === "MLS NEXT") return MLS_AGES.map((value) => ({ value, label: value }));
   const prefix = gender === "girls" ? "G" : "B";
