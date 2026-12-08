@@ -4,7 +4,7 @@ import { Alert, Modal, Pressable, ScrollView, Text, View } from "react-native";
 
 import { ReportIssue } from "@/components/ReportIssue";
 import { SignInButtons } from "@/components/SignInButtons";
-import { GoldButton, Hit, LegalLinks, Loading, OutlineButton } from "@/components/ui";
+import { GoldButton, Hit, LegalLinks, Loading, OutlineButton, SheetDoneButton } from "@/components/ui";
 import { deleteAccount, logoutSession } from "@/lib/api";
 import { retryFavoriteSync } from "@/lib/accountFavorites";
 import { DELETE_ACCOUNT_CONFIRM } from "@/lib/deleteAccountCopy";
@@ -27,6 +27,10 @@ export default function FavoritesScreen() {
   useEffect(() => {
     retryFavoriteSync();
   }, []);
+
+  useEffect(() => {
+    if (user) setSignInOpen(false);
+  }, [user]);
 
   async function signOut() {
     if (token) {
@@ -71,11 +75,7 @@ export default function FavoritesScreen() {
       <Stack.Screen
         options={{
           title: "Preferences",
-          headerRight: () => (
-            <Pressable accessibilityRole="button" accessibilityLabel="Done" onPress={() => router.back()} hitSlop={8} style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 4 }}>
-              <Text style={{ color: colors.navy, fontSize: 17, fontWeight: "800" }}>Done</Text>
-            </Pressable>
-          ),
+          headerRight: () => <SheetDoneButton onPress={() => router.back()} />,
         }}
       />
       <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1, backgroundColor: colors.bone }} contentContainerStyle={{ padding: 20, gap: 16, paddingBottom: 40 }}>
@@ -101,7 +101,7 @@ export default function FavoritesScreen() {
               <Text style={{ color: colors.navy, fontSize: 22, fontWeight: "800" }}>{user.display_name}</Text>
               <Text style={{ color: colors.ink }}>{user.email || "No email from the provider"}</Text>
               <Text style={{ color: colors.secondary }}>{providerLabel(user.providers) || "Signed in"}</Text>
-              <GoldButton label="Sign out" onPress={() => void signOut()} />
+              <AccountSignOut onPress={() => void signOut()} />
             </View>
             <MenuRow label="Delete account" onPress={confirmDelete} danger />
           </View>
@@ -114,7 +114,7 @@ export default function FavoritesScreen() {
         </View>
         <ReportIssue />
       </ScrollView>
-      <Modal visible={signInOpen} transparent animationType="fade" onRequestClose={() => setSignInOpen(false)}>
+      <Modal visible={signInOpen && !user} transparent animationType="fade" onRequestClose={() => setSignInOpen(false)}>
         <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1, backgroundColor: "rgba(20,40,75,0.45)" }} contentContainerStyle={{ flexGrow: 1, justifyContent: "center", padding: 20 }}>
           <View style={{ backgroundColor: colors.white, borderRadius: 16, borderWidth: 1, borderColor: colors.line, padding: 16, gap: 12 }}>
             <Text style={{ color: colors.navy, fontSize: 22, fontWeight: "800" }}>Sign in</Text>
@@ -124,6 +124,20 @@ export default function FavoritesScreen() {
         </ScrollView>
       </Modal>
     </>
+  );
+}
+
+function AccountSignOut({ onPress }: { onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Sign out"
+      onPress={onPress}
+      hitSlop={8}
+      style={{ alignSelf: "flex-start", backgroundColor: colors.white, borderWidth: 1, borderColor: colors.navy, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 }}
+    >
+      <Text style={{ color: colors.navy, fontSize: 13, fontWeight: "600" }}>Sign out</Text>
+    </Pressable>
   );
 }
 
