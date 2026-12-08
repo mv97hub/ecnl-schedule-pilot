@@ -132,9 +132,6 @@ export default function MatchupScreen() {
           <View style={{ gap: 8 }}>
             <Text style={{ color: colors.white, fontSize: 26, fontWeight: "800" }}>{verdictSentence(report.data.scouting_report, squadLabel(left.name, leftIdentity), squadLabel(right.name, rightIdentity))}</Text>
             <EdgeMeter value={report.data.scouting_report.edge_meter} favored={report.data.scouting_report.favored_team} />
-            <Text style={{ alignSelf: "flex-start", backgroundColor: colors.gold, color: colors.navy, fontWeight: "800", paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, overflow: "hidden" }}>
-              {report.data.scouting_report.projected_tempo}
-            </Text>
           </View>
         ) : null}
       </View>
