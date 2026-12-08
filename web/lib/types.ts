@@ -13,6 +13,8 @@ export type Team = {
   gender?: "boys" | "girls";
   club_id?: number | null;
   club_key?: string | null;
+  /** Public club crest. The same field Home, clubs, and places already read from `/teams`. */
+  logo_url?: string | null;
 };
 
 export type Opponent = {

@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Chip, Crest, GoldButton, Hit, Loading, Notice, PreferencesButton, ProjectionBar, ResultBadge, SavedDataNote, Segmented } from "@/components/ui";
 import { fetchPredicted, fetchStandings, fetchTeams, requestErrorText } from "@/lib/api";
-import { AGE_GROUPS, CONFERENCES, TIERS, ageGroupsFor, tierLabel, tiersFor, type CompetitionLeague, type LeagueGender } from "@/lib/leagues";
+import { AGE_GROUPS, CONFERENCES, TIERS, ageGroupsFor, divisionChipLabel, tableLeagueLabel, tiersFor, type CompetitionLeague, type LeagueGender } from "@/lib/leagues";
 import { shareText } from "@/lib/maps";
 import { conferenceNames, ordinal, ppg, shortConference, signed } from "@/lib/present";
 import { useFavorites } from "@/store/favorites";
@@ -82,6 +82,36 @@ export default function TablesScreen() {
     enabled: mode === "projected" && chosen != null,
   });
   const active = mode === "current" ? current : projected;
+  // Standings omit crests. `/teams?ids=` already returns the same logo_url Home, Club, and Places use.
+  const tableTeamIds = useMemo(() => {
+    const ids = new Set<number>();
+    for (const row of current.data ?? []) {
+      if (row.team_id != null) ids.add(row.team_id);
+    }
+    for (const row of projected.data?.rows ?? []) {
+      if (!row.logo_url?.trim()) ids.add(row.team_id);
+    }
+    return [...ids].sort((left, right) => left - right);
+  }, [current.data, projected.data]);
+  const logoTeams = useQuery({
+    queryKey: ["teams", "table-logos", tableTeamIds],
+    queryFn: async () => {
+      const chunks: number[][] = [];
+      for (let index = 0; index < tableTeamIds.length; index += 100) chunks.push(tableTeamIds.slice(index, index + 100));
+      const groups = await Promise.all(chunks.map((ids) => fetchTeams({ ids })));
+      return groups.flat();
+    },
+    enabled: tableTeamIds.length > 0,
+  });
+  const logoById = useMemo(() => {
+    const logos = new Map<number, string>();
+    const known = [...(teams.data ?? []), ...(selected.data ? [selected.data] : []), ...(logoTeams.data ?? [])];
+    for (const team of known) {
+      const logo = team.logo_url?.trim();
+      if (logo) logos.set(team.id, logo);
+    }
+    return logos;
+  }, [teams.data, selected.data, logoTeams.data]);
 
   function pickTeam(id: number) {
     setActiveTeamId(id);
@@ -94,7 +124,7 @@ export default function TablesScreen() {
     if (!chosen || rows.length === 0) return;
     const lines = [
       "Premier Gameday HQ",
-      `Projected ${tierLabel(chosen.tier)} ${chosen.gender} ${chosen.age_group} ${chosen.conference}`,
+      `Projected ${tableLeagueLabel(chosen.tier)} ${chosen.gender} ${chosen.age_group} ${chosen.conference}`,
       ...rows.map((row) => `${row.rank}. ${row.team_name} — ${ppg(row.predicted_points)} projected, ${row.points} now`),
       "Expected points are max(0, 3 − opponent PPG) for each remaining game.",
       "Not affiliated with ECNL.",
@@ -115,7 +145,7 @@ export default function TablesScreen() {
           <PreferencesButton />
         </View>
         <Text style={{ color: colors.white, fontSize: 26, fontWeight: "800" }}>{chosen ? `${chosen.conference} · ${chosen.age_group}` : "Pick a division"}</Text>
-        <Text style={{ color: "rgba(255,255,255,0.75)" }}>{chosen ? `${tierLabel(chosen.tier)} · ${chosen.gender === "girls" ? "Girls" : "Boys"}` : ""}</Text>
+        <Text style={{ color: "rgba(255,255,255,0.75)" }}>{chosen ? `${tableLeagueLabel(chosen.tier)} · ${chosen.gender === "girls" ? "Girls" : "Boys"}` : ""}</Text>
       </View>
       <View style={{ padding: 16, gap: 14 }}>
         <SavedDataNote query={active} />
@@ -129,11 +159,11 @@ export default function TablesScreen() {
         />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
           {divisions.map((item) => (
-            <Chip key={divisionKey(item)} label={`${item.age_group} ${item.conference}`} selected={divisionKey(item) === chosenKey} onPress={() => setActiveDivision(item)} />
+            <Chip key={divisionKey(item)} label={divisionChipLabel(item)} selected={divisionKey(item) === chosenKey} onPress={() => setActiveDivision(item)} />
           ))}
           {extraDivision ? (
             <Chip
-              label={`${extraDivision.age_group} ${extraDivision.conference}`}
+              label={divisionChipLabel(extraDivision)}
               selected={divisionKey(extraDivision) === chosenKey}
               onPress={() => setActiveDivision(extraDivision)}
             />
@@ -155,6 +185,7 @@ export default function TablesScreen() {
                 <CurrentRow
                   key={`${row.rank}-${row.team_name}`}
                   row={row}
+                  logo={id == null ? null : logoById.get(id)}
                   favorite={id != null && favorites.includes(id)}
                   active={id != null && id === teamId}
                   onPress={id == null ? undefined : () => pickTeam(id)}
@@ -173,6 +204,7 @@ export default function TablesScreen() {
               <ProjectedRow
                 key={row.team_id}
                 row={row}
+                logo={row.logo_url?.trim() || logoById.get(row.team_id)}
                 open={openId === row.team_id}
                 favorite={favorites.includes(row.team_id)}
                 active={row.team_id === teamId}
@@ -207,13 +239,13 @@ function rowCard(favorite: boolean, active: boolean): ViewStyle {
   };
 }
 
-function CurrentRow({ row, favorite, active, onPress }: { row: StandingRow; favorite: boolean; active: boolean; onPress?: () => void }) {
+function CurrentRow({ row, logo, favorite, active, onPress }: { row: StandingRow; logo?: string | null; favorite: boolean; active: boolean; onPress?: () => void }) {
   const style = [rowCard(favorite, active), { gap: 6 }];
   const body = (
     <>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Text style={{ width: 28, fontWeight: "800", color: colors.navy, fontVariant: ["tabular-nums"] }}>{row.rank}</Text>
-        <Crest name={row.team_name} size={28} />
+        <Crest uri={logo} name={row.team_name} size={28} />
         <Text style={{ flex: 1, color: colors.ink, fontWeight: "800" }}>{row.team_name}</Text>
         <Text style={{ color: colors.ink, fontWeight: "800", fontVariant: ["tabular-nums"] }}>{row.points} pts</Text>
       </View>
@@ -235,13 +267,14 @@ function CurrentRow({ row, favorite, active, onPress }: { row: StandingRow; favo
   );
 }
 
-function ProjectedRow({ row, open, favorite, active, onPress }: { row: PredictedRow; open: boolean; favorite: boolean; active: boolean; onPress: () => void }) {
+function ProjectedRow({ row, logo, open, favorite, active, onPress }: { row: PredictedRow; logo?: string | null; open: boolean; favorite: boolean; active: boolean; onPress: () => void }) {
   const remaining = row.cells.flatMap((cell) => cell.fixtures.filter((fixture) => fixture.status === "scheduled"));
   return (
     <View style={[rowCard(favorite, active), { gap: 8 }]}>
       <Hit label={`${row.team_name}, projected ${ordinal(row.rank)}`} onPress={onPress}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text style={{ color: colors.navy, fontSize: 28, fontWeight: "800", fontVariant: ["tabular-nums"] }}>{ppg(row.predicted_points)}</Text>
+          <Crest uri={logo} name={row.team_name} size={28} />
           <View style={{ flex: 1 }}>
             <Text style={{ color: colors.ink, fontWeight: "800" }}>{row.rank}. {row.team_name}</Text>
             <Text style={{ color: colors.secondary }}>{row.team_name} is projected to finish {ordinal(row.rank)}.</Text>
@@ -320,7 +353,7 @@ function DivisionSheet({
           <Chip label="Girls" selected={gender === "girls"} onPress={() => setGender("girls")} />
         </View>
         <View style={{ flexDirection: "row", gap: 8 }}>
-          {tiersFor(league).map((item) => <Chip key={item} label={tierLabel(item)} selected={tier === item} onPress={() => setTier(item)} />)}
+          {tiersFor(league).map((item) => <Chip key={item} label={tableLeagueLabel(item)} selected={tier === item} onPress={() => setTier(item)} />)}
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
           {ages.map((item) => <Chip key={item.value} label={item.label} selected={age === item.value} onPress={() => setAge(item.value)} />)}
