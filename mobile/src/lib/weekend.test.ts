@@ -1,8 +1,20 @@
 import assert from "node:assert/strict";
+import { register } from "node:module";
 import { test } from "node:test";
 
 import type { WeekendGame } from "./types.ts";
-import { buildPins, buildStops, clubShortName, pinNumbers, sharedClubLogo, tablePlace, teamChip, teamFilterLabel, teamSheetLabel, toggleTeamSelection, visibleGames } from "./weekend.ts";
+
+// The app import is extensionless so tsc accepts it. Node tests still need the .ts file.
+register("data:text/javascript," + encodeURIComponent(`
+export async function resolve(specifier, context, nextResolve) {
+  if ((specifier.startsWith("./") || specifier.startsWith("../")) && !/\\.[cm]?[jt]s$/.test(specifier)) {
+    return nextResolve(specifier + ".ts", context);
+  }
+  return nextResolve(specifier, context);
+}
+`));
+
+const { buildPins, buildStops, clubShortName, pinNumbers, sharedClubLogo, tablePlace, teamChip, teamFilterLabel, teamSheetLabel, toggleTeamSelection, visibleGames } = await import("./weekend.ts");
 
 const note = { surface: null, parking: null, line: null };
 

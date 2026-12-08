@@ -1,7 +1,18 @@
 import assert from "node:assert/strict";
+import { register } from "node:module";
 import { test } from "node:test";
 
-import { homeChipLabel, homeFilterTeams, homeMatchupHref } from "./homeTeams.ts";
+// Next typechecks extensionless imports. Node still needs the .ts file, so resolve that after this file loads.
+register("data:text/javascript," + encodeURIComponent(`
+export async function resolve(specifier, context, nextResolve) {
+  if ((specifier.startsWith("./") || specifier.startsWith("../")) && !/\\.[cm]?[jt]s$/.test(specifier)) {
+    return nextResolve(specifier + ".ts", context);
+  }
+  return nextResolve(specifier, context);
+}
+`));
+
+const { homeChipLabel, homeFilterTeams, homeMatchupHref } = await import("./homeTeams.ts");
 
 const ecnl = { id: 1, name: "Florida Kraze Krush", age_group: "U13", gender: "boys" as const, tier: "ECNL" };
 const rl = { id: 2, name: "Florida Kraze Krush", age_group: "U13", gender: "boys" as const, tier: "ECNL-RL" };
