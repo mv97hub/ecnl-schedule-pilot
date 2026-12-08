@@ -1,4 +1,4 @@
-import { teamDisplayLabel } from "./format.ts";
+import { teamDisplayLabel } from "./format";
 
 export type HomeSquad = {
   id: number;
