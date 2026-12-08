@@ -3,10 +3,9 @@ import FontAwesome from "@expo/vector-icons/FontAwesome";
 import { useRouter } from "expo-router";
 import { useState, type ReactNode } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { Card, Crest, Hit, Loading, Notice, PreferencesButton, ResultBadge, SavedDataNote } from "@/components/ui";
-import { fetchClub, fetchClubChoices, fetchTeams } from "@/lib/api";
+import { Card, Crest, Hit, Loading, NavyHeader, Notice, ResultBadge, SavedDataNote } from "@/components/ui";
+import { CLUB_SEARCH_LIMIT, fetchClub, fetchClubChoices, fetchTeams } from "@/lib/api";
 import { teamDisplayLabel } from "@/lib/format";
 import { openMaps } from "@/lib/maps";
 import { ordinal, signed, wdl } from "@/lib/present";
@@ -21,7 +20,6 @@ function sameClub(left: string | number | null | undefined, right: string | numb
 }
 
 export default function ClubScreen() {
-  const insets = useSafeAreaInsets();
   const router = useRouter();
   const savedClub = useFavorites((state) => state.favoriteClubId);
   const favoriteTeamIds = useFavorites((state) => state.favoriteTeamIds);
@@ -62,44 +60,44 @@ export default function ClubScreen() {
       style={{ flex: 1, backgroundColor: colors.bone }}
       contentContainerStyle={{ paddingBottom: 32 }}
       contentInsetAdjustmentBehavior="never"
-      refreshControl={<RefreshControl refreshing={club.isRefetching} tintColor={colors.navy} onRefresh={() => void club.refetch()} />}
+      refreshControl={<RefreshControl refreshing={club.isRefetching} tintColor={colors.white} onRefresh={() => void club.refetch()} />}
     >
-      <View style={{ paddingTop: insets.top + 12, paddingHorizontal: 20, gap: 8 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <TextInput
-            value={draft}
-            onChangeText={setDraft}
-            placeholder="Search any club"
-            placeholderTextColor={colors.secondary}
-            style={{ flex: 1, minHeight: 44, borderRadius: 12, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 12, color: colors.ink }}
-          />
-          <PreferencesButton color={colors.navy} />
-        </View>
+      <NavyHeader title={club.data?.name?.trim() || "Club"} logoName={club.data?.name} logoUri={club.data?.logo_url} />
+      <View style={{ paddingHorizontal: 20, paddingTop: 12, gap: 8 }}>
+        <TextInput
+          value={draft}
+          onChangeText={setDraft}
+          placeholder="Search any club"
+          placeholderTextColor={colors.secondary}
+          style={{ minHeight: 44, borderRadius: 12, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 12, color: colors.ink }}
+        />
         {clubQuery.length >= 2 ? (
-          <View style={{ gap: 4 }}>
-            {search.isPending ? <Text style={{ color: colors.secondary }}>Searching clubs…</Text> : null}
-            {search.isError ? <Text style={{ color: colors.loss, fontWeight: "700" }}>Club search failed.</Text> : null}
-            {!search.isPending && !search.isError && (search.data ?? []).length === 0 ? (
-              <Text style={{ color: colors.secondary }}>No clubs match.</Text>
-            ) : null}
-            {(search.data ?? []).slice(0, 6).map((item) => (
-              <Hit
-                key={String(item.id)}
-                label={item.name}
-                onPress={() => {
-                  setViewedClubId(String(item.id));
-                  setDraft("");
-                }}
-                style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
-              >
-                <Crest uri={item.logo_url} name={item.name} size={28} />
-                <View style={{ flex: 1 }}>
-                  <Text style={{ color: colors.ink, fontWeight: "700" }}>{item.name}</Text>
-                  <Text style={{ color: colors.secondary }}>{item.league}</Text>
-                </View>
-              </Hit>
-            ))}
-          </View>
+          <ScrollView style={{ maxHeight: 6 * 44 + 5 * 4 }} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
+            <View style={{ gap: 4 }}>
+              {search.isPending ? <Text style={{ color: colors.secondary }}>Searching clubs…</Text> : null}
+              {search.isError ? <Text style={{ color: colors.loss, fontWeight: "700" }}>Club search failed.</Text> : null}
+              {!search.isPending && !search.isError && (search.data ?? []).length === 0 ? (
+                <Text style={{ color: colors.secondary }}>No clubs match.</Text>
+              ) : null}
+              {(search.data ?? []).slice(0, CLUB_SEARCH_LIMIT).map((item) => (
+                <Hit
+                  key={String(item.id)}
+                  label={item.name}
+                  onPress={() => {
+                    setViewedClubId(String(item.id));
+                    setDraft("");
+                  }}
+                  style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
+                >
+                  <Crest uri={item.logo_url} name={item.name} size={28} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: colors.ink, fontWeight: "700" }}>{item.name}</Text>
+                    <Text style={{ color: colors.secondary }}>{item.league}</Text>
+                  </View>
+                </Hit>
+              ))}
+            </View>
+          </ScrollView>
         ) : null}
       </View>
 
@@ -136,8 +134,6 @@ function ClubBody({ detail, onSquad, onYourClub }: { detail: ClubDetail; onSquad
   return (
     <View style={{ padding: 20, gap: 16 }}>
       <View style={{ alignItems: "center", gap: 8 }}>
-        <Crest uri={detail.logo_url} name={detail.name} size={84} />
-        <Text style={{ color: colors.navy, fontSize: 28, fontWeight: "800", textAlign: "center" }}>{detail.name}</Text>
         {onYourClub ? (
           <Hit label="Your club" onPress={onYourClub}>
             <Text style={{ color: colors.navy, fontWeight: "800", fontSize: 16 }}>Your club</Text>

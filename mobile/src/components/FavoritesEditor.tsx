@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { Keyboard, Text, TextInput, View } from "react-native";
+import { Keyboard, ScrollView, Text, TextInput, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 
 import { Chip, Crest, GoldButton, Hit, OutlineButton } from "@/components/ui";
 import { useAccount } from "@/store/account";
-import { fetchClub, fetchClubChoices, fetchTeams, requestErrorText } from "@/lib/api";
+import { CLUB_SEARCH_LIMIT, fetchClub, fetchClubChoices, fetchTeams, requestErrorText } from "@/lib/api";
 import { tierLabel } from "@/lib/leagues";
 import { MAX_FAVORITE_TEAMS, useFavorites } from "@/store/favorites";
 import { colors } from "@/theme";
@@ -142,16 +142,20 @@ export function FavoritesEditor({
         ) : clubQueryText.length > 0 && clubs.isFetched && !clubs.isFetching && (clubs.data ?? []).length === 0 ? (
           <Text style={{ color: colors.white, fontWeight: "700" }}>No clubs found</Text>
         ) : (
-          (clubs.data ?? []).slice(0, 8).map((item) => (
-            <Hit key={String(item.id)} label={`Choose ${item.name}`} onPress={press(() => setClub(String(item.id)))} style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-              <Crest uri={item.logo_url} name={item.name} size={32} />
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: colors.white, fontWeight: "700" }}>{item.name}</Text>
-                {clubQueryText.length > 0 ? <Text style={{ color: colors.gold }}>{item.league}</Text> : null}
-              </View>
-              <Text style={{ color: colors.gold }}>{teamCountLabel(item.team_count)}</Text>
-            </Hit>
-          ))
+          <ScrollView style={{ maxHeight: 8 * 44 + 7 * 10 }} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
+            <View style={{ gap: 10 }}>
+              {(clubs.data ?? []).slice(0, CLUB_SEARCH_LIMIT).map((item) => (
+                <Hit key={String(item.id)} label={`Choose ${item.name}`} onPress={press(() => setClub(String(item.id)))} style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                  <Crest uri={item.logo_url} name={item.name} size={32} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: colors.white, fontWeight: "700" }}>{item.name}</Text>
+                    {clubQueryText.length > 0 ? <Text style={{ color: colors.gold }}>{item.league}</Text> : null}
+                  </View>
+                  <Text style={{ color: colors.gold }}>{teamCountLabel(item.team_count)}</Text>
+                </Hit>
+              ))}
+            </View>
+          </ScrollView>
         )}
       </View>
 

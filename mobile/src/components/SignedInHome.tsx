@@ -1,18 +1,18 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useRouter, type Href } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Image, RefreshControl, ScrollView, Text, useWindowDimensions, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { RefreshControl, ScrollView, Text, useWindowDimensions, View } from "react-native";
 
 import { FieldMap } from "@/components/FieldMap";
 import type { MapPoint } from "@/components/fieldMap";
 import { WindowSlider } from "@/components/WindowSlider";
 import { GameLinks } from "@/components/GameLinks";
-import { Card, Crest, Hit, Loading, Notice, PreferencesButton } from "@/components/ui";
+import { Card, Crest, Hit, Loading, NavyHeader, Notice } from "@/components/ui";
 import { fetchSchedule, fetchWeekend } from "@/lib/api";
 import { loadDeviceWeekend } from "@/lib/deviceWeekend";
 import { placePath } from "@/lib/finishSignIn";
 import { teamDisplayLabel } from "@/lib/format";
+import type { WeekendMap } from "@/lib/types";
 import { easternDay, homeWindowEnd, sliderRangeEnd } from "@/lib/homeScreen";
 import { lastPlayedChips, type RecentChip } from "@/lib/recentGames";
 import {
@@ -30,7 +30,6 @@ import { useFavorites } from "@/store/favorites";
 import { colors, resultColor } from "@/theme";
 
 export function SignedInHome({ token }: { token: string | null }) {
-  const insets = useSafeAreaInsets();
   const router = useRouter();
   const height = useWindowDimensions().height;
   const teamIds = useFavorites((state) => state.favoriteTeamIds);
@@ -162,7 +161,7 @@ export function SignedInHome({ token }: { token: string | null }) {
       refreshControl={
         <RefreshControl
           refreshing={weekend.isRefetching}
-          tintColor={colors.navy}
+          tintColor={colors.white}
           onRefresh={() => {
             void weekend.refetch();
             for (const query of scheduleQueries) void query.refetch();
@@ -171,20 +170,12 @@ export function SignedInHome({ token }: { token: string | null }) {
       }
     >
       <View>
-        <View style={{ backgroundColor: colors.navy, paddingTop: insets.top + 16, paddingHorizontal: 20, paddingBottom: 16 }}>
-          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}>
-              <Image
-                source={require("../../assets/icon.png")}
-                accessibilityElementsHidden
-                importantForAccessibility="no"
-                style={{ width: 40, height: 40, borderRadius: 8 }}
-              />
-              <Text style={{ color: colors.gold, fontWeight: "800", fontSize: 22, flexShrink: 1 }}>Premier Gameday HQ</Text>
-            </View>
-            <PreferencesButton />
-          </View>
-        </View>
+        <NavyHeader
+          paddingBottom={16}
+          title={homeTitle(payload)}
+          logoName={payload?.club_name}
+          logoUri={payload?.club_logo_url}
+        />
 
         <View
           style={{ padding: 20, gap: 20 }}
@@ -325,6 +316,14 @@ export function SignedInHome({ token }: { token: string | null }) {
       </View>
     </ScrollView>
   );
+}
+
+function homeTitle(payload: WeekendMap | null): string {
+  if (!payload) return "Home";
+  const clubName = payload.club_name?.trim() ?? "";
+  if (clubName) return clubName;
+  const lead = payload.teams.find((team) => team.id === payload.lead_team_id) ?? payload.teams[0];
+  return lead ? teamDisplayLabel(lead) : "Home";
 }
 
 function RecentGameChip({ chip, onOpen }: { chip: RecentChip; onOpen: () => void }) {

@@ -2,12 +2,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import { FlatList, Platform, RefreshControl, ScrollView, Text, useWindowDimensions, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SignedInHome } from "@/components/SignedInHome";
 import { VenueLine } from "@/components/VenueLine";
 import { GameLinks } from "@/components/GameLinks";
-import { Card, Crest, Hit, Loading, Notice, PreferencesButton, ResultBadge, SavedDataNote } from "@/components/ui";
+import { Card, Crest, Hit, Loading, NavyHeader, Notice, ResultBadge, SavedDataNote } from "@/components/ui";
 import { fetchDashboard } from "@/lib/api";
 import { homeKind } from "@/lib/homeScreen";
 import { formatKickoff } from "@/lib/format";
@@ -33,7 +32,6 @@ export default function HomeScreen() {
 }
 
 function UnsignedHome() {
-  const insets = useSafeAreaInsets();
   const router = useRouter();
   const width = useWindowDimensions().width;
   const teamIds = useFavorites((state) => state.favoriteTeamIds);
@@ -61,7 +59,7 @@ function UnsignedHome() {
       refreshControl={
         <RefreshControl
           refreshing={dashboard.isRefetching}
-          tintColor={colors.navy}
+          tintColor={colors.white}
           onRefresh={() => {
             setNow(Date.now());
             void dashboard.refetch();
@@ -69,43 +67,30 @@ function UnsignedHome() {
         />
       }
     >
-      <View style={{ backgroundColor: colors.navy, paddingTop: insets.top + 16, paddingHorizontal: 20, paddingBottom: 22, gap: 14 }}>
-        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-          <Text style={{ color: colors.gold, fontWeight: "800", letterSpacing: 0.6 }}>PREMIER GAMEDAY HQ</Text>
-          <PreferencesButton />
-        </View>
-        {club ? (
-          <View style={{ flexDirection: "row", gap: 14, alignItems: "center" }}>
-            <Crest uri={club.logo_url} name={club.name} size={64} />
-            <View style={{ flex: 1, gap: 4 }}>
-              <Text style={{ color: colors.white, fontSize: 28, fontWeight: "800" }}>{club.name}</Text>
-              <Text style={{ color: "rgba(255,255,255,0.75)" }}>
-                Last 10 days {last.wins}-{last.draws}-{last.losses}
-              </Text>
-            </View>
-          </View>
-        ) : lead ? (
-          <View style={{ gap: 4 }}>
-            <Text style={{ color: colors.white, fontSize: 28, fontWeight: "800" }}>{teamDisplayLabel(lead)}</Text>
-            <Text style={{ color: colors.white, fontVariant: ["tabular-nums"], fontWeight: "700" }}>
-              {wdl(lead.record)} W-D-L · {lead.rank ? `#${lead.rank}` : "Unranked"} · {ppg(lead.ppg)} PPG
-            </Text>
-          </View>
-        ) : (
-          <Text style={{ color: colors.white, fontSize: 22, fontWeight: "800" }}>Choose a club or a team</Text>
-        )}
+      <NavyHeader
+        paddingBottom={22}
+        gap={14}
+        title={club ? club.name : lead ? teamDisplayLabel(lead) : "Home"}
+        subtitle={
+          club
+            ? `Last 10 days ${last.wins}-${last.draws}-${last.losses}`
+            : lead
+              ? `${wdl(lead.record)} W-D-L · ${lead.rank ? `#${lead.rank}` : "Unranked"} · ${ppg(lead.ppg)} PPG`
+              : null
+        }
+        logoName={club?.name ?? (lead ? lead.name : null)}
+        logoUri={club?.logo_url ?? lead?.logo_url}
+      >
         {club && teams.length > 0 ? (
-          <View style={{ flexDirection: "row", gap: 8 }}>
+          <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
             {teams.slice(0, 4).map((team) => (
               <View key={team.id} style={{ backgroundColor: colors.gold, borderRadius: 14, paddingHorizontal: 10, minHeight: 28, justifyContent: "center" }}>
-                <Text style={{ color: colors.navy, fontWeight: "800" }}>
-                  {teamDisplayLabel(team)}
-                </Text>
+                <Text style={{ color: colors.navy, fontWeight: "800" }}>{teamDisplayLabel(team)}</Text>
               </View>
             ))}
           </View>
         ) : null}
-      </View>
+      </NavyHeader>
 
       <View style={{ padding: 20, gap: 16 }}>
         {noFavorites ? null : <SavedDataNote query={dashboard} />}

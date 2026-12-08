@@ -68,9 +68,12 @@ test("the home header stacks those chips and drops the club record", () => {
   assert.doesNotMatch(home, /Upcoming opponents/);
   assert.match(home, /<GameLinks/);
   assert.match(home, /<Crest/);
-  assert.match(home, /assets\/icon\.png/);
-  assert.match(home, /Premier Gameday HQ/);
-  assert.match(home, /fontSize: 22/);
+  assert.match(home, /NavyHeader/);
+  assert.match(home, /club_logo_url/);
+  assert.match(home, /club_name/);
+  assert.doesNotMatch(home, /assets\/icon\.png/);
+  assert.doesNotMatch(home, /Premier Gameday HQ/);
+  assert.doesNotMatch(home, /color: colors\.gold/);
   assert.match(home, /toggleTeamSelection/);
   assert.doesNotMatch(home, /Teams ·/);
   assert.doesNotMatch(home, /label="All"/);
@@ -82,6 +85,6 @@ test("the home header stacks those chips and drops the club record", () => {
   assert.doesNotMatch(home, />Add a tip</);
   assert.doesNotMatch(home, /tip:\s*true/);
   assert.doesNotMatch(home, /W-D-L|Last 10 days|LAST 10/);
-  const clubHeader = index.slice(index.indexOf("{club ? ("), index.indexOf(") : lead ?"));
-  assert.doesNotMatch(clubHeader, /W-D-L/);
+  assert.match(index, /Last 10 days \$\{last\.wins\}-\$\{last\.draws\}-\$\{last\.losses\}/);
+  assert.doesNotMatch(index, /Last 10 days[^`]*W-D-L/);
 });

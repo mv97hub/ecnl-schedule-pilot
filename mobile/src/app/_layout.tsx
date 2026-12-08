@@ -46,7 +46,7 @@ function applyPreviewAccount(): void {
 export default function RootLayout() {
   const setHydrated = useFavorites((state) => state.setHydrated);
   const segments = useSegments() as readonly string[];
-  const onHome = segments[0] === "(tabs)" && (segments.length === 1 || segments[1] === "index");
+  const onNavyHeader = segments[0] === "(tabs)";
 
   useEffect(() => {
     void ensureProfileKey();
@@ -69,7 +69,7 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.bone }}>
       <PersistQueryClientProvider client={queryClient} persistOptions={{ persister: queryPersister, maxAge: QUERY_MAX_AGE }}>
-        <StatusBar style={onHome ? "light" : "dark"} />
+        <StatusBar style={onNavyHeader ? "light" : "dark"} />
         <Stack
           screenOptions={{
             headerStyle: { backgroundColor: colors.bone },

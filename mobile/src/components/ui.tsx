@@ -2,6 +2,7 @@ import FontAwesome from "@expo/vector-icons/FontAwesome";
 import { useRouter } from "expo-router";
 import { useState, type ReactNode } from "react";
 import { ActivityIndicator, Image, Linking, Pressable, Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { websiteOrigin } from "@/lib/api";
 import { timeAgo } from "@/lib/present";
@@ -38,6 +39,46 @@ export function Crest({ uri, name, size = 40 }: { uri?: string | null; name: str
   return (
     <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: colors.line, alignItems: "center", justifyContent: "center" }}>
       <Text style={{ color: colors.ink, fontWeight: "700", fontSize: Math.max(12, size * 0.32) }}>{initials || "?"}</Text>
+    </View>
+  );
+}
+
+/**
+ * Shared navy bar for the main tabs. The profile control sits on the title row.
+ * Pass logoName only when a club or team is the subject; an empty subject has no crest slot.
+ */
+export function NavyHeader({
+  title,
+  subtitle,
+  logoUri,
+  logoName,
+  trailing,
+  paddingBottom = 18,
+  gap = 8,
+  children,
+}: {
+  title: string;
+  subtitle?: string | null;
+  logoUri?: string | null;
+  logoName?: string | null;
+  trailing?: ReactNode;
+  paddingBottom?: number;
+  gap?: number;
+  children?: ReactNode;
+}) {
+  const insets = useSafeAreaInsets();
+  const subject = logoName?.trim() ?? "";
+  return (
+    <View style={{ backgroundColor: colors.navy, paddingTop: insets.top + 16, paddingHorizontal: 20, paddingBottom, gap: children ? gap : 0 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+        {subject ? <Crest uri={logoUri} name={subject} size={52} /> : null}
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: colors.white, fontSize: 24, fontWeight: "800" }}>{title}</Text>
+          {subtitle ? <Text style={{ color: "rgba(255,255,255,0.8)" }}>{subtitle}</Text> : null}
+        </View>
+        {trailing ?? <PreferencesButton />}
+      </View>
+      {children}
     </View>
   );
 }
