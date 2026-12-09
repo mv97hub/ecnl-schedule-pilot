@@ -1,12 +1,16 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+
 import { ImageResponse } from "next/og";
 import { NextRequest } from "next/server";
 import type { ReactElement, ReactNode } from "react";
 
+import { previousDirectMatch, previousMatchLabel } from "@/lib/directMatch";
 import { teamDisplayLabel } from "@/lib/format";
 import { leagueBadge, upcomingDirectMatch, upcomingLabel } from "@/lib/formatShareText";
-import type { HeadToHeadReport, Rollup, ScoutingAdvantage, TeamTape } from "@/lib/types";
+import type { HeadToHeadReport, ScoutingAdvantage, TeamTape } from "@/lib/types";
 
-export const size = { width: 1080, height: 1350 };
+export const size = { width: 1080, height: 860 };
 
 const BONE = "#FAF8F3";
 const NAVY = "#14284B";
@@ -47,20 +51,27 @@ function shell(children: ReactNode) {
       }}
     >
       <div style={{ display: "flex", height: 12, backgroundColor: GOLD }} />
-      <div style={{ display: "flex", flexDirection: "column", flexGrow: 1, padding: "36px 40px 40px" }}>{children}</div>
+      <div style={{ display: "flex", flexDirection: "column", flexGrow: 1, padding: "28px 40px 28px" }}>{children}</div>
     </div>
   );
 }
 
-function brand() {
+function brand(icon: string | null) {
   return (
-    <div style={{ display: "flex", justifyContent: "flex-end" }}>
+    <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center" }}>
+      {icon ? (
+        <div style={{ display: "flex", width: 56, height: 56, borderRadius: 14, overflow: "hidden", marginRight: 12 }}>
+          {/* Satori paints <img>. next/image does not run inside ImageResponse. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={icon} alt="" width={56} height={56} />
+        </div>
+      ) : null}
       <div style={{ display: "flex", fontSize: 28, fontWeight: 800, borderBottom: "4px solid #F2B705", paddingBottom: 2 }}>Premier Gameday HQ</div>
     </div>
   );
 }
 
-function fallbackCard(mark: string) {
+function fallbackCard(mark: string, icon: string | null) {
   return graphic(
     shell(
       <div style={{ display: "flex", flexDirection: "column", flexGrow: 1 }}>
@@ -68,7 +79,7 @@ function fallbackCard(mark: string) {
         <div style={{ display: "flex", marginTop: 28, fontSize: 64, fontWeight: 800 }}>Match Up</div>
         <div style={{ display: "flex", marginTop: 16, fontSize: 28 }}>Choose two teams to preview a matchup.</div>
         <div style={{ display: "flex", flexGrow: 1 }} />
-        {brand()}
+        {brand(icon)}
       </div>,
     ),
   );
@@ -85,9 +96,9 @@ function crest(name: string, src: string | null) {
     <div
       style={{
         display: "flex",
-        width: 112,
-        height: 112,
-        borderRadius: 56,
+        width: 148,
+        height: 148,
+        borderRadius: 74,
         overflow: "hidden",
         alignItems: "center",
         justifyContent: "center",
@@ -98,9 +109,9 @@ function crest(name: string, src: string | null) {
       {src ? (
         // Satori paints <img>. next/image does not run inside ImageResponse.
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt="" width={112} height={112} style={{ objectFit: "contain" }} />
+        <img src={src} alt="" width={148} height={148} style={{ objectFit: "contain" }} />
       ) : (
-        <div style={{ display: "flex", fontSize: 36, fontWeight: 800 }}>{initials(name)}</div>
+        <div style={{ display: "flex", fontSize: 44, fontWeight: 800 }}>{initials(name)}</div>
       )}
     </div>
   );
@@ -121,21 +132,21 @@ function teamColumn(team: TeamTape, src: string | null, gender: "boys" | "girls"
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", width: 360 }}>
       {crest(team.name, src)}
-      <div style={{ display: "flex", width: 340, marginTop: 14, justifyContent: "center", textAlign: "center", fontSize: 28, fontWeight: 800, lineHeight: 1.15 }}>{teamDisplayLabel({ name: team.name, age_group: team.age_group, gender, tier: team.tier })}</div>
-      <div style={{ display: "flex", marginTop: 12, backgroundColor: GOLD, color: NAVY, fontSize: 20, fontWeight: 800, padding: "6px 12px", borderRadius: 12 }}>
+      <div style={{ display: "flex", width: 340, marginTop: 16, justifyContent: "center", textAlign: "center", fontSize: 32, fontWeight: 800, lineHeight: 1.15 }}>{teamDisplayLabel({ name: team.name, age_group: team.age_group, gender, tier: team.tier })}</div>
+      <div style={{ display: "flex", marginTop: 14, backgroundColor: GOLD, color: NAVY, fontSize: 22, fontWeight: 800, padding: "8px 14px", borderRadius: 12 }}>
         {team.conference_rank != null ? `#${team.conference_rank}` : "—"}
       </div>
-      <div style={{ display: "flex", marginTop: 14, fontSize: 30, fontWeight: 800 }}>{record}</div>
-      <div style={{ display: "flex", marginTop: 2, fontSize: 13, fontWeight: 800, letterSpacing: 1.4 }}>W-L-D</div>
-      <div style={{ display: "flex", marginTop: 12, fontSize: 42, fontWeight: 800, lineHeight: 1 }}>{pointsPerGame(team)}</div>
-      <div style={{ display: "flex", marginTop: 4, fontSize: 13, fontWeight: 800, letterSpacing: 1.2 }}>POINTS PER GAME</div>
-      <div style={{ display: "flex", marginTop: 14, fontSize: 13, fontWeight: 800, letterSpacing: 1.2 }}>LAST FIVE</div>
-      <div style={{ display: "flex", marginTop: 8, justifyContent: "center", height: 18 }}>
+      <div style={{ display: "flex", marginTop: 16, fontSize: 36, fontWeight: 800 }}>{record}</div>
+      <div style={{ display: "flex", marginTop: 4, fontSize: 14, fontWeight: 800, letterSpacing: 1.4 }}>W-L-D</div>
+      <div style={{ display: "flex", marginTop: 16, fontSize: 52, fontWeight: 800, lineHeight: 1 }}>{pointsPerGame(team)}</div>
+      <div style={{ display: "flex", marginTop: 6, fontSize: 14, fontWeight: 800, letterSpacing: 1.2 }}>POINTS PER GAME</div>
+      <div style={{ display: "flex", marginTop: 16, fontSize: 14, fontWeight: 800, letterSpacing: 1.2 }}>LAST FIVE</div>
+      <div style={{ display: "flex", marginTop: 10, justifyContent: "center", height: 22 }}>
         {team.last_5_form.length === 0 ? (
           <div style={{ display: "flex", fontSize: 16, fontWeight: 700 }}>No results yet</div>
         ) : (
           team.last_5_form.map((game) => (
-            <div key={game.game_id} style={{ display: "flex", width: 18, height: 18, borderRadius: 9, backgroundColor: dotColor(game.result), marginLeft: 4, marginRight: 4 }} />
+            <div key={game.game_id} style={{ display: "flex", width: 22, height: 22, borderRadius: 11, backgroundColor: dotColor(game.result), marginLeft: 4, marginRight: 4 }} />
           ))
         )}
       </div>
@@ -178,27 +189,12 @@ function edgeMeter(meter: number, favored: ScoutingAdvantage) {
   );
 }
 
-function signed(value: number): string {
-  return value > 0 ? `+${value}` : String(value);
-}
-
-function opponentFigure(name: string, row: Rollup, align: "flex-start" | "flex-end") {
-  const played = row.gp > 0;
-  return (
-    <div style={{ display: "flex", flexDirection: "column", alignItems: align, width: 440 }}>
-      <div style={{ display: "flex", width: 420, height: 52, overflow: "hidden", fontSize: 22, fontWeight: 800, lineHeight: 1.15, textAlign: align === "flex-start" ? "left" : "right" }}>{name}</div>
-      <div style={{ display: "flex", height: 84, marginTop: 8, alignItems: "center", fontSize: played ? 84 : 48, fontWeight: 800, lineHeight: 1 }}>{played ? row.ppg.toFixed(2) : "—"}</div>
-      <div style={{ display: "flex", marginTop: 10, fontSize: 16, fontWeight: 800, letterSpacing: 1.1 }}>POINTS PER GAME</div>
-      <div style={{ display: "flex", marginTop: 8, fontSize: 26, fontWeight: 800 }}>{played ? `Goal difference ${signed(row.gd)}` : "No shared games"}</div>
-    </div>
-  );
-}
-
-function matchupCard(data: HeadToHeadReport, crestA: string | null, crestB: string | null, gender: "boys" | "girls") {
+function matchupCard(data: HeadToHeadReport, crestA: string | null, crestB: string | null, gender: "boys" | "girls", icon: string | null) {
   const left = data.team_a_stats;
   const right = data.team_b_stats;
-  const shared = data.common_opponents_rollup;
   const upcoming = upcomingDirectMatch(data);
+  const previous = previousDirectMatch(data.direct_matches.games, left.team_id);
+  const lastMatch = previous ? previousMatchLabel(previous, left.team_id) : null;
   const report = data.scouting_report;
   return graphic(
     shell(
@@ -209,19 +205,14 @@ function matchupCard(data: HeadToHeadReport, crestA: string | null, crestB: stri
           {edgeMeter(report.edge_meter, report.favored_team)}
           {teamColumn(right, crestB, gender)}
         </div>
-        {upcoming ? (
-          <div style={{ display: "flex", width: 1000, marginTop: 28, justifyContent: "center", textAlign: "center", fontSize: 22, fontWeight: 700, lineHeight: 1.3 }}>{upcomingLabel(upcoming)}</div>
+        {lastMatch ? (
+          <div style={{ display: "flex", width: 1000, marginTop: 28, justifyContent: "center", textAlign: "center", fontSize: 26, fontWeight: 800, lineHeight: 1.3 }}>{lastMatch}</div>
         ) : null}
-        <div style={{ display: "flex", flexGrow: 1, minHeight: 24 }} />
-        <div style={{ display: "flex", flexDirection: "column", width: 1000, padding: "22px 24px 26px", borderRadius: 28, backgroundColor: WHITE, border: "2px solid #E4E0D4", borderTop: "6px solid #F2B705" }}>
-          <div style={{ display: "flex", fontSize: 16, fontWeight: 800, letterSpacing: 1.4 }}>COMMON OPPONENTS</div>
-          <div style={{ display: "flex", width: 948, marginTop: 16, justifyContent: "space-between" }}>
-            {opponentFigure(teamDisplayLabel({ name: left.name, age_group: left.age_group, gender, tier: left.tier }), shared.team_a_vs_common, "flex-start")}
-            {opponentFigure(teamDisplayLabel({ name: right.name, age_group: right.age_group, gender, tier: right.tier }), shared.team_b_vs_common, "flex-end")}
-          </div>
-        </div>
-        <div style={{ display: "flex", flexGrow: 1, minHeight: 24 }} />
-        {brand()}
+        {upcoming ? (
+          <div style={{ display: "flex", width: 1000, marginTop: lastMatch ? 12 : 28, justifyContent: "center", textAlign: "center", fontSize: 22, fontWeight: 700, lineHeight: 1.3 }}>{upcomingLabel(upcoming)}</div>
+        ) : null}
+        <div style={{ display: "flex", flexGrow: 1 }} />
+        {brand(icon)}
       </div>,
     ),
   );
@@ -253,29 +244,44 @@ function teamId(value: string | null): string | null {
   return value;
 }
 
+async function loadAppIcon(): Promise<string | null> {
+  const paths = [join(process.cwd(), "public/app-icon.png"), join(process.cwd(), "web/public/app-icon.png")];
+  for (const path of paths) {
+    try {
+      const bytes = await readFile(path);
+      if (bytes.byteLength < 24) continue;
+      return `data:image/png;base64,${bytes.toString("base64")}`;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
 export async function GET(request: NextRequest) {
+  const icon = await loadAppIcon();
   const mark = request.nextUrl.searchParams.get("gender") === "girls" ? "ECNL GIRLS" : "ECNL BOYS";
   const teamA = teamId(request.nextUrl.searchParams.get("teamA"));
   const teamB = teamId(request.nextUrl.searchParams.get("teamB"));
   const conferenceOnly = request.nextUrl.searchParams.get("conferenceOnly");
-  if (!teamA || !teamB || teamA === teamB) return fallbackCard(mark);
+  if (!teamA || !teamB || teamA === teamB) return fallbackCard(mark, icon);
   const conference = conferenceOnly === "1" || conferenceOnly === "true" ? "true" : "false";
   const api = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
   try {
     const response = await fetch(`${api}/head-to-head?team_a_id=${teamA}&team_b_id=${teamB}&conference_only=${conference}`, { cache: "no-store" });
-    if (!response.ok) return fallbackCard(mark);
+    if (!response.ok) return fallbackCard(mark, icon);
     const data = (await response.json()) as HeadToHeadReport;
-    if (!data.team_a_stats?.name || !data.team_b_stats?.name || !data.scouting_report) return fallbackCard(mark);
+    if (!data.team_a_stats?.name || !data.team_b_stats?.name || !data.scouting_report) return fallbackCard(mark, icon);
     const gender = request.nextUrl.searchParams.get("gender") === "girls" ? "girls" : "boys";
     const [crestA, crestB] = await Promise.all([loadCrest(data.team_a_stats.logo_url), loadCrest(data.team_b_stats.logo_url)]);
     try {
-      return matchupCard(data, crestA, crestB, gender);
+      return matchupCard(data, crestA, crestB, gender, icon);
     } catch (error) {
       rethrowNext(error);
-      return matchupCard(data, null, null, gender);
+      return matchupCard(data, null, null, gender, icon);
     }
   } catch (error) {
     rethrowNext(error);
-    return fallbackCard(mark);
+    return fallbackCard(mark, icon);
   }
 }
