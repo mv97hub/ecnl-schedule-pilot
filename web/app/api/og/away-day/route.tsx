@@ -4,7 +4,7 @@ import type { ReactElement, ReactNode } from "react";
 
 import { teamDisplayLabel } from "@/lib/format";
 import { leagueBadge, upcomingDirectMatch, upcomingLabel } from "@/lib/formatShareText";
-import type { HeadToHeadReport, Rollup, ScoutingAdvantage, ScoutingReport, TeamTape } from "@/lib/types";
+import type { HeadToHeadReport, Rollup, ScoutingAdvantage, TeamTape } from "@/lib/types";
 
 export const size = { width: 1080, height: 1350 };
 
@@ -178,14 +178,6 @@ function edgeMeter(meter: number, favored: ScoutingAdvantage) {
   );
 }
 
-function verdictLine(report: ScoutingReport, leftName: string, rightName: string): string {
-  if (report.favored_team === "even") return "Little separates them";
-  const name = report.favored_team === "team_a" ? leftName : rightName;
-  if (report.verdict_headline === "Slight edge") return `${name} has a slight edge`;
-  if (report.verdict_headline === "Favored") return `${name} is favored`;
-  return `${name}: ${report.verdict_headline}`;
-}
-
 function signed(value: number): string {
   return value > 0 ? `+${value}` : String(value);
 }
@@ -217,9 +209,8 @@ function matchupCard(data: HeadToHeadReport, crestA: string | null, crestB: stri
           {edgeMeter(report.edge_meter, report.favored_team)}
           {teamColumn(right, crestB, gender)}
         </div>
-        <div style={{ display: "flex", width: 1000, marginTop: 28, justifyContent: "center", textAlign: "center", fontSize: 36, fontWeight: 800, lineHeight: 1.2 }}>{verdictLine(report, teamDisplayLabel({ name: left.name, age_group: left.age_group, gender, tier: left.tier }), teamDisplayLabel({ name: right.name, age_group: right.age_group, gender, tier: right.tier }))}</div>
         {upcoming ? (
-          <div style={{ display: "flex", width: 1000, marginTop: 12, justifyContent: "center", textAlign: "center", fontSize: 22, fontWeight: 700, lineHeight: 1.3 }}>{upcomingLabel(upcoming)}</div>
+          <div style={{ display: "flex", width: 1000, marginTop: 28, justifyContent: "center", textAlign: "center", fontSize: 22, fontWeight: 700, lineHeight: 1.3 }}>{upcomingLabel(upcoming)}</div>
         ) : null}
         <div style={{ display: "flex", flexGrow: 1, minHeight: 24 }} />
         <div style={{ display: "flex", flexDirection: "column", width: 1000, padding: "22px 24px 26px", borderRadius: 28, backgroundColor: WHITE, border: "2px solid #E4E0D4", borderTop: "6px solid #F2B705" }}>

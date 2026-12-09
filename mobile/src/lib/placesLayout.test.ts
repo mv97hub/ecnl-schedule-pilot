@@ -173,3 +173,24 @@ test("the matchup header share control is an icon with no visible label", () => 
   assert.match(matchup, /onPress=\{\(\) => void share\(\)\}/);
   assert.doesNotMatch(matchup, />\s*Share\s*</);
 });
+
+test("the matchup share picture drops the edge sentence", () => {
+  const matchup = readFileSync(new URL("../app/(tabs)/matchup.tsx", import.meta.url), "utf8");
+  const image = readFileSync(new URL("../../../web/app/api/og/away-day/route.tsx", import.meta.url), "utf8");
+  const card = image.slice(image.indexOf("function matchupCard"), image.indexOf("function sniff"));
+  assert.match(matchup, /\/api\/og\/away-day\?/);
+  assert.ok(card.length > 0);
+  assert.doesNotMatch(image, /has a slight edge/);
+  assert.doesNotMatch(card, /has a slight edge/);
+  assert.doesNotMatch(card, /is favored/);
+  assert.doesNotMatch(card, /Little separates them/);
+  assert.doesNotMatch(card, /verdictLine|verdict_headline/);
+  assert.match(card, /edgeMeter\(/);
+  assert.match(card, /teamColumn\(left/);
+  assert.match(card, /teamColumn\(right/);
+  assert.match(card, /upcomingLabel\(upcoming\)/);
+  assert.match(card, /COMMON OPPONENTS/);
+  assert.match(image, /W-L-D/);
+  assert.match(image, /POINTS PER GAME/);
+  assert.match(image, /LAST FIVE/);
+});
