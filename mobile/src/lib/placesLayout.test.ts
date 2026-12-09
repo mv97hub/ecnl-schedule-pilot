@@ -165,3 +165,11 @@ test("the matchup header keeps the edge bar and drops the verdict line", () => {
   assert.doesNotMatch(matchup, /Tap either side to choose teams/);
   assert.doesNotMatch(matchup, /same gender\./);
 });
+
+test("the matchup header share control is an icon with no visible label", () => {
+  const matchup = readFileSync(new URL("../app/(tabs)/matchup.tsx", import.meta.url), "utf8");
+  assert.match(matchup, /<FontAwesome name="share-alt" size=\{22\} color=\{colors\.white\} \/>/);
+  assert.match(matchup, /label="Share matchup"/);
+  assert.match(matchup, /onPress=\{\(\) => void share\(\)\}/);
+  assert.doesNotMatch(matchup, />\s*Share\s*</);
+});

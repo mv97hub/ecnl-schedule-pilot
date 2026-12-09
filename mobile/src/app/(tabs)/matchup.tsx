@@ -1,3 +1,4 @@
+import FontAwesome from "@expo/vector-icons/FontAwesome";
 import { useQuery } from "@tanstack/react-query";
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
@@ -114,8 +115,8 @@ export default function MatchupScreen() {
           <Slot name={right ? rightLabel : "Opponent"} logo={right?.logo_url} onPress={() => setSlot("b")} />
           <View style={{ alignItems: "center" }}>
             <PreferencesButton />
-            <Hit label="Share matchup" onPress={() => void share()}>
-              <Text style={{ color: colors.white, fontWeight: "700" }}>Share</Text>
+            <Hit label="Share matchup" onPress={() => void share()} style={{ minWidth: 44, alignItems: "center" }}>
+              <FontAwesome name="share-alt" size={22} color={colors.white} />
             </Hit>
           </View>
         </View>
