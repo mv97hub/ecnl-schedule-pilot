@@ -211,7 +211,7 @@ ${listSection("Saved", board.saved_count, board.saved.length, saved)}
     if (!node || !window.L || node.dataset.ready) return;
     node.dataset.ready = "1";
     var map = L.map(node).setView([39.8, -98.6], 4);
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "&copy; OpenStreetMap contributors" }).addTo(map);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "&copy; OpenStreetMap contributors", referrerPolicy: "strict-origin-when-cross-origin" }).addTo(map);
     var marker = null;
     map.on("click", function (event) {
       if (!target) return;
