@@ -1,4 +1,4 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useRouter, type Href } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { RefreshControl, ScrollView, Text, useWindowDimensions, View } from "react-native";
@@ -7,14 +7,12 @@ import { FieldMap } from "@/components/FieldMap";
 import type { MapPoint } from "@/components/fieldMap";
 import { WindowSlider } from "@/components/WindowSlider";
 import { GameLinks } from "@/components/GameLinks";
-import { Card, Crest, Hit, Loading, NavyHeader, Notice, ResultBadge } from "@/components/ui";
-import { fetchClub, fetchSchedule, fetchTeams, fetchWeekend } from "@/lib/api";
+import { Card, Crest, Hit, Loading, NavyHeader, Notice } from "@/components/ui";
+import { fetchClub, fetchTeams, fetchWeekend } from "@/lib/api";
 import { loadDeviceWeekend } from "@/lib/deviceWeekend";
-import { placePath } from "@/lib/finishSignIn";
 import { teamDisplayLabel } from "@/lib/format";
 import type { Team, WeekendTeam } from "@/lib/types";
 import {
-  easternDay,
   homeEnabledIds,
   homeFavoriteChips,
   homeShowsAddFavorites,
@@ -23,7 +21,6 @@ import {
   sliderRangeEnd,
   visibleHomeClub,
 } from "@/lib/homeScreen";
-import { lastPlayedChips, type RecentChip } from "@/lib/recentGames";
 import {
   buildPins,
   buildStops,
@@ -36,7 +33,7 @@ import {
   visibleGames,
 } from "@/lib/weekend";
 import { useFavorites } from "@/store/favorites";
-import { colors, resultColor } from "@/theme";
+import { colors } from "@/theme";
 
 /** One home for a session and for teams saved on the phone. Nothing on this screen requires an account. */
 export function SignedInHome({ token }: { token: string | null }) {
@@ -127,35 +124,6 @@ export function SignedInHome({ token }: { token: string | null }) {
   const focusId = selected
     ? (pins.find((pin) => pin.id === selected)?.id ?? pins.find((pin) => numbers.get(selected) === pin.number)?.id ?? null)
     : null;
-  const recentTeams = chipTeams;
-  const scheduleQueries = useQueries({
-    queries: recentTeams.map((team) => ({
-      queryKey: ["schedule", "recent", team.id],
-      queryFn: () => fetchSchedule(team.id, "all"),
-      staleTime: 60_000,
-    })),
-  });
-  const recentChips = lastPlayedChips(
-    recentTeams.flatMap((team, index) => {
-      if (!enabledTeams.includes(team.id)) return [];
-      const squadLabel = teamDisplayLabel(team);
-      return (scheduleQueries[index]?.data?.games ?? []).map((game) => ({
-        id: game.id,
-        startsAt: game.starts_at,
-        status: game.status,
-        side: game.side,
-        homeScore: game.home_score,
-        awayScore: game.away_score,
-        result: game.team_result,
-        venueName: game.venue_name,
-        city: game.city,
-        state: game.state,
-        fieldName: game.field_name,
-        opponentName: game.opponent.name,
-        squadLabel,
-      }));
-    }),
-  );
   const points = useMemo<MapPoint[]>(() => {
     const markers: MapPoint[] = pins.map((pin) => ({
       id: pin.id,
@@ -220,7 +188,6 @@ export function SignedInHome({ token }: { token: string | null }) {
           tintColor={colors.white}
           onRefresh={() => {
             void weekend.refetch();
-            for (const query of scheduleQueries) void query.refetch();
           }}
         />
       }
@@ -287,29 +254,6 @@ export function SignedInHome({ token }: { token: string | null }) {
           {showWeekend ? (
             <>
               <WindowSlider days={rangeDays} start={windowStart} end={windowEnd} onStart={chooseStart} onEnd={chooseEnd} />
-
-              {recentChips.length > 0 ? (
-                <View style={{ gap: 8 }}>
-                  <Text style={sectionTitle}>Recent games</Text>
-                  {recentChips.map((chip) => (
-                    <RecentGameChip
-                      key={chip.id}
-                      chip={chip}
-                      onOpen={() =>
-                        router.push(
-                          placePath({
-                            venueName: chip.venueName,
-                            city: chip.city,
-                            state: chip.state,
-                            clubName: headerClubName,
-                            logoUrl: headerLogo,
-                          }) as Href,
-                        )
-                      }
-                    />
-                  ))}
-                </View>
-              ) : null}
 
               <FieldMap points={points} focusId={focusId} onSelect={showStop} height={Math.max(280, Math.round(height * 0.5))} />
               <Text style={{ color: colors.secondary, lineHeight: 20 }}>Pins are stored field locations. They are not confirmed on the ground.</Text>
@@ -395,27 +339,4 @@ function asWeekendTeam(team: Team): WeekendTeam | null {
     gender: team.gender,
     tier: team.tier ?? "",
   };
-}
-
-function RecentGameChip({ chip, onOpen }: { chip: RecentChip; onOpen: () => void }) {
-  const day = easternDay(new Date(chip.startsAt));
-  return (
-    <Hit
-      label={`Open ${chip.venueName || chip.fieldLine}`}
-      onPress={onOpen}
-      style={{ backgroundColor: colors.bone, borderLeftWidth: 3, borderLeftColor: colors.gold, borderRadius: 12, padding: 12, flexDirection: "row", alignItems: "center", gap: 10 }}
-    >
-      <View style={{ width: 56, alignItems: "center", gap: 4 }}>
-        <Text style={{ color: colors.navy, fontSize: 20, fontWeight: "800", fontVariant: ["tabular-nums"] }}>{chip.score}</Text>
-        <View style={{ minWidth: 28, minHeight: 28, borderRadius: 8, backgroundColor: resultColor(chip.result), alignItems: "center", justifyContent: "center", paddingHorizontal: 6 }}>
-          <Text style={{ color: colors.white, fontWeight: "800" }}>{chip.result}</Text>
-        </View>
-      </View>
-      <View style={{ flex: 1, gap: 2 }}>
-        {day ? <Text style={{ color: colors.navy, fontWeight: "700", fontSize: 13 }}>{dayLabel(day)}</Text> : null}
-        <Text style={{ color: colors.navy, fontWeight: "800" }}>{chip.matchup}</Text>
-        <Text style={{ color: colors.secondary, fontSize: 13 }}>{chip.fieldLine}</Text>
-      </View>
-    </Hit>
-  );
 }
