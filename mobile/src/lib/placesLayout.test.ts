@@ -166,10 +166,18 @@ test("the matchup header keeps the edge bar and drops the verdict line", () => {
   assert.doesNotMatch(matchup, /same gender\./);
 });
 
-test("the matchup header share control is an icon with no visible label", () => {
+test("the matchup header share icon sits on the left, opposite the profile icon", () => {
   const matchup = readFileSync(new URL("../app/(tabs)/matchup.tsx", import.meta.url), "utf8");
-  assert.match(matchup, /<FontAwesome name="share-alt" size=\{22\} color=\{colors\.white\} \/>/);
-  assert.match(matchup, /label="Share matchup"/);
-  assert.match(matchup, /onPress=\{\(\) => void share\(\)\}/);
-  assert.doesNotMatch(matchup, />\s*Share\s*</);
+  const headerStart = matchup.indexOf("backgroundColor: colors.navy");
+  const header = matchup.slice(headerStart, matchup.indexOf("<EdgeMeter"));
+  const share = header.indexOf('label="Share matchup"');
+  const left = header.indexOf('name={left ? leftLabel : "Your team"}');
+  const vs = header.indexOf(">vs<");
+  const right = header.indexOf('name={right ? rightLabel : "Opponent"}');
+  const profile = header.indexOf("<PreferencesButton />");
+  assert.ok(share >= 0 && left > share && vs > left && right > vs && profile > right);
+  assert.match(header, /<FontAwesome name="share-alt" size=\{22\} color=\{colors\.white\} \/>/);
+  assert.match(header, /onPress=\{\(\) => void share\(\)\}/);
+  assert.match(header, /backgroundColor: colors\.navy/);
+  assert.doesNotMatch(header, />\s*Share\s*</);
 });

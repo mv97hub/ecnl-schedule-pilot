@@ -111,14 +111,14 @@ export default function MatchupScreen() {
     >
       <View style={{ backgroundColor: colors.navy, paddingTop: insets.top + 16, paddingHorizontal: 20, paddingBottom: 18, gap: 12 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Hit label="Share matchup" onPress={() => void share()} style={{ width: 44, alignItems: "center" }}>
+            <FontAwesome name="share-alt" size={22} color={colors.white} />
+          </Hit>
           <Slot name={left ? leftLabel : "Your team"} logo={left?.logo_url} onPress={() => setSlot("a")} />
           <Text style={{ color: colors.white, fontWeight: "800" }}>vs</Text>
           <Slot name={right ? rightLabel : "Opponent"} logo={right?.logo_url} onPress={() => setSlot("b")} />
-          <View style={{ alignItems: "center" }}>
+          <View style={{ width: 44, alignItems: "center" }}>
             <PreferencesButton />
-            <Hit label="Share matchup" onPress={() => void share()} style={{ minWidth: 44, alignItems: "center" }}>
-              <FontAwesome name="share-alt" size={22} color={colors.white} />
-            </Hit>
           </View>
         </View>
         {report.data && left && right ? <EdgeMeter value={report.data.scouting_report.edge_meter} favored={report.data.scouting_report.favored_team} /> : null}
