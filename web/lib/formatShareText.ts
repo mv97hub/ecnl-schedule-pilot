@@ -62,11 +62,15 @@ export function ageTierLabel(data: HeadToHeadReport): string {
   return left === right ? left : `${left} / ${right}`;
 }
 
-export function upcomingLabel(game: DirectMatch): string {
-  const when = clock(game.kickoff_time);
-  const date = when ? `${calendarDate(game.date)} • ${when}` : calendarDate(game.date);
+export function upcomingTitleParts(game: DirectMatch): { date: string; time: string | null; place: string } {
   const place = game.field_number ? `${game.complex_name} (Field ${game.field_number})` : game.complex_name;
-  return `${date} | ${place}`;
+  return { date: calendarDate(game.date), time: clock(game.kickoff_time), place };
+}
+
+export function upcomingLabel(game: DirectMatch): string {
+  const { date, time, place } = upcomingTitleParts(game);
+  const when = time ? `${date} • ${time}` : date;
+  return `${when} | ${place}`;
 }
 
 function venueWord(venue: CommonGame["venue_type"]): string {

@@ -121,7 +121,7 @@ export function ShareMatchup({ report, teamA, teamB, conferenceOnly, gender }: S
               </button>
             </div>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={imageSrc} alt={`Matchup preview for ${teamDisplayLabel({ name: report.team_a_stats.name, age_group: report.team_a_stats.age_group, gender, tier: report.team_a_stats.tier })} versus ${teamDisplayLabel({ name: report.team_b_stats.name, age_group: report.team_b_stats.age_group, gender, tier: report.team_b_stats.tier })}`} width={1200} height={630} className="mt-4 w-full rounded-xl border border-stone-200" />
+            <img src={imageSrc} alt={`Matchup preview for ${teamDisplayLabel({ name: report.team_a_stats.name, age_group: report.team_a_stats.age_group, gender, tier: report.team_a_stats.tier })} versus ${teamDisplayLabel({ name: report.team_b_stats.name, age_group: report.team_b_stats.age_group, gender, tier: report.team_b_stats.tier })}`} width={1080} height={860} className="mt-4 w-full rounded-xl border border-stone-200" />
             <div className="mt-3 flex flex-col gap-2 sm:flex-row">
               <button type="button" onClick={() => void downloadGraphic()} className="rounded-full bg-gold px-3 py-1.5 text-sm font-medium text-navy">
                 Download Graphic (PNG)

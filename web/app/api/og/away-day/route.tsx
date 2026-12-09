@@ -7,8 +7,8 @@ import type { ReactElement, ReactNode } from "react";
 
 import { previousDirectMatch, previousMatchLabel } from "@/lib/directMatch";
 import { teamDisplayLabel } from "@/lib/format";
-import { leagueBadge, upcomingDirectMatch, upcomingLabel } from "@/lib/formatShareText";
-import type { HeadToHeadReport, ScoutingAdvantage, TeamTape } from "@/lib/types";
+import { leagueBadge, upcomingDirectMatch, upcomingTitleParts } from "@/lib/formatShareText";
+import type { DirectMatch, HeadToHeadReport, ScoutingAdvantage, TeamTape } from "@/lib/types";
 
 export const size = { width: 1080, height: 860 };
 
@@ -130,9 +130,9 @@ function pointsPerGame(team: TeamTape): string {
 function teamColumn(team: TeamTape, src: string | null, gender: "boys" | "girls") {
   const record = `${team.overall_record.w}-${team.overall_record.l}-${team.overall_record.d}`;
   return (
-    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", width: 360 }}>
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", width: 320 }}>
       {crest(team.name, src)}
-      <div style={{ display: "flex", width: 340, marginTop: 16, justifyContent: "center", textAlign: "center", fontSize: 32, fontWeight: 800, lineHeight: 1.15 }}>{teamDisplayLabel({ name: team.name, age_group: team.age_group, gender, tier: team.tier })}</div>
+      <div style={{ display: "flex", width: 300, marginTop: 16, justifyContent: "center", textAlign: "center", fontSize: 32, fontWeight: 800, lineHeight: 1.15 }}>{teamDisplayLabel({ name: team.name, age_group: team.age_group, gender, tier: team.tier })}</div>
       <div style={{ display: "flex", marginTop: 14, backgroundColor: GOLD, color: NAVY, fontSize: 22, fontWeight: 800, padding: "8px 14px", borderRadius: 12 }}>
         {team.conference_rank != null ? `#${team.conference_rank}` : "—"}
       </div>
@@ -189,6 +189,31 @@ function edgeMeter(meter: number, favored: ScoutingAdvantage) {
   );
 }
 
+function activeGameTitle(game: DirectMatch) {
+  const { date, time, place } = upcomingTitleParts(game);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", width: 480, marginLeft: -60, marginRight: -60 }}>
+      <div style={{ display: "flex", width: 480, justifyContent: "center", textAlign: "center", fontSize: 40, fontWeight: 800, lineHeight: 1.1 }}>{date}</div>
+      {time ? (
+        <div style={{ display: "flex", width: 480, marginTop: 6, justifyContent: "center", textAlign: "center", fontSize: 34, fontWeight: 800, lineHeight: 1.1 }}>{time}</div>
+      ) : null}
+      {place ? (
+        <div style={{ display: "flex", width: 480, marginTop: 10, justifyContent: "center", textAlign: "center", fontSize: 26, fontWeight: 700, lineHeight: 1.2 }}>{place}</div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Date, time, and venue sit between the crests. The edge gauge stays under that title. */
+function centerStack(meter: number, favored: ScoutingAdvantage, upcoming: DirectMatch | null) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", width: 360 }}>
+      {upcoming ? activeGameTitle(upcoming) : <div style={{ display: "flex", height: 49 }} />}
+      <div style={{ display: "flex", marginTop: upcoming ? 14 : 0 }}>{edgeMeter(meter, favored)}</div>
+    </div>
+  );
+}
+
 function matchupCard(data: HeadToHeadReport, crestA: string | null, crestB: string | null, gender: "boys" | "girls", icon: string | null) {
   const left = data.team_a_stats;
   const right = data.team_b_stats;
@@ -200,16 +225,13 @@ function matchupCard(data: HeadToHeadReport, crestA: string | null, crestB: stri
     shell(
       <div style={{ display: "flex", flexDirection: "column", flexGrow: 1, width: 1000 }}>
         <div style={{ display: "flex", width: 1000, fontSize: 16, fontWeight: 800, letterSpacing: 1.1, lineHeight: 1.3 }}>{leagueBadge(data)}</div>
-        <div style={{ display: "flex", width: 1000, marginTop: 28, justifyContent: "space-between", alignItems: "center" }}>
+        <div style={{ display: "flex", width: 1000, marginTop: 28, justifyContent: "space-between", alignItems: "flex-start" }}>
           {teamColumn(left, crestA, gender)}
-          {edgeMeter(report.edge_meter, report.favored_team)}
+          {centerStack(report.edge_meter, report.favored_team, upcoming)}
           {teamColumn(right, crestB, gender)}
         </div>
         {lastMatch ? (
           <div style={{ display: "flex", width: 1000, marginTop: 28, justifyContent: "center", textAlign: "center", fontSize: 26, fontWeight: 800, lineHeight: 1.3 }}>{lastMatch}</div>
-        ) : null}
-        {upcoming ? (
-          <div style={{ display: "flex", width: 1000, marginTop: lastMatch ? 12 : 28, justifyContent: "center", textAlign: "center", fontSize: 22, fontWeight: 700, lineHeight: 1.3 }}>{upcomingLabel(upcoming)}</div>
         ) : null}
         <div style={{ display: "flex", flexGrow: 1 }} />
         {brand(icon)}

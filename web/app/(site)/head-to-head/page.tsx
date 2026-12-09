@@ -46,7 +46,7 @@ export async function generateMetadata({ searchParams }: { searchParams: Promise
     return {
       title,
       description,
-      openGraph: { title, description, images: [{ url: image, width: 1200, height: 630 }] },
+      openGraph: { title, description, images: [{ url: image, width: 1080, height: 860 }] },
       twitter: { card: "summary_large_image", title, description, images: [image] },
     };
   } catch {
