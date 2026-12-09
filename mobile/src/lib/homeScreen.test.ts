@@ -26,12 +26,12 @@ test("signed-out home with favorites renders the same home screen", () => {
   assert.equal(home.split("<NavyHeader").length - 1, 1);
   assert.equal(home.split(">My Teams<").length - 1, 0);
   assert.equal(home.split(">Next 10 days<").length - 1, 0);
-  assert.equal(home.split(">Recent games<").length - 1, 0);
+  assert.equal(home.split(">Recent games<").length - 1, 1);
   assert.equal(home.split(">Upcoming locations<").length - 1, 1);
   assert.equal(home.split("<FieldMap").length - 1, 1);
   assert.equal(home.split("<WindowSlider").length - 1, 1);
   assert.match(home, /token \? fetchWeekend\(token\) : loadDeviceWeekend\(clubId, teamIds\)/);
-  assert.doesNotMatch(home, /fetchDashboard|TeamMatchCard|next_10_days|lastPlayedChips|Recent games/);
+  assert.doesNotMatch(home, /fetchDashboard|TeamMatchCard|next_10_days/);
   assert.match(home, /Add favorite teams/);
   assert.match(home, /homeShowsAddFavorites\(teamIds\)/);
   assert.doesNotMatch(home, /Sign in|\/sign-in/);

@@ -54,13 +54,17 @@ test("only the three newest played games are kept, including one inside the old 
 test("the home header stacks those chips and drops the club record", () => {
   const home = readFileSync(new URL("../components/SignedInHome.tsx", import.meta.url), "utf8");
   const index = readFileSync(new URL("../app/(tabs)/index.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(home, /Recent games|RECENT GAMES|lastPlayedChips/);
+  assert.match(home, /Recent games/);
+  assert.doesNotMatch(home, /RECENT GAMES/);
+  assert.match(home, /lastPlayedChips/);
+  assert.match(home, /if \(!enabledTeams\.includes\(team\.id\)\) return \[\];/);
   assert.match(home, /visibleGames/);
   const filters = home.indexOf("teamFilterLabel");
   const slider = home.indexOf("<WindowSlider");
+  const recent = home.indexOf(">Recent games<");
   const map = home.indexOf("<FieldMap");
   const locations = home.indexOf(">Upcoming locations<");
-  assert.ok(filters > 0 && filters < slider && slider < map && map < locations);
+  assert.ok(filters > 0 && filters < slider && slider < recent && recent < map && map < locations);
   assert.doesNotMatch(home, /Upcoming opponents/);
   assert.match(home, /<GameLinks/);
   assert.match(home, /<Crest/);
@@ -74,10 +78,10 @@ test("the home header stacks those chips and drops the club record", () => {
   assert.doesNotMatch(home, /Teams ·/);
   assert.doesNotMatch(home, /label="All"/);
   assert.doesNotMatch(home, /label="Clear"/);
-  assert.doesNotMatch(home, /borderLeftColor: colors\.gold/);
+  assert.match(home, /borderLeftColor: colors\.gold/);
   assert.doesNotMatch(home, /FieldFamilySummary/);
   assert.doesNotMatch(home, /textDecorationLine: "underline"\}\>Edit club and teams/);
-  assert.doesNotMatch(home, /placePath\(/);
+  assert.match(home, /placePath\(/);
   assert.doesNotMatch(home, />Add a tip</);
   assert.doesNotMatch(home, /tip:\s*true/);
   assert.doesNotMatch(home, /W-D-L|Last 10 days|LAST 10/);
