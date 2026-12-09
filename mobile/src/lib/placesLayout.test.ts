@@ -165,3 +165,49 @@ test("the matchup header keeps the edge bar and drops the verdict line", () => {
   assert.doesNotMatch(matchup, /Tap either side to choose teams/);
   assert.doesNotMatch(matchup, /same gender\./);
 });
+
+test("the matchup header share icon sits on the left, opposite the profile icon", () => {
+  const matchup = readFileSync(new URL("../app/(tabs)/matchup.tsx", import.meta.url), "utf8");
+  const headerStart = matchup.indexOf("backgroundColor: colors.navy");
+  const header = matchup.slice(headerStart, matchup.indexOf("<EdgeMeter"));
+  const share = header.indexOf('label="Share matchup"');
+  const left = header.indexOf('name={left ? leftLabel : "Your team"}');
+  const vs = header.indexOf(">vs<");
+  const right = header.indexOf('name={right ? rightLabel : "Opponent"}');
+  const profile = header.indexOf("<PreferencesButton />");
+  assert.ok(share >= 0 && left > share && vs > left && right > vs && profile > right);
+  assert.match(header, /<FontAwesome name="share-alt" size=\{22\} color=\{colors\.white\} \/>/);
+  assert.match(header, /onPress=\{\(\) => void share\(\)\}/);
+  assert.match(header, /backgroundColor: colors\.navy/);
+  assert.doesNotMatch(header, />\s*Share\s*</);
+});
+
+test("the matchup share picture drops the edge sentence and the common-opponents box", () => {
+  const matchup = readFileSync(new URL("../app/(tabs)/matchup.tsx", import.meta.url), "utf8");
+  const image = readFileSync(new URL("../../../web/app/api/og/away-day/route.tsx", import.meta.url), "utf8");
+  const previous = readFileSync(new URL("../../../web/lib/directMatch.ts", import.meta.url), "utf8");
+  const card = image.slice(image.indexOf("function matchupCard"), image.indexOf("function sniff"));
+  const lastAt = card.indexOf("previousMatchLabel(");
+  const nextAt = card.indexOf("upcomingLabel(upcoming)");
+  assert.match(matchup, /\/api\/og\/away-day\?/);
+  assert.ok(card.length > 0);
+  assert.doesNotMatch(image, /has a slight edge/);
+  assert.doesNotMatch(card, /has a slight edge/);
+  assert.doesNotMatch(card, /is favored/);
+  assert.doesNotMatch(card, /Little separates them/);
+  assert.doesNotMatch(card, /verdictLine|verdict_headline/);
+  assert.doesNotMatch(image, /COMMON OPPONENTS|opponentFigure/);
+  assert.match(image, /height: 860/);
+  assert.doesNotMatch(image, /height: 1350/);
+  assert.match(image, /app-icon\.png/);
+  assert.match(image, /Premier Gameday HQ/);
+  assert.ok(lastAt >= 0 && nextAt > lastAt);
+  assert.match(previous, /Last match · /);
+  assert.match(previous, /home_score == null \|\| game\.away_score == null/);
+  assert.match(card, /edgeMeter\(/);
+  assert.match(card, /teamColumn\(left/);
+  assert.match(card, /teamColumn\(right/);
+  assert.match(image, /W-L-D/);
+  assert.match(image, /POINTS PER GAME/);
+  assert.match(image, /LAST FIVE/);
+});

@@ -1,15 +1,17 @@
+import FontAwesome from "@expo/vector-icons/FontAwesome";
 import { useQuery } from "@tanstack/react-query";
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
-import { useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Modal, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Card, Chip, Crest, EdgeMeter, GoldButton, Hit, Loading, Notice, PreferencesButton, ResultBadge, SavedDataNote, Segmented } from "@/components/ui";
-import { fetchDashboard, fetchHeadToHead, fetchTeams, websiteOrigin } from "@/lib/api";
+import { fetchDashboard, fetchHeadToHead, fetchTeams, requestErrorText, websiteOrigin } from "@/lib/api";
 import { teamDisplayLabel } from "@/lib/format";
 import { matchupSearch } from "@/lib/formatShareText";
-import { leagueOfTier, leagueQuery, type CompetitionLeague, type LeagueGender } from "@/lib/leagues";
+import { CONFERENCES, ageGroupsFor, leagueOfTier, leagueQuery, tableLeagueLabel, tierLabel, tiersFor, type CompetitionLeague, type LeagueGender } from "@/lib/leagues";
+import { filterMatchupTeams, pickerConferences } from "@/lib/matchupPicker";
 import { shareText } from "@/lib/maps";
 import { verdictSentence } from "@/lib/present";
 import { useFavorites } from "@/store/favorites";
@@ -109,14 +111,14 @@ export default function MatchupScreen() {
     >
       <View style={{ backgroundColor: colors.navy, paddingTop: insets.top + 16, paddingHorizontal: 20, paddingBottom: 18, gap: 12 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Hit label="Share matchup" onPress={() => void share()} style={{ width: 44, alignItems: "center" }}>
+            <FontAwesome name="share-alt" size={22} color={colors.white} />
+          </Hit>
           <Slot name={left ? leftLabel : "Your team"} logo={left?.logo_url} onPress={() => setSlot("a")} />
           <Text style={{ color: colors.white, fontWeight: "800" }}>vs</Text>
           <Slot name={right ? rightLabel : "Opponent"} logo={right?.logo_url} onPress={() => setSlot("b")} />
-          <View style={{ alignItems: "center" }}>
+          <View style={{ width: 44, alignItems: "center" }}>
             <PreferencesButton />
-            <Hit label="Share matchup" onPress={() => void share()}>
-              <Text style={{ color: colors.white, fontWeight: "700" }}>Share</Text>
-            </Hit>
           </View>
         </View>
         {report.data && left && right ? <EdgeMeter value={report.data.scouting_report.edge_meter} favored={report.data.scouting_report.favored_team} /> : null}
@@ -426,14 +428,44 @@ function TeamSheet({
   const [draft, setDraft] = useState("");
   const [picked, setPicked] = useState<LeagueGender>(gender ?? "boys");
   const [pickedLeague, setPickedLeague] = useState<CompetitionLeague>(league ?? "ECNL");
+  const [tier, setTier] = useState(tiersFor(league ?? "ECNL")[0]);
+  const [age, setAge] = useState(ageGroupsFor(gender ?? "boys", league ?? "ECNL")[0]?.value ?? "U13");
+  const [conference, setConference] = useState<string>(CONFERENCES[0]);
   const who = gender ?? picked;
   const which = league ?? pickedLeague;
-  const search = useQuery({
-    queryKey: ["matchup-search", who, which, draft],
-    queryFn: () => fetchTeams({ q: draft, gender: who, league: leagueQuery(which) }),
-    enabled: visible && draft.trim().length >= 2,
+  const tierChoices = tiersFor(which);
+  const activeTier = tierChoices.some((item) => item === tier) ? tier : tierChoices[0];
+  const ages = ageGroupsFor(who, which);
+  const activeAge = ages.some((item) => item.value === age) ? age : (ages[0]?.value ?? "U13");
+  const roster = useQuery({
+    queryKey: ["matchup-roster", who, which],
+    queryFn: () => fetchTeams({ gender: who, league: leagueQuery(which) }),
+    enabled: visible,
   });
-  const rows = (search.data ?? []).filter((team) => leagueOfTier(team.tier) === which);
+  const conferences = useMemo(
+    () => pickerConferences(which, roster.data ?? [], activeTier),
+    [which, roster.data, activeTier],
+  );
+  const activeConference = conferences.includes(conference) ? conference : (conferences[0] ?? "");
+  const rows = useMemo(
+    () =>
+      filterMatchupTeams(roster.data ?? [], {
+        league: which,
+        tier: activeTier,
+        ageGroup: activeAge,
+        conference: which === "ECNL" ? activeConference : undefined,
+        query: draft,
+      }),
+    [roster.data, which, activeTier, activeAge, activeConference, draft],
+  );
+
+  function chooseLeague(next: CompetitionLeague) {
+    setPickedLeague(next);
+    setTier(tiersFor(next)[0]);
+    setAge(ageGroupsFor(who, next)[0]?.value ?? "U13");
+    if (next === "ECNL") setConference(CONFERENCES[0]);
+  }
+
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <ScrollView style={{ flex: 1, backgroundColor: colors.bone }} contentContainerStyle={{ padding: 20, gap: 12 }}>
@@ -443,8 +475,8 @@ function TeamSheet({
         ) : (
           <>
             <View style={{ flexDirection: "row", gap: 8 }}>
-              <Chip label="ECNL" selected={which === "ECNL"} onPress={() => setPickedLeague("ECNL")} />
-              <Chip label="MLS NEXT" selected={which === "MLS NEXT"} onPress={() => setPickedLeague("MLS NEXT")} />
+              <Chip label="ECNL" selected={which === "ECNL"} onPress={() => chooseLeague("ECNL")} />
+              <Chip label="MLS NEXT" selected={which === "MLS NEXT"} onPress={() => chooseLeague("MLS NEXT")} />
             </View>
             <View style={{ flexDirection: "row", gap: 8 }}>
               <Chip label="Boys" selected={who === "boys"} onPress={() => setPicked("boys")} />
@@ -452,6 +484,23 @@ function TeamSheet({
             </View>
           </>
         )}
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          {tierChoices.map((item) => (
+            <Chip key={item} label={which === "MLS NEXT" ? tierLabel(item) : tableLeagueLabel(item)} selected={activeTier === item} onPress={() => setTier(item)} />
+          ))}
+        </View>
+        {which === "ECNL" ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            {conferences.map((item) => (
+              <Chip key={item} label={item} selected={activeConference === item} onPress={() => setConference(item)} />
+            ))}
+          </View>
+        ) : null}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+          {ages.map((item) => (
+            <Chip key={item.value} label={item.label} selected={activeAge === item.value} onPress={() => setAge(item.value)} />
+          ))}
+        </ScrollView>
         <TextInput
           value={draft}
           onChangeText={setDraft}
@@ -459,7 +508,10 @@ function TeamSheet({
           placeholderTextColor={colors.secondary}
           style={{ minHeight: 44, borderRadius: 12, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 12, color: colors.ink }}
         />
-        {rows.slice(0, 20).map((team) => (
+        {roster.isPending ? <Text style={{ color: colors.secondary }}>Loading teams.</Text> : null}
+        {roster.isError ? <Text style={{ color: colors.loss, fontWeight: "700" }}>{requestErrorText(roster.error)}</Text> : null}
+        {!roster.isPending && !roster.isError && rows.length === 0 ? <Text style={{ color: colors.secondary }}>No teams match.</Text> : null}
+        {rows.map((team) => (
           <Hit key={team.id} label={teamDisplayLabel({ ...team, gender: who })} onPress={() => onPick(team.id)} style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
             <Crest uri={team.logo_url} name={team.name} size={32} />
             <Text style={{ color: colors.ink, fontWeight: "800", flex: 1 }}>{teamDisplayLabel({ ...team, gender: who })}</Text>
