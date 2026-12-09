@@ -7,14 +7,12 @@ import { FieldMap } from "@/components/FieldMap";
 import type { MapPoint } from "@/components/fieldMap";
 import { WindowSlider } from "@/components/WindowSlider";
 import { GameLinks } from "@/components/GameLinks";
-import { VenueLine } from "@/components/VenueLine";
 import { Card, Crest, Hit, Loading, NavyHeader, Notice, ResultBadge } from "@/components/ui";
-import { fetchClub, fetchDashboard, fetchSchedule, fetchTeams, fetchWeekend } from "@/lib/api";
+import { fetchClub, fetchSchedule, fetchTeams, fetchWeekend } from "@/lib/api";
 import { loadDeviceWeekend } from "@/lib/deviceWeekend";
 import { placePath } from "@/lib/finishSignIn";
-import { formatKickoff, teamDisplayLabel } from "@/lib/format";
-import type { MobileGame, MobileTeamCard, Team, WeekendTeam } from "@/lib/types";
-import { countdown, ppg, teamScoreline } from "@/lib/present";
+import { teamDisplayLabel } from "@/lib/format";
+import type { Team, WeekendTeam } from "@/lib/types";
 import {
   easternDay,
   homeEnabledIds,
@@ -43,7 +41,7 @@ import { colors, resultColor } from "@/theme";
 /** One home for a session and for teams saved on the phone. Nothing on this screen requires an account. */
 export function SignedInHome({ token }: { token: string | null }) {
   const router = useRouter();
-  const { height, width } = useWindowDimensions();
+  const { height } = useWindowDimensions();
   const teamIds = useFavorites((state) => state.favoriteTeamIds);
   const clubId = useFavorites((state) => state.favoriteClubId);
   const favoritesReady = useFavorites((state) => state.hydrated);
@@ -53,7 +51,6 @@ export function SignedInHome({ token }: { token: string | null }) {
   const listY = useRef(0);
   const appliedToken = useRef<string | null | undefined>(undefined);
   const catalog = useRef<WeekendTeam[]>([]);
-  const dashboardCatalog = useRef<MobileTeamCard[]>([]);
   const weekend = useQuery({
     queryKey: token ? ["weekend", "account", token, clubId ?? "", teamIds] : ["weekend", "device", clubId, teamIds],
     queryFn: () => (token ? fetchWeekend(token) : loadDeviceWeekend(clubId, teamIds)),
@@ -69,17 +66,11 @@ export function SignedInHome({ token }: { token: string | null }) {
     queryFn: () => fetchTeams({ ids: teamIds }),
     enabled: favoritesReady && teamIds.length > 0,
   });
-  const dashboard = useQuery({
-    queryKey: ["dashboard", teamIds, clubId],
-    queryFn: () => fetchDashboard(teamIds, clubId),
-    enabled: favoritesReady && (teamIds.length > 0 || Boolean(clubId)),
-  });
   const payload = weekend.data ?? null;
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [turnedOff, setTurnedOff] = useState<number[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
-  const [now, setNow] = useState(Date.now());
   const incomingTeams = [
     ...(payload?.teams ?? []),
     ...(knownTeams.data ?? []).flatMap((team) => {
@@ -98,12 +89,6 @@ export function SignedInHome({ token }: { token: string | null }) {
   const headerLogo = headerClubName ? (savedClub.data?.logo_url ?? null) : null;
   const showAddFavorites = favoritesReady && homeShowsAddFavorites(teamIds);
   const showWeekend = Boolean(payload) && chipTeams.length > 0;
-  dashboardCatalog.current = rememberedHomeTeams(dashboardCatalog.current, dashboard.data?.teams ?? []);
-  const myTeams = homeFavoriteChips(dashboardCatalog.current, favoriteIds);
-  const dashboardClub = dashboard.data?.club ?? null;
-  const nextTenClub = visibleHomeClub(favoritesReady ? clubId : null, dashboardClub ? dashboardClub.id : null, dashboardClub?.name ?? null);
-  const nextTen = nextTenClub ? (dashboardClub?.next_10_days ?? null) : null;
-  const cardWidth = Math.min(width - 72, 420);
 
   useEffect(() => {
     if (!favoritesReady) return;
@@ -231,12 +216,10 @@ export function SignedInHome({ token }: { token: string | null }) {
       style={{ flex: 1, backgroundColor: colors.bone }}
       refreshControl={
         <RefreshControl
-          refreshing={weekend.isRefetching || dashboard.isRefetching}
+          refreshing={weekend.isRefetching}
           tintColor={colors.white}
           onRefresh={() => {
-            setNow(Date.now());
             void weekend.refetch();
-            void dashboard.refetch();
             for (const query of scheduleQueries) void query.refetch();
           }}
         />
@@ -301,43 +284,6 @@ export function SignedInHome({ token }: { token: string | null }) {
               onAction={() => router.push("/profile-favorites" as Href)}
             />
           ) : null}
-          {dashboard.isError && !dashboard.data && teamIds.length > 0 && !(weekend.isError && !payload) ? (
-            <Notice
-              title="Teams unavailable"
-              body="Pull to refresh. Team cards read GET /mobile/dashboard."
-              action="Try again"
-              onAction={() => void dashboard.refetch()}
-            />
-          ) : null}
-
-          {myTeams.length > 0 ? (
-            <View style={{ gap: 10 }}>
-              <Text style={sectionTitle}>My Teams</Text>
-              <ScrollView horizontal decelerationRate="fast" snapToInterval={cardWidth + 12} showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
-                {myTeams.map((team) => (
-                  <TeamMatchCard key={team.id} team={team} width={cardWidth} now={now} />
-                ))}
-              </ScrollView>
-            </View>
-          ) : null}
-
-          {nextTen && nextTen.opponents.length > 0 ? (
-            <Card>
-              <Text style={sectionTitle}>Next 10 days</Text>
-              <Text style={{ color: colors.secondary, marginBottom: 10 }}>{nextTen.label}</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
-                {nextTen.opponents.map((opponent) => (
-                  <View key={String(opponent.opponent_club_id)} style={{ alignItems: "center", width: 84, gap: 6 }}>
-                    <Crest uri={opponent.opponent_logo_url} name={opponent.opponent_name} size={48} />
-                    <Text style={{ color: colors.ink, textAlign: "center", fontWeight: "700" }} numberOfLines={2}>
-                      {opponent.opponent_name}
-                    </Text>
-                  </View>
-                ))}
-              </ScrollView>
-            </Card>
-          ) : null}
-
           {showWeekend ? (
             <>
               <WindowSlider days={rangeDays} start={windowStart} end={windowEnd} onStart={chooseStart} onEnd={chooseEnd} />
@@ -449,69 +395,6 @@ function asWeekendTeam(team: Team): WeekendTeam | null {
     gender: team.gender,
     tier: team.tier ?? "",
   };
-}
-
-function TeamMatchCard({ team, width, now }: { team: MobileTeamCard; width: number; now: number }) {
-  const game = team.next_game;
-  const when = game ? formatKickoff(game.starts_at, game.timezone) : null;
-  const score = team.last_result ? teamScoreline(team.last_result) : null;
-  return (
-    <View style={{ width, backgroundColor: colors.white, borderRadius: 18, borderWidth: 1, borderColor: colors.line, padding: 16, gap: 12 }}>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-        <Text style={{ color: colors.ink, fontSize: 20, fontWeight: "800", flex: 1 }}>{teamDisplayLabel(team)}</Text>
-        <Text style={{ color: colors.ink, fontVariant: ["tabular-nums"], fontWeight: "700" }}>
-          {team.rank ? `#${team.rank}` : "—"} · {ppg(team.ppg)} PPG
-        </Text>
-      </View>
-      {game && when ? (
-        <View style={{ gap: 4 }}>
-          <Text style={{ color: colors.secondary }}>{countdown(game.starts_at, now)} · {when.weekday} {when.day}</Text>
-          <Text style={{ color: colors.navy, fontSize: 36, fontWeight: "800", fontVariant: ["tabular-nums"] }}>{when.clock}</Text>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <Crest uri={game.opponent.logo_url} name={game.opponent.name} size={36} />
-            <Text style={{ color: colors.ink, fontWeight: "700", flex: 1 }}>
-              {game.side === "home" ? "vs" : "at"} {game.opponent.name}
-            </Text>
-          </View>
-          <FieldLink game={game} />
-        </View>
-      ) : (
-        <Text style={{ color: colors.secondary, fontSize: 16 }}>No upcoming game.</Text>
-      )}
-      {team.last_result?.team_result ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <ResultBadge result={team.last_result.team_result} score={score} />
-          <View style={{ flex: 1 }}>
-            <Text style={{ color: colors.ink, fontWeight: "700" }} numberOfLines={1}>
-              Last · {team.last_result.opponent.name}
-            </Text>
-            <Text style={{ color: colors.secondary }}>{formatKickoff(team.last_result.starts_at, team.last_result.timezone).day}</Text>
-          </View>
-        </View>
-      ) : null}
-      {game ? (
-        <GameLinks
-          place={{ venueName: game.venue_name, city: game.city, state: game.state }}
-          teamId={team.id}
-          opponentId={game.opponent.id}
-          side={game.side}
-        />
-      ) : null}
-    </View>
-  );
-}
-
-function FieldLink({ game }: { game: MobileGame }) {
-  return (
-    <VenueLine
-      name={game.venue_name}
-      city={game.city}
-      state={game.state}
-      field={game.field_name}
-      latitude={game.latitude}
-      longitude={game.longitude}
-    />
-  );
 }
 
 function RecentGameChip({ chip, onOpen }: { chip: RecentChip; onOpen: () => void }) {
