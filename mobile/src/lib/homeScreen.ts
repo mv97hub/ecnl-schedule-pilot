@@ -26,15 +26,6 @@ export function sliderRangeEnd(rangeStart: string, rangeEnd: string): string {
 }
 
 /**
- * iOS without a session keeps the club dashboard.
- * Android uses the weekend home either way, so a failed Google sign-in still shows the map, games, and slider.
- */
-export function homeKind(os: string, token: string | null): "weekend" | "dashboard" {
-  if (token) return "weekend";
-  return os === "android" ? "weekend" : "dashboard";
-}
-
-/**
  * Home chips follow the device favorite list, in that order.
  * An empty list drops every chip, including squads still sitting on a cached club-wide weekend.
  * Home passes club games as false so that cache cannot keep the previous club's squads.

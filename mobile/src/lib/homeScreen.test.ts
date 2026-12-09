@@ -7,7 +7,6 @@ import {
   easternDay,
   homeEnabledIds,
   homeFavoriteChips,
-  homeKind,
   homeShowsAddFavorites,
   homeWindowEnd,
   rememberedHomeTeams,
@@ -18,17 +17,23 @@ import type { WeekendTeam } from "./types.ts";
 
 const boys: WeekendTeam = { id: 1, name: "Surf", age_group: "U15", gender: "boys", tier: "ECNL" };
 
-test("android uses the weekend home without a session and ios keeps the dashboard", () => {
-  assert.equal(homeKind("android", null), "weekend");
-  assert.equal(homeKind("ios", null), "dashboard");
-  assert.equal(homeKind("android", "session"), "weekend");
-  assert.equal(homeKind("ios", "session"), "weekend");
+test("signed-out home with favorites renders the same home screen", () => {
   const index = readFileSync(new URL("../app/(tabs)/index.tsx", import.meta.url), "utf8");
   const home = readFileSync(new URL("../components/SignedInHome.tsx", import.meta.url), "utf8");
   const androidMap = readFileSync(new URL("../components/FieldMap.android.tsx", import.meta.url), "utf8");
-  assert.match(index, /homeKind\(Platform\.OS, token\)/);
-  assert.match(home, /FieldMap/);
-  assert.match(home, /loadDeviceWeekend/);
+  assert.match(index, /return <SignedInHome token=\{token\} \/>/);
+  assert.doesNotMatch(index, /UnsignedHome|homeKind\(|Platform\.OS/);
+  assert.equal(home.split("<NavyHeader").length - 1, 1);
+  assert.equal(home.split(">My Teams<").length - 1, 1);
+  assert.equal(home.split(">Next 10 days<").length - 1, 1);
+  assert.equal(home.split(">Recent games<").length - 1, 1);
+  assert.equal(home.split(">Upcoming locations<").length - 1, 1);
+  assert.equal(home.split("<FieldMap").length - 1, 1);
+  assert.match(home, /token \? fetchWeekend\(token\) : loadDeviceWeekend\(clubId, teamIds\)/);
+  assert.match(home, /fetchDashboard\(teamIds, clubId\)/);
+  assert.match(home, /Add favorite teams/);
+  assert.match(home, /homeShowsAddFavorites\(teamIds\)/);
+  assert.doesNotMatch(home, /Sign in|\/sign-in/);
   assert.match(androidMap, /osmMapHtml/);
   assert.doesNotMatch(`${index}\n${home}\n${androidMap}`, /react-native-maps|PROVIDER_GOOGLE|googleapis/);
 });
@@ -225,9 +230,8 @@ test("empty favorites clear the home chips and the add button is available", () 
   assert.match(home, /homeFavoriteChips/);
   assert.match(home, /Add favorite teams/);
   assert.match(home, /router\.push\("\/profile-favorites"/);
-  assert.match(index, /homeFavoriteChips/);
-  assert.match(index, /Add favorite teams/);
-  assert.match(index, /router\.push\("\/profile-favorites"\)/);
+  assert.match(index, /<SignedInHome token=\{token\} \/>/);
+  assert.doesNotMatch(index, /UnsignedHome/);
   assert.match(editor, /favoriteSlotLabel\(team\)/);
   assert.match(editor, /Slot 1 is the default team on Schedules, Tables, and Matchup\./);
   assert.match(editor, /Move up/);
@@ -271,7 +275,7 @@ test("home follows every favorite change and drops a cached club", () => {
   assert.doesNotMatch(home, /club_games/);
   assert.doesNotMatch(home, /club_name/);
   assert.doesNotMatch(home, /lead_team_id/);
-  assert.match(index, /visibleHomeClub/);
+  assert.match(index, /<SignedInHome token=\{token\} \/>/);
   assert.match(index, /useFocusEffect/);
   assert.match(index, /invalidateQueries\(\{ queryKey: \["weekend"\] \}\)/);
   assert.match(index, /invalidateQueries\(\{ queryKey: \["dashboard"\] \}\)/);

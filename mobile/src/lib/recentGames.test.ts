@@ -85,6 +85,6 @@ test("the home header stacks those chips and drops the club record", () => {
   assert.doesNotMatch(home, />Add a tip</);
   assert.doesNotMatch(home, /tip:\s*true/);
   assert.doesNotMatch(home, /W-D-L|Last 10 days|LAST 10/);
-  assert.match(index, /Last 10 days \$\{last\.wins\}-\$\{last\.draws\}-\$\{last\.losses\}/);
-  assert.doesNotMatch(index, /Last 10 days[^`]*W-D-L/);
+  assert.match(index, /<SignedInHome token=\{token\} \/>/);
+  assert.doesNotMatch(index, /UnsignedHome|Last 10 days/);
 });
