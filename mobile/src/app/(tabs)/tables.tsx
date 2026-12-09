@@ -7,6 +7,7 @@ import { fetchPredicted, fetchStandings, fetchTeams, requestErrorText } from "@/
 import { AGE_GROUPS, CONFERENCES, TIERS, ageGroupsFor, divisionChipLabel, tableLeagueLabel, tiersFor, type CompetitionLeague, type LeagueGender } from "@/lib/leagues";
 import { shareText } from "@/lib/maps";
 import { conferenceNames, ordinal, ppg, shortConference, signed } from "@/lib/present";
+import { tablesHeaderTeam } from "@/lib/tablesHeader";
 import { useFavorites } from "@/store/favorites";
 import { useSession, type Division } from "@/store/session";
 import { colors } from "@/theme";
@@ -117,7 +118,7 @@ export default function TablesScreen() {
     if (chosen) setActiveDivision(chosen);
   }
 
-  const headerTeam = chosen && selected.data && teamDivision && divisionKey(teamDivision) === chosenKey ? selected.data : null;
+  const headerTeam = tablesHeaderTeam(chosen, selected.data, teams.data ?? []);
 
   async function shareProjected() {
     const rows = projected.data?.rows ?? [];
@@ -143,7 +144,7 @@ export default function TablesScreen() {
         title={chosen ? `${chosen.conference} · ${chosen.age_group}` : "Tables"}
         subtitle={chosen ? `${tableLeagueLabel(chosen.tier)} · ${chosen.gender === "girls" ? "Girls" : "Boys"}` : null}
         logoName={headerTeam?.name}
-        logoUri={headerTeam?.logo_url}
+        logoUri={headerTeam?.logo_url?.trim() || null}
       />
       <View style={{ padding: 16, gap: 14 }}>
         <SavedDataNote query={active} />
