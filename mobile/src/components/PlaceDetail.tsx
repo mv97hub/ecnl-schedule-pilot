@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import FontAwesome from "@expo/vector-icons/FontAwesome";
 import { StatusBar } from "expo-status-bar";
 import { useRouter, type Href } from "expo-router";
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { Component, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Modal, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -13,6 +13,7 @@ import { TipCounts } from "@/components/TipCounts";
 import { TipVotes } from "@/components/TipVotes";
 import { Card, Chip, GoldButton, Hit, Loading, NavyHeader, Notice, OutlineButton, Segmented } from "@/components/ui";
 import { ApiError, acceptTerms, fetchAuthMe, fetchClubLocations, fetchFieldMap, fetchLocationDetail, fetchPlaceSuggestions, flagRecommendation, postRating, postRecommendation, postVote } from "@/lib/api";
+import { FIELD_LOAD_LIMIT_MS, fieldLoadPhase, normalizeFieldDetail, withDeadline } from "@/lib/fieldDetail";
 import { formatKickoff } from "@/lib/format";
 import { placePath, signInPath } from "@/lib/finishSignIn";
 import { openMaps } from "@/lib/maps";
@@ -46,6 +47,20 @@ const FIELD_TABS = [
 ] as const;
 
 type FieldTab = (typeof FIELD_TABS)[number]["value"];
+
+/** A map crash must not keep the last frame, which is the loading spinner. */
+class FieldMapBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  render() {
+    if (this.state.failed) return <Text style={{ color: colors.secondary }}>No map point for this field yet.</Text>;
+    return this.props.children;
+  }
+}
 
 function openedFieldTab(value: string | undefined): FieldTab {
   if (value === "tips" || value === "ratings") return value;
@@ -103,10 +118,11 @@ export function PlaceDetail({
   const router = useRouter();
   const client = useQueryClient();
   const queryKey = ["locations", "detail", venueKey ?? "", venueName ?? "", city ?? "", state ?? "", signedIn] as const;
+  const canRequest = Boolean(venueKey || (venueName && city && state));
   const detail = useQuery({
     queryKey,
-    queryFn: () => fetchLocationDetail({ venueKey, venueName, city, state }, sessionToken),
-    enabled: Boolean(venueKey || (venueName && city && state)),
+    queryFn: () => withDeadline(fetchLocationDetail({ venueKey, venueName, city, state }, sessionToken), FIELD_LOAD_LIMIT_MS),
+    enabled: canRequest,
   });
   const [scores, setScores] = useState<Record<ScoreKey, number>>(EMPTY);
   const [ratingError, setRatingError] = useState<string | null>(null);
@@ -399,7 +415,9 @@ export function PlaceDetail({
     router.push(`/rating?${params.toString()}` as Href);
   }
 
-  if (!venueKey && !(venueName && city && state)) {
+  const place = normalizeFieldDetail(detail.data, { venueKey, venueName, city, state });
+  const phase = fieldLoadPhase({ canRequest, fetching: detail.isFetching, paused: detail.isPaused, place });
+  if (phase === "missing") {
     return (
       <View style={{ flex: 1, backgroundColor: colors.bone }}>
         <FieldHeader club={headerClub} logo={headerLogo} />
@@ -409,7 +427,7 @@ export function PlaceDetail({
       </View>
     );
   }
-  if (detail.isPending) {
+  if (phase === "loading") {
     return (
       <View style={{ flex: 1, backgroundColor: colors.bone }}>
         <FieldHeader club={headerClub} logo={headerLogo} />
@@ -417,7 +435,7 @@ export function PlaceDetail({
       </View>
     );
   }
-  if (detail.isError || !detail.data) {
+  if (phase !== "ready" || !place) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.bone }}>
         <FieldHeader club={headerClub} logo={headerLogo} />
@@ -428,23 +446,24 @@ export function PlaceDetail({
     );
   }
 
-  const place = detail.data;
   const rankedTips = sortTips(place.recommendations);
   const stayTips = rankedTips.filter((tip) => tip.category === "HOTEL");
   const eatTips = rankedTips.filter((tip) => tip.category === "RESTAURANT");
   const otherTips = rankedTips.filter((tip) => tip.category !== "HOTEL" && tip.category !== "RESTAURANT");
-  const distances = new Map((fieldMap.data?.tips ?? []).map((tip) => [tip.id, tip.distance_miles]));
+  const map = fieldMap.data;
+  const mapTips = Array.isArray(map?.tips) ? map.tips : [];
+  const distances = new Map(mapTips.map((tip) => [tip.id, tip.distance_miles]));
   const mapPoints: MapPoint[] = [];
-  if (fieldMap.data?.latitude != null && fieldMap.data.longitude != null) {
+  if (map && typeof map.latitude === "number" && typeof map.longitude === "number" && Number.isFinite(map.latitude) && Number.isFinite(map.longitude)) {
     mapPoints.push({
-      id: fieldMap.data.venue_key,
-      latitude: fieldMap.data.latitude,
-      longitude: fieldMap.data.longitude,
-      label: fieldMap.data.venue_name,
+      id: map.venue_key,
+      latitude: map.latitude,
+      longitude: map.longitude,
+      label: map.venue_name,
       kind: "field",
     });
   }
-  for (const tip of fieldMap.data?.tips ?? []) {
+  for (const tip of mapTips) {
     if (tip.latitude == null || tip.longitude == null) continue;
     mapPoints.push({
       id: `tip-${tip.id}`,
@@ -488,7 +507,11 @@ export function PlaceDetail({
 
       {section === "map" ? (
         <ScrollView style={{ flex: 1 }} contentContainerStyle={scrollStyle} contentInsetAdjustmentBehavior="never" keyboardShouldPersistTaps="handled">
-          {mapPoints.length > 0 ? <FieldMap points={mapPoints} focusId={null} onSelect={() => undefined} height={mapHeight} /> : null}
+          {mapPoints.length > 0 ? (
+            <FieldMapBoundary>
+              <FieldMap points={mapPoints} focusId={null} onSelect={() => undefined} height={mapHeight} />
+            </FieldMapBoundary>
+          ) : null}
           {fieldMap.data && fieldMap.data.latitude == null ? <Text style={{ color: colors.secondary }}>No map point for this field yet.</Text> : null}
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
             <MapLegend swatch={colors.navy} label="Field" />
