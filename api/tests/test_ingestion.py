@@ -114,6 +114,55 @@ class NormalizerTests(unittest.TestCase):
         self.assertIsNone(rows[0]["points"])
 
 
+class ScoutingMeterTests(unittest.TestCase):
+    def test_goal_difference_sets_the_meter_and_scoring_pace_does_not(self) -> None:
+        from types import SimpleNamespace
+
+        from scouting import build_scouting_report
+
+        def tape(gd: int, gf: float, ga: float, gp: int = 10):
+            record = SimpleNamespace(ppg=1.5, gd=gd, gp=gp)
+            side = SimpleNamespace(ppg=1.5, gp=5)
+            return SimpleNamespace(
+                team_id=1,
+                name="Alpha",
+                overall_record=record,
+                home_record=side,
+                away_record=side,
+                avg_gf=gf,
+                avg_ga=ga,
+                last_5_form=[],
+            )
+
+        def report(left, right):
+            rollup = SimpleNamespace(ppg=1.5, gd=0, gp=10)
+            empty = SimpleNamespace(
+                summary=SimpleNamespace(team_a_wins=0, team_b_wins=0, draws=0, team_a_goals=0, team_b_goals=0),
+                games=[],
+            )
+            return build_scouting_report(
+                left,
+                right,
+                SimpleNamespace(team_a_vs_common=rollup, team_b_vs_common=rollup),
+                empty,
+            )
+
+        edge = report(tape(20, 3.0, 1.0), tape(-20, 3.0, 1.0))
+        self.assertEqual(edge.edge_meter, 51)
+        self.assertEqual(edge.favored_team, "team_a")
+        self.assertEqual(edge.insights[3].headline, "Goal edge")
+        self.assertEqual(edge.insights[3].detail, "2.00 vs -2.00 GD")
+
+        pace = report(tape(0, 4.0, 4.0), tape(0, 1.0, 1.0))
+        self.assertEqual(pace.edge_meter, 0)
+        self.assertEqual(pace.favored_team, "even")
+        self.assertEqual(pace.insights[3].headline, "Level goals")
+
+        unplayed = report(tape(0, 0.0, 0.0, gp=0), tape(10, 2.0, 1.0))
+        self.assertEqual(unplayed.edge_meter, 0)
+        self.assertEqual(unplayed.insights[3].headline, "No goal sample")
+
+
 class EndpointTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

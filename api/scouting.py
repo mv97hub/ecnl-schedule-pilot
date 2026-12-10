@@ -7,12 +7,15 @@ from decimal import Decimal, ROUND_HALF_UP
 from app.schemas import ScoutingInsightOut, ScoutingReportOut
 from app.standings import _ppg
 
-# A 1.50 PPG gap, a 2.00 goal-difference per game, a 1.50 tactical-goal gap,
-# or a 9-point form gap each saturates that signal at +/-100.
+# A 1.50 PPG gap or a 2.00 goal-difference per game saturates that signal at +/-100.
+# Meter weights, fit on August–October 2026 and checked on November and December:
+# 0.19 common opponents, 0.08 venue, 0.22 season form, 0.51 goal difference per game.
 _PPG_SPAN = 1.5
 _GD_RATE_SPAN = 2.0
-_ATTACK_SPAN = 1.5
-_FORM_SPAN = 9.0
+_COMMON_WEIGHT = 0.19
+_VENUE_WEIGHT = 0.08
+_FORM_WEIGHT = 0.22
+_GOAL_DIFF_WEIGHT = 0.51
 _SLIGHT = 12
 _ADVANTAGE = 35
 _HIGH_SCORING = 3.4
@@ -41,10 +44,6 @@ def _side(left: float, right: float) -> str:
     return "even"
 
 
-def _form_points(team) -> int:
-    return sum(3 if game.result == "W" else 1 if game.result == "D" else 0 for game in team.last_5_form)
-
-
 def _gd_rate(row) -> float:
     if row.gp <= 0:
         return 0.0
@@ -61,8 +60,13 @@ def _upcoming(direct_matches, team_a_id: int, team_b_id: int):
     return scheduled[0] if scheduled else None
 
 
-def _meter(common: float, venue: float, overall: float, tactical: float) -> int:
-    raw = 0.40 * common + 0.25 * venue + 0.20 * overall + 0.15 * tactical
+def _meter(common: float, venue: float, overall: float, goal_diff: float) -> int:
+    raw = (
+        _COMMON_WEIGHT * common
+        + _VENUE_WEIGHT * venue
+        + _FORM_WEIGHT * overall
+        + _GOAL_DIFF_WEIGHT * goal_diff
+    )
     rounded = int(Decimal(raw).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
     return max(-100, min(100, rounded))
 
@@ -169,16 +173,22 @@ def _schedule_or_series(team_a, team_b, rollup, direct_matches) -> tuple[Scoutin
     return ScoutingInsightOut(category="Series", advantage=advantage, headline=headline, detail=detail), overall
 
 
-def _tactical(team_a, team_b) -> tuple[ScoutingInsightOut, float]:
-    attack_edge = (team_a.avg_gf - team_b.avg_ga) - (team_b.avg_gf - team_a.avg_ga)
-    attack = _scale(attack_edge, _ATTACK_SPAN)
-    form = _scale(_form_points(team_a) - _form_points(team_b), _FORM_SPAN)
-    advantage = _side(attack_edge, 0.0)
-    headline = "Sharper attack" if advantage != "even" else "Level attack"
-    detail = f"{_ppg_text(team_a.avg_gf)} vs {_ppg_text(team_b.avg_gf)} GF"
+def _goal_difference(team_a, team_b) -> tuple[ScoutingInsightOut, float]:
+    left = team_a.overall_record
+    right = team_b.overall_record
+    if left.gp <= 0 or right.gp <= 0:
+        return (
+            ScoutingInsightOut(category="Goals", advantage="even", headline="No goal sample", detail="0 games"),
+            0.0,
+        )
+    left_rate = _gd_rate(left)
+    right_rate = _gd_rate(right)
+    advantage = _side(left_rate, right_rate)
+    headline = "Goal edge" if advantage != "even" else "Level goals"
+    detail = f"{_ppg_text(left_rate)} vs {_ppg_text(right_rate)} GD"
     return (
         ScoutingInsightOut(category="Goals", advantage=advantage, headline=headline, detail=detail),
-        0.6 * attack + 0.4 * form,
+        _scale(left_rate - right_rate, _GD_RATE_SPAN),
     )
 
 
@@ -203,13 +213,13 @@ def build_scouting_report(team_a_stats, team_b_stats, common_opponents_rollup, d
     transitive, common = _transitive(team_a_stats, team_b_stats, common_opponents_rollup)
     venue, venue_score = _venue(team_a_stats, team_b_stats, direct_matches)
     series, overall = _schedule_or_series(team_a_stats, team_b_stats, common_opponents_rollup, direct_matches)
-    tactical, tactical_score = _tactical(team_a_stats, team_b_stats)
-    meter = _meter(common, venue_score, overall, tactical_score)
+    goals, goal_score = _goal_difference(team_a_stats, team_b_stats)
+    meter = _meter(common, venue_score, overall, goal_score)
     headline, favored = _verdict(meter)
     return ScoutingReportOut(
         verdict_headline=headline,
         favored_team=favored,
         edge_meter=meter,
         projected_tempo=_tempo(team_a_stats, team_b_stats),
-        insights=[transitive, venue, series, tactical],
+        insights=[transitive, venue, series, goals],
     )
