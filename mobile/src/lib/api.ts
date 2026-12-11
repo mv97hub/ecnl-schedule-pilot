@@ -12,6 +12,7 @@ import type {
   ClubLocations,
   ClubMap,
   FieldMap,
+  MapField,
   PlaceSuggestion,
   HeadToHeadReport,
   LocationDetail,
@@ -355,6 +356,25 @@ export function deleteCalendar(token: string, teamId: number): Promise<void> {
 export function fetchClubMap(club: string): Promise<ClubMap> {
   const params = new URLSearchParams({ club });
   return request<ClubMap>(`/locations/map/club?${params.toString()}`);
+}
+
+const STORED_PIN_BATCH = 200;
+
+/** Stored pins for these places. Same rule as a signed-in weekend: no geocode. */
+export async function fetchStoredFieldPins(
+  places: readonly { venue_name: string; city: string; state: string }[],
+): Promise<MapField[]> {
+  const fields: MapField[] = [];
+  for (let offset = 0; offset < places.length; offset += STORED_PIN_BATCH) {
+    const slice = places.slice(offset, offset + STORED_PIN_BATCH);
+    if (slice.length === 0) continue;
+    const body = await request<{ fields?: MapField[] }>("/locations/map/pins", {
+      method: "POST",
+      body: { places: slice },
+    });
+    if (Array.isArray(body.fields)) fields.push(...body.fields);
+  }
+  return fields;
 }
 
 export function fetchFieldMap(venueKey: string): Promise<FieldMap> {

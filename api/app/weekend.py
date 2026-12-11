@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.clubs import accumulate_records, club_detail, public_club_keys
 from app.ingestion.normalizer import public_competition_kind
 from app.favorites import read_favorites
-from app.locations import _listed_surface, _summarize, clean_venue_for_geocoding, make_venue_key
+from app.locations import _listed_surface, _summarize, clean_venue_for_geocoding, make_venue_key, stored_pin_point
 from app.logos import club_logos
 from app.models import Club, ScheduleGame, ScheduleTeam, UserHomeAddress, VenueFieldPoint, VenueRating, VenueRecommendation
 from app.places import PlacesUnavailable, geocode_street_address
@@ -510,15 +510,8 @@ def weekend_map(session: Session, user_id: int, today: date | None = None) -> We
             key = make_venue_key(game.venue_name, game.city, game.state)
             stored = None if tbd else points.get(key)
             playable = status in {"SCHEDULED", "COMPLETED"} and not tbd
-            pin = None
-            if (
-                playable
-                and stored is not None
-                and stored.status == "found"
-                and stored.latitude is not None
-                and stored.longitude is not None
-            ):
-                pin = WeekendPinOut(latitude=float(stored.latitude), longitude=float(stored.longitude))
+            point = stored_pin_point(stored)
+            pin = WeekendPinOut(latitude=point[0], longitude=point[1]) if playable and point is not None else None
             withheld = status in {"POSTPONED", "CANCELLED"}
             pin_missing = pin is None and not withheld
             rival_club = clubs.get(opponent.club_id) if opponent.club_id is not None else None

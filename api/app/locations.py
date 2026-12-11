@@ -600,6 +600,20 @@ class ClubMapOut(BaseModel):
     tips: list[MapTipOut] = []
 
 
+class StoredPlaceIn(BaseModel):
+    venue_name: str = Field(default="", max_length=160)
+    city: str = Field(default="", max_length=80)
+    state: str = Field(default="", max_length=16)
+
+
+class StoredPinsIn(BaseModel):
+    places: list[StoredPlaceIn] = Field(default_factory=list, max_length=200)
+
+
+class StoredPinsOut(BaseModel):
+    fields: list[MapFieldOut] = []
+
+
 class PlaceSuggestionsOut(BaseModel):
     suggestions: list[PlaceSuggestionOut]
 
@@ -1605,6 +1619,72 @@ def read_field_map(
     packed = [_map_tip(row, field) for row in tips]
     packed.sort(key=lambda tip: (tip.distance_miles is None, tip.distance_miles or 0.0, -tip.rating, tip.id))
     return FieldMapOut(**field.model_dump(), tips=packed)
+
+
+def stored_pin_point(row: VenueFieldPoint | None) -> tuple[float, float] | None:
+    """Coordinates the signed-in weekend will plot. A miss, a skip, or an empty point is not a pin."""
+
+    if row is None or row.status != "found" or row.latitude is None or row.longitude is None:
+        return None
+    return float(row.latitude), float(row.longitude)
+
+
+def stored_pins_for_places(session: Session, places: list[StoredPlaceIn]) -> list[MapFieldOut]:
+    """Stored pins for these places. Does not geocode and does not write.
+
+    The key is the same `make_venue_key` the signed-in weekend uses, so a field
+    number on the schedule still finds the complex. A place with no saved
+    `found` point is omitted. Schedule coordinates are not an input.
+    """
+
+    keyed: list[tuple[StoredPlaceIn, str]] = []
+    for place in places:
+        name = place.venue_name or ""
+        if not name.strip() or _is_tbd(name):
+            continue
+        keyed.append((place, make_venue_key(name, place.city, place.state)))
+    if not keyed:
+        return []
+    keys = list(dict.fromkeys(key for _, key in keyed))
+    rows = {
+        row.venue_key: row
+        for row in session.scalars(select(VenueFieldPoint).where(VenueFieldPoint.venue_key.in_(keys))).all()
+    }
+    fields: list[MapFieldOut] = []
+    seen: set[tuple[str, str, str]] = set()
+    for place, key in keyed:
+        point = stored_pin_point(rows.get(key))
+        if point is None:
+            continue
+        identity = (place.venue_name, place.city, place.state)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        latitude, longitude = point
+        row = rows[key]
+        fields.append(
+            MapFieldOut(
+                venue_key=row.venue_key,
+                venue_name=place.venue_name,
+                city=place.city,
+                state=place.state,
+                status="found",
+                latitude=latitude,
+                longitude=longitude,
+                formatted_address=(row.formatted_address or "").strip() or None,
+            )
+        )
+    return fields
+
+
+@router.post("/locations/map/pins", response_model=StoredPinsOut)
+def read_stored_pins(
+    body: StoredPinsIn,
+    session: Annotated[Session, Depends(get_session)],
+) -> StoredPinsOut:
+    """Stored field pins for schedule places. Same rule as GET /me/weekend, with no account and no geocode."""
+
+    return StoredPinsOut(fields=stored_pins_for_places(session, body.places))
 
 
 @router.get("/locations/map/club", response_model=ClubMapOut)

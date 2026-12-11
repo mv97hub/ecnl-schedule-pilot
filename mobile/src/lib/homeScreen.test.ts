@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 import {
   assembleDeviceWeekend,
+  devicePinPlaces,
   easternDay,
   homeEnabledIds,
   homeFavoriteChips,
@@ -148,6 +149,100 @@ test("a stored field pin is drawn and a schedule coordinate cannot be", () => {
   assert.equal(map.window_start, "2026-11-28");
   assert.equal(map.window_end, "2027-02-28");
   assert.equal(map.games.some((game) => game.pin?.latitude === 32.1), false);
+});
+
+test("a stored away pin is plotted with the home pin", () => {
+  const map = assembleDeviceWeekend({
+    today: "2026-11-28",
+    clubName: "Surf",
+    clubLogo: null,
+    record: null,
+    clubGames: false,
+    teams: [boys],
+    games: [
+      {
+        id: 1,
+        starts_at: "2026-11-28T18:00:00Z",
+        timezone: "America/New_York",
+        status: "SCHEDULED",
+        side: "home",
+        venue_name: "Bartram",
+        city: "Jacksonville",
+        state: "FL",
+        field_name: "Field 1",
+        squad: boys,
+        opponent_id: 9,
+        opponent_name: "U15",
+        opponent_logo_url: null,
+        opponent_club_name: "Parkland",
+      },
+      {
+        id: 2,
+        starts_at: "2026-11-29T18:00:00Z",
+        timezone: "America/New_York",
+        status: "SCHEDULED",
+        side: "away",
+        venue_name: "Rival Stadium - Field 2",
+        city: "Rivalton",
+        state: "GA",
+        field_name: "Field 2",
+        squad: boys,
+        opponent_id: 12,
+        opponent_name: "U15",
+        opponent_logo_url: null,
+        opponent_club_name: "Rival",
+      },
+    ],
+    fields: [
+      {
+        venue_key: "bartram|jacksonville|fl",
+        venue_name: "Bartram",
+        city: "Jacksonville",
+        state: "FL",
+        status: "found",
+        latitude: 30.2,
+        longitude: -81.6,
+      },
+      {
+        venue_key: "rival stadium|rivalton|ga",
+        venue_name: "Rival Stadium - Field 2",
+        city: "Rivalton",
+        state: "GA",
+        status: "found",
+        latitude: 32.1,
+        longitude: -81.1,
+      },
+    ],
+  });
+  const home = map.games.find((game) => game.id === 1);
+  const away = map.games.find((game) => game.id === 2);
+  assert.deepEqual(home?.pin, { latitude: 30.2, longitude: -81.6 });
+  assert.equal(home?.pin_missing, false);
+  assert.deepEqual(away?.pin, { latitude: 32.1, longitude: -81.1 });
+  assert.equal(away?.pin_missing, false);
+  assert.equal(away?.side, "away");
+});
+
+test("the signed-out pin lookup asks for every place, including away", () => {
+  assert.deepEqual(
+    devicePinPlaces([
+      { venue_name: "Bartram", city: "Jacksonville", state: "FL" },
+      { venue_name: "Bartram", city: "Jacksonville", state: "fl" },
+      { venue_name: "TBD", city: "Jacksonville", state: "FL" },
+      { venue_name: "Rival Stadium", city: "Rivalton", state: "GA" },
+    ]),
+    [
+      { venue_name: "Bartram", city: "Jacksonville", state: "FL" },
+      { venue_name: "Rival Stadium", city: "Rivalton", state: "GA" },
+    ],
+  );
+  const device = readFileSync(new URL("./deviceWeekend.ts", import.meta.url), "utf8");
+  assert.match(device, /fetchClubMap/);
+  assert.match(device, /fetchStoredFieldPins\(devicePinPlaces\(games\)\)/);
+  assert.match(device, /fields: \[\.\.\.fields, \.\.\.storedPins\]/);
+  const home = readFileSync(new URL("../components/SignedInHome.tsx", import.meta.url), "utf8");
+  assert.match(home, /buildPins\(stops\)/);
+  assert.match(home, /pinNumbers\(stops, pins\)/);
 });
 
 test("games before today are left out and the slider range reaches the last game", () => {
