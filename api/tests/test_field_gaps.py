@@ -338,6 +338,7 @@ class FieldGapTests(unittest.TestCase):
             self.assertEqual(complexes["Probe Gap Park"]["city"], "Tampa")
             self.assertEqual(complexes["Probe Gap Park"]["state"], "FL")
             self.assertEqual(complexes["Probe Gap Park"]["game_count"], 2)
+            self.assertEqual(complexes["Probe Gap Park"]["venue_key"], make_venue_key("Probe Gap Park", "Tampa", "FL"))
             self.assertEqual(complexes["Probe Gap Stadium TBD Annex"]["game_count"], 1)
             self.assertNotIn("Probe Gap Pinned", complexes)
             self.assertNotIn("Probe Gap Miss", complexes)
@@ -388,3 +389,71 @@ class FieldGapTests(unittest.TestCase):
             self.assertEqual(kept.city, "")
             self.assertEqual(kept.field_name, "Keep Me")
             self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Probe Gap Park", "Tampa", "FL")))
+
+    def test_manual_pin_drops_the_complex_on_the_next_read(self) -> None:
+        kick = datetime(2026, 9, 5, 18, tzinfo=UTC)
+        with Session(engine) as session:
+            home, away, _ecnl_home, _ecnl_away = self._teams(session)
+            game = self._game(
+                session,
+                home,
+                away,
+                "Probe Gap Hand Park - Field 1",
+                source="mls-assist",
+                city="Tampa",
+                state="FL",
+                kickoff=kick,
+                field_name="Keep Me",
+            )
+            session.commit()
+            game_id = int(game.id)
+
+        with TestClient(app) as client:
+            token = _sign_in(client, "probe-gap-hand", "myuranv97@gmail.com")
+            headers = {"Authorization": f"Bearer {token}"}
+            with (
+                patch("app.places.geocode_complex", side_effect=AssertionError("geocode")),
+                patch("app.places.geocode_city_point", side_effect=AssertionError("city")),
+                patch("app.maps_check.read_maps_result", side_effect=AssertionError("maps")),
+            ):
+                listed = client.get("/admin/field-gaps", headers=headers)
+            self.assertEqual(listed.status_code, 200, listed.text)
+            row = next(item for item in listed.json()["unpinned_complexes"] if item["name"] == "Probe Gap Hand Park")
+            key = make_venue_key("Probe Gap Hand Park", "Tampa", "FL")
+            self.assertEqual(row["venue_key"], key)
+            saved = client.post(
+                "/admin/field-pins",
+                headers=headers,
+                json={
+                    "venue_key": row["venue_key"],
+                    "latitude": "30.09074022710416",
+                    "longitude": "-81.56896571349351",
+                    "venue_name": row["name"],
+                    "city": row["city"],
+                    "state": row["state"],
+                },
+            )
+            self.assertEqual(saved.status_code, 200, saved.text)
+            self.assertEqual(saved.json()["pin_rule"], "manual")
+            self.assertEqual(saved.json()["latitude"], 30.09074022710416)
+            self.assertEqual(saved.json()["longitude"], -81.56896571349351)
+            with (
+                patch("app.places.geocode_complex", side_effect=AssertionError("geocode")),
+                patch("app.places.geocode_city_point", side_effect=AssertionError("city")),
+                patch("app.maps_check.read_maps_result", side_effect=AssertionError("maps")),
+            ):
+                again = client.get("/admin/field-gaps", headers=headers)
+            self.assertEqual(again.status_code, 200, again.text)
+            self.assertNotIn("Probe Gap Hand Park", [item["name"] for item in again.json()["unpinned_complexes"]])
+
+        with Session(engine) as session:
+            kept = session.get(ScheduleGame, game_id)
+            pin = session.get(VenueFieldPoint, key)
+            assert kept is not None and pin is not None
+            self.assertEqual(kept.venue_name, "Probe Gap Hand Park - Field 1")
+            self.assertEqual(kept.city, "Tampa")
+            self.assertEqual(kept.state, "FL")
+            self.assertEqual(kept.field_name, "Keep Me")
+            self.assertEqual(pin.pin_rule, "manual")
+            self.assertEqual(pin.latitude, 30.09074022710416)
+            self.assertEqual(pin.longitude, -81.56896571349351)
