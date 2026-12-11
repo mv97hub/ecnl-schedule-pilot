@@ -145,6 +145,7 @@ class DirectMatchOut(BaseModel):
     home_score: int | None
     away_score: int | None
     venue_type: VenueType
+    competition_kind: CompetitionKind = "conference"
     team_a_result: TeamResult | None
     team_b_result: TeamResult | None
     winner: Literal["team_a", "team_b", "draw"] | None

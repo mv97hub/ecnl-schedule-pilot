@@ -6,8 +6,10 @@ import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Modal, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { KindBadge } from "@/components/KindBadge";
 import { Card, Chip, Crest, EdgeMeter, GoldButton, Hit, Loading, Notice, PreferencesButton, ResultBadge, SavedDataNote, Segmented } from "@/components/ui";
 import { fetchDashboard, fetchHeadToHead, fetchTeams, requestErrorText, websiteOrigin } from "@/lib/api";
+import { commonPlace, eventKind, kindWord } from "@/lib/competitionKind";
 import { teamDisplayLabel } from "@/lib/format";
 import { matchupSearch } from "@/lib/formatShareText";
 import { CONFERENCES, ageGroupsFor, leagueOfTier, leagueQuery, tableLeagueLabel, tierLabel, tiersFor, type CompetitionLeague, type LeagueGender } from "@/lib/leagues";
@@ -240,8 +242,7 @@ function sideResults(games: CommonGame[]): string {
   return played
     .map((game) => {
       const score = game.team_score != null && game.opponent_score != null ? ` ${game.team_score}\u2013${game.opponent_score}` : "";
-      const where = game.venue_type === "H" ? "Home" : game.venue_type === "A" ? "Away" : "Neutral";
-      return `${game.result}${score} ${where}`;
+      return `${game.result}${score} ${commonPlace(game)}`;
     })
     .join(", ");
 }
@@ -379,7 +380,7 @@ function DirectMeetings({
           <Text style={{ color: colors.secondary }}>{meetingDate(game.date)}</Text>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 6 }}>
             {game.team_a_result ? <ResultBadge result={game.team_a_result} score={leftScore(game, leftId)} /> : null}
-            <Text style={{ color: colors.ink, fontWeight: "700" }}>{game.venue_type}</Text>
+            {kindWord(eventKind(game)) ? <KindBadge kind={eventKind(game)} /> : <Text style={{ color: colors.ink, fontWeight: "700" }}>{game.venue_type}</Text>}
           </View>
           <Text style={{ color: colors.secondary, marginTop: 4 }}>{meetingPlace(game)}</Text>
         </Card>

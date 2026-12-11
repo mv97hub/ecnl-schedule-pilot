@@ -384,6 +384,7 @@ class CaptureTests(unittest.TestCase):
         self.assertIsNone(home["capped_goal_diff"])
 
     def test_national_group_play_super_cup_and_playoffs_stay_out_of_the_table(self) -> None:
+        from app.head_to_head import compare_teams
         from app.ingestion.national_events import game_row_from_match
         from app.predictions import predicted_table
         from app.routers.teams import team_schedule
@@ -485,12 +486,16 @@ class CaptureTests(unittest.TestCase):
             predicted = predicted_table(session, "Probe National Conf", "ECNL-RL", "U16", "boys")
             predicted_home = next(row for row in predicted["rows"] if row["team_name"] == "Probe National Home")
             self.assertEqual((predicted_home["games_played"], predicted_home["goals_for"]), (1, 2))
-            home_id = next(team.id for team in stored if team.name == "Probe National Home")
-            schedule = team_schedule(int(home_id), session, filter="all")
+            home_team = next(team for team in stored if team.name == "Probe National Home")
+            away_team = next(team for team in stored if team.name == "Probe National Away")
+            schedule = team_schedule(int(home_team.id), session, filter="all")
+            report = compare_teams(session, home_team, away_team, False)
             saved = list(session.scalars(select(ScheduleGame).where(ScheduleGame.source_id == 910000931)).all())
         self.assertEqual(len(saved), 1)
         by_kind = {game.competition_kind: game.venue_type for game in schedule.games}
         self.assertEqual(by_kind, {"conference": "Home", "showcase": "Showcase", "tournament": "Showcase", "playoff": "Showcase"})
+        direct = {game.competition_kind: game.venue_type for game in report.direct_matches.games}
+        self.assertEqual(direct, by_kind)
         self.assertEqual(schedule.team_record_summary.conference_record, "1-0-0")
         self.assertEqual(schedule.team_record_summary.overall_record, "4-0-0")
 

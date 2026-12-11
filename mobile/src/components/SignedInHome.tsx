@@ -7,6 +7,7 @@ import { FieldMap } from "@/components/FieldMap";
 import type { MapPoint } from "@/components/fieldMap";
 import { WindowSlider } from "@/components/WindowSlider";
 import { GameLinks } from "@/components/GameLinks";
+import { KindBadge } from "@/components/KindBadge";
 import { Card, Crest, Hit, Loading, NavyHeader, Notice, ResultBadge } from "@/components/ui";
 import { fetchClub, fetchSchedule, fetchTeams, fetchWeekend } from "@/lib/api";
 import { loadDeviceWeekend } from "@/lib/deviceWeekend";
@@ -153,6 +154,7 @@ export function SignedInHome({ token }: { token: string | null }) {
         fieldName: game.field_name,
         opponentName: game.opponent.name,
         squadLabel,
+        competitionKind: game.competition_kind,
       }));
     }),
   );
@@ -345,6 +347,9 @@ export function SignedInHome({ token }: { token: string | null }) {
                             <Text style={{ color: colors.secondary }}>{stop.city}, {stop.state}</Text>
                           </View>
                           <Text style={{ color: colors.ink, fontWeight: "700", marginTop: 6 }}>{stop.complex}</Text>
+                          {stop.eventLabel ? (
+                            <Text style={{ color: colors.navy, fontSize: 12, fontWeight: "800", letterSpacing: 0.6, marginTop: 4 }}>{stop.eventLabel.toUpperCase()}</Text>
+                          ) : null}
                         </Hit>
                         {stop.kickoffs.map((kick) => {
                           const label = statusLabel(kick.status);
@@ -352,11 +357,14 @@ export function SignedInHome({ token }: { token: string | null }) {
                             <View key={`${kick.gameId}-${kick.teamId}`} style={{ marginTop: 8, gap: 2 }}>
                               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                                 <Crest uri={kick.logo} name={kick.opponent} size={28} />
-                                <Text style={{ color: colors.ink, flex: 1 }}>
-                                  <Text style={{ fontWeight: "800", color: colors.navy }}>{kick.clock}</Text>
-                                  {kick.field ? ` · ${kick.field}` : ""} · {kick.squad} · {kick.side === "home" ? "vs" : "at"} {kick.opponent}
-                                  {label ? <Text style={{ color: colors.secondary, fontWeight: "700" }}>{` ${label}`}</Text> : null}
-                                </Text>
+                                <View style={{ flex: 1, gap: 4 }}>
+                                  <Text style={{ color: colors.ink }}>
+                                    <Text style={{ fontWeight: "800", color: colors.navy }}>{kick.clock}</Text>
+                                    {kick.field ? ` · ${kick.field}` : ""} · {kick.squad} · {kick.side === "home" ? "vs" : "at"} {kick.opponent}
+                                    {label ? <Text style={{ color: colors.secondary, fontWeight: "700" }}>{` ${label}`}</Text> : null}
+                                  </Text>
+                                  <KindBadge kind={kick.kind} />
+                                </View>
                               </View>
                               <GameLinks
                                 place={{ venueKey: stop.venueKey, venueName: stop.complex, city: stop.city, state: stop.state }}
@@ -414,6 +422,7 @@ function RecentGameChip({ chip, onOpen }: { chip: RecentChip; onOpen: () => void
       <View style={{ flex: 1, gap: 2 }}>
         {day ? <Text style={{ color: colors.navy, fontWeight: "700", fontSize: 13 }}>{dayLabel(day)}</Text> : null}
         <Text style={{ color: colors.navy, fontWeight: "800" }}>{chip.matchup}</Text>
+        <KindBadge kind={chip.competitionKind} />
         <Text style={{ color: colors.secondary, fontSize: 13 }}>{chip.fieldLine}</Text>
       </View>
     </Hit>

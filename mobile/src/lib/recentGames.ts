@@ -12,6 +12,7 @@ export type RecentGameSource = {
   fieldName: string | null;
   opponentName: string;
   squadLabel: string;
+  competitionKind?: string | null;
 };
 
 export type RecentChip = {
@@ -24,6 +25,7 @@ export type RecentChip = {
   venueName: string;
   city: string;
   state: string;
+  competitionKind?: string | null;
 };
 
 /** Drop a published trailing dash so the chip names the club. */
@@ -66,6 +68,7 @@ export function lastPlayedChips(games: readonly RecentGameSource[], limit = 3): 
       venueName: venue,
       city: game.city,
       state: game.state,
+      competitionKind: game.competitionKind,
     });
     if (chips.length >= limit) break;
   }
