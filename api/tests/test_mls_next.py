@@ -403,8 +403,15 @@ class MlsApiTests(unittest.TestCase):
         self.assertEqual(rows[1]["games_played"], 1)
         self.assertEqual(rows[1]["points"], 0)
 
+    def _away_id(self) -> int:
+        with Session(engine) as session:
+            away = session.scalar(select(ScheduleTeam).where(ScheduleTeam.name == AWAY_TEAM, ScheduleTeam.tier == "MLS-NEXT"))
+        self.assertIsNotNone(away)
+        assert away is not None and away.id is not None
+        return int(away.id)
+
     def test_stored_zero_table_falls_back_to_played_games(self) -> None:
-        self._seed()
+        ids = self._seed()
         with Session(engine) as session:
             for row in session.scalars(select(ConferenceStanding).where(ConferenceStanding.tier == "MLS-NEXT")).all():
                 row.games_played = 0
@@ -423,11 +430,42 @@ class MlsApiTests(unittest.TestCase):
                 "/standings",
                 params={"league": "mls-next", "conference": "Northeast", "tier": "MLS-NEXT", "age_group": "U19", "gender": "boys", "mode": "official"},
             )
+            matchup = client.get("/head-to-head", params={"team_a_id": ids["mls"], "team_b_id": self._away_id()})
         self.assertEqual(table.status_code, 200)
         rows = table.json()
         self.assertEqual([row["team_name"] for row in rows], [AWAY_TEAM, MLS_TEAM])
+        self.assertEqual([row["rank"] for row in rows], [1, 2])
         self.assertEqual([row["games_played"] for row in rows], [1, 1])
         self.assertEqual([row["points"] for row in rows], [1, 1])
+        self.assertEqual(matchup.status_code, 200, matchup.text)
+        body = matchup.json()
+        # Kitman still has this squad at position 1, with empty counting columns.
+        # Matchup keeps conference_rank and shows the played-game place from Tables.
+        self.assertEqual(body["team_a_stats"]["conference_rank"], 2)
+        self.assertEqual(body["team_b_stats"]["conference_rank"], 1)
+        self.assertIn("conference_rank", body["team_a_stats"])
+
+    def test_matchup_keeps_published_rank_when_counts_are_filled(self) -> None:
+        ids = self._seed()
+        with Session(engine) as session:
+            for row in session.scalars(select(ConferenceStanding).where(ConferenceStanding.tier == "MLS-NEXT")).all():
+                row.table_rank = 1 if row.team_name == MLS_TEAM else 2
+            session.commit()
+        with TestClient(app) as client:
+            table = client.get(
+                "/standings",
+                params={"league": "mls-next", "conference": "Northeast", "tier": "MLS-NEXT", "age_group": "U19", "gender": "boys", "mode": "official"},
+            )
+            matchup = client.get("/head-to-head", params={"team_a_id": ids["mls"], "team_b_id": self._away_id()})
+        self.assertEqual(table.status_code, 200, table.text)
+        rows = table.json()
+        self.assertEqual([row["team_name"] for row in rows], [MLS_TEAM, AWAY_TEAM])
+        self.assertEqual([row["rank"] for row in rows], [1, 2])
+        self.assertGreater(rows[1]["points"], rows[0]["points"])
+        self.assertEqual(matchup.status_code, 200, matchup.text)
+        body = matchup.json()
+        self.assertEqual(body["team_a_stats"]["conference_rank"], 1)
+        self.assertEqual(body["team_b_stats"]["conference_rank"], 2)
 
     def test_flex_and_blank_city_stay_off_home_fields(self) -> None:
         ids = self._seed()
