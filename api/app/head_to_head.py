@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.ingestion.normalizer import public_venue_type, split_venue
+from app.ingestion.normalizer import public_competition_kind, public_venue_type, split_venue
 from app.logos import club_logo
 from app.models import ScheduleGame, ScheduleTeam
 from app.schemas import (
@@ -259,6 +259,7 @@ def _direct(team_a: ScheduleTeam, team_b: ScheduleTeam, games: list[ScheduleGame
                 home_score=game.home_score,
                 away_score=game.away_score,
                 venue_type=_long_venue(game, team_a.id),
+                competition_kind=public_competition_kind(game.is_conference_game, game.competition_kind),  # type: ignore[arg-type]
                 team_a_result=team_a_result,
                 team_b_result=team_b_result,
                 winner=winner,

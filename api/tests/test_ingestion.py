@@ -463,11 +463,13 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual((meetings[0]["home_score"], meetings[0]["away_score"]), (1, 2))
         self.assertEqual(meetings[0]["winner"], "team_b")
         self.assertEqual(meetings[0]["venue_type"], "Home")
+        self.assertEqual(meetings[0]["competition_kind"], "conference")
         self.assertEqual(meetings[0]["complex_name"], "Veterans Park")
         self.assertEqual(meetings[0]["kickoff_time"], "09:00")
         self.assertIsNone(meetings[0]["field_number"])
         self.assertEqual(meetings[1]["status"], "SCHEDULED")
         self.assertEqual(meetings[1]["venue_type"], "Away")
+        self.assertEqual(meetings[1]["competition_kind"], "conference")
         self.assertEqual(meetings[1]["complex_name"], "Terramar Park")
         self.assertIsNone(meetings[1]["winner"])
 

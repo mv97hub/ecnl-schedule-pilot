@@ -289,7 +289,7 @@ export type DirectMatch = {
   home_score: number | null;
   away_score: number | null;
   venue_type: VenueType;
-  /** Missing on the current head-to-head payload. That still means a conference game. */
+  /** Missing on an older head-to-head payload. That still means a conference game. */
   competition_kind?: CompetitionKind;
   team_a_result: "W" | "L" | "D" | null;
   team_b_result: "W" | "L" | "D" | null;
