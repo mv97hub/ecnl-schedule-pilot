@@ -1,4 +1,4 @@
-export type AdminSection = "issues" | "contributions" | "flags" | "users" | "terms" | "field-pins";
+export type AdminSection = "issues" | "contributions" | "flags" | "users" | "terms" | "field-pins" | "field-gaps";
 
 export const ADMIN_SHELL_STYLE = `
 .shell { display: flex; flex-direction: column; gap: 24px; align-items: stretch; }
@@ -20,6 +20,7 @@ const LINKS: ReadonlyArray<readonly [AdminSection, string, string]> = [
   ["users", "/admin/users", "Users"],
   ["terms", "/admin/terms", "Terms"],
   ["field-pins", "/admin/field-pins", "Field pins"],
+  ["field-gaps", "/admin/field-gaps", "Field gaps"],
 ];
 
 export function adminMenu(current: AdminSection | null): string {
