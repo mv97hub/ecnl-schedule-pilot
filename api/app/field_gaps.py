@@ -30,6 +30,7 @@ class GapGame(BaseModel):
 
 
 class GapComplex(BaseModel):
+    venue_key: str
     name: str
     city: str
     state: str
@@ -120,7 +121,13 @@ def read_field_gaps(session: Session) -> FieldGaps:
         bucket.game_count += 1
 
     complexes = [
-        GapComplex(name=bucket.name, city=bucket.city, state=bucket.state, game_count=bucket.game_count)
+        GapComplex(
+            venue_key=bucket.key,
+            name=bucket.name,
+            city=bucket.city,
+            state=bucket.state,
+            game_count=bucket.game_count,
+        )
         for bucket in buckets.values()
         if bucket.city and bucket.key not in pin_keys
     ]
