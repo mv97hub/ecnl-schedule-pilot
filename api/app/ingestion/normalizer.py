@@ -30,20 +30,113 @@ _FIELD_TOKEN = re.compile(
     r"^(?:(?:field|fld|pitch|court)\s*\#?\s*|#\s*)(?P<field>[A-Za-z0-9]+)$",
     re.IGNORECASE,
 )
+# "IMG Academy Field - 11". The complex already ends in field, pitch, or court.
+# Plurals and "fld" match the phone label so the API key and that label agree.
+_TRAILING_NUMBER = re.compile(
+    r"^(?P<complex>.+?)\s*[-–—]\s*#?\s*(?P<number>[A-Za-z]?\d+[A-Za-z]?)\s*$"
+)
+_TRAILING_PLACE_WORD = re.compile(
+    r"\b(?:fields|field|fld|pitches|pitch|courts|court)\s*$",
+    re.IGNORECASE,
+)
 
 
 def split_venue(raw: str) -> tuple[str, str]:
-    """Split 'Central Park #3' or 'Matt Park - Field 2' into complex and field number."""
+    """Split a venue into the complex and the pitch number.
+
+    `Central Park #3`, `Matt Park - Field 2`, and `Park Field 3` use the
+    original split. A trailing dash-number is peeled only when the remaining
+    name ends in field, pitch, or court, including the plural and `fld`.
+    `IMG Academy Field - 11` becomes `IMG Academy Field` and `11`.
+    `Atlanta United Training Ground - 5` and `Station - 12` stay whole.
+    """
 
     text = " ".join((raw or "").replace("\xa0", " ").split())
     if not text:
         return "", ""
     match = _FIELD_SPLIT.match(text)
     if match is None:
-        return text, ""
+        trailing = _TRAILING_NUMBER.match(text)
+        if trailing is None:
+            return text, ""
+        complex_name = trailing.group("complex").strip(" \t-–—")
+        if not complex_name or _TRAILING_PLACE_WORD.search(complex_name) is None:
+            return text, ""
+        return complex_name, trailing.group("number") or ""
     complex_name = match.group("complex").strip(" \t-–—")
     field_number = match.group("hash") or match.group("dashed") or match.group("word") or ""
     return complex_name, field_number
+
+
+def complex_name(raw: str) -> str:
+    """Complex used as a place name. The pitch number is not part of it."""
+
+    text = " ".join((raw or "").replace("\xa0", " ").split())
+    name, _number = split_venue(text)
+    return name or text
+
+
+def _bare_trailing_number(raw: str) -> str:
+    """Number peeled only by the new dash rule. The older field split returns nothing here."""
+
+    text = " ".join((raw or "").replace("\xa0", " ").split())
+    if not text or _FIELD_SPLIT.match(text):
+        return ""
+    trailing = _TRAILING_NUMBER.match(text)
+    if trailing is None:
+        return ""
+    name = trailing.group("complex").strip(" \t-–—")
+    if not name or name.casefold() == "tbd" or _TRAILING_PLACE_WORD.search(name) is None:
+        return ""
+    return trailing.group("number") or ""
+
+
+def display_field_name(venue_name: str | None, field_name: str | None) -> str | None:
+    """Pitch to print beside a place.
+
+    A stored field name wins. When the column is still empty, a bare trailing
+    number such as `IMG Academy Field - 11` is shown so that peel does not
+    drop the pitch. A name the older splitter already handled is left to the
+    stored column.
+    """
+
+    stored = " ".join((field_name or "").replace("\xa0", " ").split())
+    if stored:
+        return stored
+    return _bare_trailing_number(venue_name or "") or None
+
+
+def stored_mls_place(raw: str | None) -> tuple[str, str | None]:
+    """Complex and pitch stored for one MLS location name.
+
+    The pitch is the number `split_venue` peeled. TBD stays TBD and keeps no
+    pitch. City, state, and surface are not decided here.
+    """
+
+    text = " ".join((raw or "").replace("\xa0", " ").split()) or "TBD"
+    name, number = split_venue(text)
+    complex_name = (name or text)[:160]
+    if not complex_name or complex_name.casefold() == "tbd":
+        return "TBD", None
+    pitch = (number or "")[:160] or None
+    return complex_name, pitch
+
+
+def mls_field_assignment(venue_name: str | None, field_name: str | None) -> tuple[str, str | None] | None:
+    """New venue name and pitch when the stored name still contains one.
+
+    Returns None when there is nothing to peel, including a second pass over
+    a name that was already split. That pass must not clear a stored pitch.
+    """
+
+    name, pitch = stored_mls_place(venue_name)
+    if pitch is None:
+        return None
+    current_name = " ".join((venue_name or "").replace("\xa0", " ").split())
+    current_field = " ".join((field_name or "").replace("\xa0", " ").split()) or None
+    if current_name == name and current_field == pitch:
+        return None
+    return name, pitch
 
 
 def normalize_field_number(raw: str) -> str:

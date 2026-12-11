@@ -16,6 +16,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
 from app.database import engine, ensure_mls_columns
+from app.ingestion.normalizer import stored_mls_place
 from app.models import Club, ConferenceStanding, ScheduleGame, ScheduleTeam
 
 SOURCE = "mls-assist"
@@ -395,12 +396,14 @@ def _remember_game(session: Session, row: dict, home: ScheduleTeam, away: Schedu
     status, home_score, away_score = _status(row)
     starts = datetime.fromisoformat(row["starts_at"].replace("Z", "+00:00"))
     conference = not row.get("attach_only")
+    venue_name, field_name = stored_mls_place(row.get("venue_name"))
     if game is None:
         game = ScheduleGame(
             home_team_id=home.id,
             away_team_id=away.id,
             starts_at=starts,
-            venue_name=(row.get("venue_name") or "TBD")[:160],
+            venue_name=venue_name,
+            field_name=field_name,
             city="",
             state="",
             timezone=(row.get("timezone") or "America/New_York")[:64],
@@ -419,7 +422,8 @@ def _remember_game(session: Session, row: dict, home: ScheduleTeam, away: Schedu
     game.home_team_id = home.id
     game.away_team_id = away.id
     game.starts_at = starts
-    game.venue_name = (row.get("venue_name") or "TBD")[:160]
+    game.venue_name = venue_name
+    game.field_name = field_name
     game.timezone = (row.get("timezone") or "America/New_York")[:64]
     game.status = status
     game.home_score = home_score

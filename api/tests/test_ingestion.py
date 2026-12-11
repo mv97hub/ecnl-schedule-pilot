@@ -52,6 +52,15 @@ class NormalizerTests(unittest.TestCase):
         self.assertEqual(split_venue("Central Park #3"), ("Central Park", "3"))
         self.assertEqual(split_venue("Matt Park - Field 2"), ("Matt Park", "2"))
         self.assertEqual(split_venue("Veterans Park"), ("Veterans Park", ""))
+        self.assertEqual(split_venue("IMG Academy Field - 11"), ("IMG Academy Field", "11"))
+        self.assertEqual(split_venue("IMG Academy Field – 11"), ("IMG Academy Field", "11"))
+        self.assertEqual(split_venue("IMG Academy Fields - 4"), ("IMG Academy Fields", "4"))
+        self.assertEqual(split_venue("Crocker Amazon Soccer Field - 5"), ("Crocker Amazon Soccer Field", "5"))
+        self.assertEqual(split_venue("Station - 12"), ("Station - 12", ""))
+        self.assertEqual(split_venue("Legends FC - Del Mar"), ("Legends FC - Del Mar", ""))
+        self.assertEqual(split_venue("Atlanta United Training Ground - 5"), ("Atlanta United Training Ground - 5", ""))
+        self.assertEqual(split_venue("McNamara Park - 11v11"), ("McNamara Park - 11v11", ""))
+        self.assertEqual(split_venue("TBD"), ("TBD", ""))
 
     def test_standardizes_team_names(self) -> None:
         self.assertEqual(standardize_team_name("  Sporting SA JAX ECNL B2013/14 "), "Sporting SA JAX")

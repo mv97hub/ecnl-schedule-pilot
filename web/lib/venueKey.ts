@@ -3,6 +3,10 @@
 const FIELD_SPLIT =
   /^(.+?)(?:\s*#\s*[A-Za-z0-9]+|\s*[-\u2013\u2014]\s*(?:field|fld|pitch|court)\s*#?\s*[A-Za-z0-9]+|\s+(?:field|fld|pitch|court)\s*#?\s*[A-Za-z0-9]+)\s*$/i;
 
+/** "IMG Academy Field - 11". The remaining name must end in field, pitch, or court. */
+const TRAILING_NUMBER = /^(.+?)\s*[-\u2013\u2014]\s*#?\s*([A-Za-z]?\d+[A-Za-z]?)\s*$/;
+const PLACE_WORD = /\b(?:fields|field|fld|pitches|pitch|courts|court)\s*$/i;
+
 function collapse(value: string): string {
   return (value || "").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
 }
@@ -15,9 +19,12 @@ export function cleanVenueForGeocoding(venueName: string): string {
   const text = collapse(venueName);
   if (!text) return "";
   const match = FIELD_SPLIT.exec(text);
-  const complexName = match?.[1];
-  if (!complexName) return text;
-  return stripEdges(complexName);
+  const fromFieldWord = match?.[1] ? stripEdges(match[1]) : "";
+  if (fromFieldWord) return fromFieldWord;
+  const trailing = TRAILING_NUMBER.exec(text);
+  const fromNumber = trailing?.[1] ? stripEdges(trailing[1]) : "";
+  if (fromNumber && PLACE_WORD.test(fromNumber)) return fromNumber;
+  return text;
 }
 
 export function makeVenueKey(venueName: string, city: string, state: string): string {
