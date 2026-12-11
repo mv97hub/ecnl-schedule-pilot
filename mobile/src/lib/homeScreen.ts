@@ -1,4 +1,4 @@
-import type { WeekendGame, WeekendMap, WeekendPin, WeekendTeam } from "./types.ts";
+import type { CompetitionKind, WeekendGame, WeekendMap, WeekendPin, WeekendTeam } from "./types.ts";
 
 const EMPTY_NOTE = { surface: null, parking: null, line: null };
 
@@ -134,6 +134,8 @@ export type DeviceGame = {
   opponent_name: string;
   opponent_logo_url: string | null;
   opponent_club_name: string | null;
+  event?: string | null;
+  competition_kind?: CompetitionKind;
 };
 
 export type StoredField = {
@@ -241,6 +243,8 @@ export function assembleDeviceWeekend(input: {
       opponent_name: game.opponent_name,
       opponent_logo_url: game.opponent_logo_url,
       opponent_club_name: game.opponent_club_name,
+      event: game.event ?? null,
+      competition_kind: game.competition_kind,
       pin,
       pin_missing: listed && pin == null,
       note: EMPTY_NOTE,

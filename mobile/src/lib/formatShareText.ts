@@ -1,5 +1,6 @@
 import { teamDisplayLabel } from "@/lib/format";
 import { tierLabel, type LeagueGender } from "@/lib/leagues";
+import { commonPlace } from "@/lib/competitionKind";
 import type { CommonGame, DirectMatch, HeadToHeadReport, SplitRecord, TeamTape } from "@/lib/types";
 
 export function matchupSearch(teamA: number, teamB: number, conferenceOnly: boolean, gender?: LeagueGender): string {
@@ -71,12 +72,6 @@ export function upcomingLabel(game: DirectMatch): string {
   return `${date} | ${place}`;
 }
 
-function venueWord(venue: CommonGame["venue_type"]): string {
-  if (venue === "H") return "Home";
-  if (venue === "A") return "Away";
-  return "Neutral";
-}
-
 function resultWord(result: string): string {
   if (result === "W") return "win";
   if (result === "L") return "loss";
@@ -87,7 +82,7 @@ function resultWord(result: string): string {
 function compactResults(games: CommonGame[]): string {
   const played = games.filter((game) => game.result && game.result !== "Scheduled" && game.team_score != null && game.opponent_score != null);
   if (played.length === 0) return "no result yet";
-  return played.map((game) => `${venueWord(game.venue_type)} ${resultWord(game.result ?? "")} ${game.team_score}-${game.opponent_score}`).join(", ");
+  return played.map((game) => `${commonPlace(game)} ${resultWord(game.result ?? "")} ${game.team_score}-${game.opponent_score}`).join(", ");
 }
 
 function splitLine(label: string, row: SplitRecord): string | null {

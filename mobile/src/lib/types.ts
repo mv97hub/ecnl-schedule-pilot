@@ -1,4 +1,6 @@
 export type ScheduleFilter = "all" | "home" | "away";
+export type CompetitionKind = "conference" | "showcase" | "tournament" | "playoff";
+export type EventFilter = "all" | CompetitionKind;
 
 export type Team = {
   id: number;
@@ -40,6 +42,8 @@ export type Game = {
   home_score: number | null;
   away_score: number | null;
   is_conference_game: boolean;
+  /** Missing on an older payload. That still means a conference game. */
+  competition_kind?: CompetitionKind;
   venue_type: VenueType;
   team_result: TeamResult;
 };
@@ -285,6 +289,8 @@ export type DirectMatch = {
   home_score: number | null;
   away_score: number | null;
   venue_type: VenueType;
+  /** Missing on the current head-to-head payload. That still means a conference game. */
+  competition_kind?: CompetitionKind;
   team_a_result: "W" | "L" | "D" | null;
   team_b_result: "W" | "L" | "D" | null;
   winner: "team_a" | "team_b" | "draw" | null;
@@ -295,6 +301,8 @@ export type CommonGame = {
   date: string;
   status: GameStatus;
   venue_type: "H" | "A" | "N";
+  /** Missing on the current head-to-head payload. That still means a conference game. */
+  competition_kind?: CompetitionKind;
   team_score: number | null;
   opponent_score: number | null;
   result: "W" | "L" | "D" | "Scheduled" | null;
@@ -654,6 +662,9 @@ export type WeekendGame = {
   pin: WeekendPin | null;
   pin_missing: boolean;
   note: WeekendNote;
+  event?: string | null;
+  /** Missing on an older weekend payload. That still means a conference game. */
+  competition_kind?: CompetitionKind;
 };
 
 export type WeekendRecord = {

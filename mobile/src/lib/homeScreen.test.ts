@@ -151,6 +151,44 @@ test("a stored field pin is drawn and a schedule coordinate cannot be", () => {
   assert.equal(map.games.some((game) => game.pin?.latitude === 32.1), false);
 });
 
+test("a signed-out national game keeps its competition kind", () => {
+  const map = assembleDeviceWeekend({
+    today: "2026-12-11",
+    clubName: "Surf",
+    clubLogo: null,
+    record: null,
+    clubGames: false,
+    teams: [boys],
+    games: [
+      {
+        id: 4,
+        starts_at: "2026-12-12T18:00:00Z",
+        timezone: "America/New_York",
+        status: "SCHEDULED",
+        side: "away",
+        venue_name: "Reach 11",
+        city: "Phoenix",
+        state: "AZ",
+        field_name: "Field 4",
+        squad: boys,
+        opponent_id: 9,
+        opponent_name: "Houstonians",
+        opponent_logo_url: null,
+        opponent_club_name: "Houstonians",
+        event: "ECNL Phoenix · West Coast Super Cup",
+        competition_kind: "tournament",
+      },
+    ],
+    fields: [],
+  });
+  const game = map.games.find((item) => item.id === 4);
+  assert.equal(game?.competition_kind, "tournament");
+  assert.equal(game?.event, "ECNL Phoenix · West Coast Super Cup");
+  const device = readFileSync(new URL("./deviceWeekend.ts", import.meta.url), "utf8");
+  assert.match(device, /competition_kind: game\.competition_kind/);
+  assert.match(device, /event: game\.event/);
+});
+
 test("a stored away pin is plotted with the home pin", () => {
   const map = assembleDeviceWeekend({
     today: "2026-11-28",

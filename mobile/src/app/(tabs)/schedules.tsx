@@ -4,8 +4,10 @@ import { useRouter, type Href } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { Modal, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
 
+import { KindBadge } from "@/components/KindBadge";
 import { Chip, Crest, GoldButton, Hit, Loading, NavyHeader, Notice, OutlineButton, ResultBadge, SavedDataNote, Segmented } from "@/components/ui";
 import { fetchSchedule, fetchTeams } from "@/lib/api";
+import { EVENT_FILTERS, eventKind, kindWord } from "@/lib/competitionKind";
 import { clubPlacesPath } from "@/lib/finishSignIn";
 import { formatKickoff, scheduleChipLabel, teamDisplayLabel } from "@/lib/format";
 import { CONFERENCES, TIERS, ageGroupsFor, leagueQuery, tierLabel, tiersFor, type CompetitionLeague, type LeagueGender } from "@/lib/leagues";
@@ -13,7 +15,7 @@ import { conferenceNames, countdown, kickoffStillAhead, placeLabel, shortConfere
 import { useFavorites } from "@/store/favorites";
 import { useSession } from "@/store/session";
 import { colors } from "@/theme";
-import type { Game, ScheduleFilter, Team } from "@/lib/types";
+import type { EventFilter, Game, ScheduleFilter, Team } from "@/lib/types";
 
 export default function SchedulesScreen() {
   const router = useRouter();
@@ -23,6 +25,7 @@ export default function SchedulesScreen() {
   const setMatchup = useSession((state) => state.setMatchup);
   const teamId = active ?? favorites[0] ?? null;
   const [filter, setFilter] = useState<ScheduleFilter>("all");
+  const [eventFilter, setEventFilter] = useState<EventFilter>("all");
   const [showAll, setShowAll] = useState(false);
   const [browsing, setBrowsing] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -43,7 +46,11 @@ export default function SchedulesScreen() {
     enabled: teamId != null,
   });
 
-  const games = schedule.data?.games ?? [];
+  const games = useMemo(() => {
+    const rows = schedule.data?.games ?? [];
+    if (eventFilter === "all") return rows;
+    return rows.filter((game) => eventKind(game) === eventFilter);
+  }, [schedule.data?.games, eventFilter]);
   const upcoming = useMemo(
     () =>
       games
@@ -141,6 +148,19 @@ export default function SchedulesScreen() {
               { value: "away", label: "Away" },
             ]}
           />
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            {EVENT_FILTERS.map((item) => (
+              <Chip
+                key={item.id}
+                label={item.label}
+                selected={eventFilter === item.id}
+                onPress={() => {
+                  setEventFilter(item.id);
+                  setShowAll(false);
+                }}
+              />
+            ))}
+          </ScrollView>
           {teamId == null ? <Notice title="No team yet" body="Add a favorite, or browse the league." action="Browse" onAction={() => setBrowsing(true)} /> : null}
           {schedule.isPending && teamId != null ? <Loading /> : null}
           {schedule.isError && !schedule.data ? <Notice title="Could not load the schedule" body="Pull to refresh." action="Try again" onAction={() => void schedule.refetch()} /> : null}
@@ -149,9 +169,12 @@ export default function SchedulesScreen() {
             <View style={{ backgroundColor: colors.white, borderRadius: 16, borderWidth: 1, borderColor: colors.line, padding: 16, gap: 4 }}>
               <Text style={{ color: colors.secondary, fontWeight: "700" }}>Next game · {countdown(next.starts_at, now)}</Text>
               <Text style={{ color: colors.navy, fontSize: 32, fontWeight: "800", fontVariant: ["tabular-nums"] }}>{formatKickoff(next.starts_at, next.timezone).clock}</Text>
-              <Text style={{ color: colors.ink, fontWeight: "700" }}>
-                {next.side === "home" ? "vs" : "at"} {next.opponent.name}
-              </Text>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <Text style={{ color: colors.ink, fontWeight: "700", flex: 1 }}>
+                  {next.side === "home" ? "vs" : "at"} {next.opponent.name}
+                </Text>
+                <KindBadge kind={eventKind(next)} />
+              </View>
             </View>
           ) : null}
 
@@ -168,7 +191,7 @@ export default function SchedulesScreen() {
                   <Text style={{ color: colors.secondary }}>{formatKickoff(game.starts_at, game.timezone).day} · {formatKickoff(game.starts_at, game.timezone).clock}</Text>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                     <Crest uri={game.opponent.logo_url} name={game.opponent.name} size={28} />
-                    <Text style={{ color: colors.ink, fontWeight: "800", flex: 1 }}>{game.side === "home" ? "Home" : "Away"} · {game.opponent.name}</Text>
+                    <PlaceLine game={game} detail={game.opponent.name} />
                     <FontAwesome name="exchange" size={14} color={colors.navy} />
                   </View>
                 </Hit>
@@ -189,7 +212,7 @@ export default function SchedulesScreen() {
                   <Crest uri={game.opponent.logo_url} name={game.opponent.name} size={28} />
                   <View style={{ flex: 1 }}>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                      <Text style={{ color: colors.ink, fontWeight: "800", flex: 1 }}>{game.side === "home" ? "Home" : "Away"} · {game.opponent.name}</Text>
+                      <PlaceLine game={game} detail={game.opponent.name} />
                       <FontAwesome name="exchange" size={14} color={colors.navy} />
                     </View>
                     <Text style={{ color: colors.secondary }}>{formatKickoff(game.starts_at, game.timezone).day}</Text>
@@ -211,10 +234,10 @@ export default function SchedulesScreen() {
                 <Crest uri={game.opponent.logo_url} name={game.opponent.name} size={32} />
                 <View style={{ flex: 1 }}>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                  <Text style={{ color: colors.ink, fontWeight: "800", flex: 1 }}>{game.opponent.name}</Text>
-                  <FontAwesome name="exchange" size={14} color={colors.navy} />
-                </View>
-                  <Text style={{ color: colors.secondary }}>{game.side === "home" ? "Home" : "Away"} · {formatKickoff(game.starts_at, game.timezone).day}</Text>
+                    <Text style={{ color: colors.ink, fontWeight: "800", flex: 1 }}>{game.opponent.name}</Text>
+                    <FontAwesome name="exchange" size={14} color={colors.navy} />
+                  </View>
+                  <PlaceLine game={game} detail={formatKickoff(game.starts_at, game.timezone).day} quiet />
                 </View>
               </Hit>
             );
@@ -231,6 +254,19 @@ export default function SchedulesScreen() {
           setBrowsing(false);
         }}
       />
+    </View>
+  );
+}
+
+function PlaceLine({ game, detail, quiet = false }: { game: Game; detail: string; quiet?: boolean }) {
+  const kind = eventKind(game);
+  const word = kindWord(kind);
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
+      {word ? <KindBadge kind={kind} /> : <Text style={{ color: quiet ? colors.secondary : colors.ink, fontWeight: quiet ? "400" : "800" }}>{game.side === "home" ? "Home" : "Away"}</Text>}
+      <Text style={{ color: quiet ? colors.secondary : colors.ink, fontWeight: quiet ? "400" : "800", flex: 1 }} numberOfLines={2}>
+        · {detail}
+      </Text>
     </View>
   );
 }

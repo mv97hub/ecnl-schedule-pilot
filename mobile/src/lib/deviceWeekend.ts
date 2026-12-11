@@ -97,6 +97,8 @@ export async function loadDeviceWeekend(clubId: string | null, teamIds: number[]
         opponent_name: game.opponent.name,
         opponent_logo_url: opponent?.logo_url ?? game.opponent.logo_url ?? null,
         opponent_club_name: opponent?.name ?? null,
+        event: game.event,
+        competition_kind: game.competition_kind,
       });
     }
   });

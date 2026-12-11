@@ -1,5 +1,6 @@
+import { eventKind } from "./competitionKind";
 import { teamDisplayLabel } from "./format";
-import type { WeekendGame, WeekendNote, WeekendTeam } from "./types.ts";
+import type { CompetitionKind, WeekendGame, WeekendNote, WeekendTeam } from "./types.ts";
 
 function kickoffClock(startsAt: string, timeZone: string): string {
   const parsed = new Date(startsAt);
@@ -147,6 +148,7 @@ export type Kickoff = {
   status: WeekendGame["status"];
   teamId: number;
   opponentId: number;
+  kind: CompetitionKind;
 };
 
 export type Stop = {
@@ -160,6 +162,7 @@ export type Stop = {
   pinMissing: boolean;
   note: WeekendNote;
   kickoffs: Kickoff[];
+  eventLabel: string | null;
 };
 
 export function stopDomId(day: string, venueKey: string): string {
@@ -171,7 +174,45 @@ function stopKey(game: WeekendGame): string {
   return stopDomId(game.day, `${game.complex_name}|${game.city}|${game.state}`);
 }
 
+function eventPlaceKey(game: WeekendGame): string {
+  if (game.venue_key) return game.venue_key;
+  return `${game.complex_name}|${game.city}|${game.state}`;
+}
+
+function dayDistance(left: string, right: string): number {
+  return Math.round((parseDay(right).getTime() - parseDay(left).getTime()) / 86_400_000);
+}
+
+/**
+ * Two or more games inside a four-day span that share a national kind, event
+ * name, and venue get that name once, on the earliest of those stops.
+ * A single game keeps its badge and no trip title.
+ */
+function tripLabels(games: WeekendGame[]): Map<number, string> {
+  const groups = new Map<string, WeekendGame[]>();
+  for (const game of games) {
+    const kind = eventKind(game);
+    if (kind === "conference") continue;
+    const label = (game.event || "").trim();
+    if (!label) continue;
+    const key = `${kind}|${label.toLowerCase()}|${eventPlaceKey(game).toLowerCase()}`;
+    const list = groups.get(key) ?? [];
+    list.push(game);
+    groups.set(key, list);
+  }
+  const labels = new Map<number, string>();
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    const sorted = [...list].sort((a, b) => a.day.localeCompare(b.day) || a.starts_at.localeCompare(b.starts_at) || a.id - b.id);
+    const earliest = sorted.find((game) => sorted.some((other) => other.id !== game.id && Math.abs(dayDistance(game.day, other.day)) <= 3));
+    if (!earliest) continue;
+    labels.set(earliest.id, (earliest.event || "").trim());
+  }
+  return labels;
+}
+
 export function buildStops(games: WeekendGame[]): Stop[] {
+  const labels = tripLabels(games);
   const groups = new Map<string, Stop>();
   for (const game of games) {
     const key = stopKey(game);
@@ -186,6 +227,7 @@ export function buildStops(games: WeekendGame[]): Stop[] {
       status: game.status,
       teamId: game.squad.id,
       opponentId: game.opponent_id,
+      kind: eventKind(game),
     };
     const current = groups.get(key);
     if (current) {
@@ -193,6 +235,7 @@ export function buildStops(games: WeekendGame[]): Stop[] {
       if (!current.pin && game.pin) current.pin = game.pin;
       if (game.pin_missing) current.pinMissing = true;
       if (!current.note.line && !current.note.surface && current.note.parking == null) current.note = game.note;
+      if (labels.has(game.id)) current.eventLabel = labels.get(game.id) ?? current.eventLabel;
       continue;
     }
     groups.set(key, {
@@ -206,6 +249,7 @@ export function buildStops(games: WeekendGame[]): Stop[] {
       pinMissing: game.pin_missing,
       note: game.note,
       kickoffs: [kickoff],
+      eventLabel: labels.get(game.id) ?? null,
     });
   }
   return [...groups.values()];

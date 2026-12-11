@@ -135,6 +135,40 @@ test("a team sheet names the age, side, RL, and club short name", () => {
   assert.equal(sharedClubLogo(rows, []), null);
 });
 
+test("a multi-day showcase prints its event once on the earliest stop", () => {
+  const phoenix = { competition_kind: "showcase" as const, event: "ECNL Phoenix" };
+  const stops = buildStops([
+    game({ id: 2, day: "2026-11-22", squad: girls, starts_at: "2026-11-22T18:00:00Z", ...phoenix }),
+    game({ id: 1, day: "2026-11-20", squad: boys, starts_at: "2026-11-20T18:00:00Z", ...phoenix }),
+    game({ id: 3, day: "2026-11-21", squad: boys, competition_kind: "conference", event: "Florida", venue_key: "home", complex_name: "Home" }),
+  ]);
+  assert.equal(stops.find((stop) => stop.day === "2026-11-20")?.eventLabel, "ECNL Phoenix");
+  assert.equal(stops.find((stop) => stop.day === "2026-11-22")?.eventLabel, null);
+  assert.equal(stops.find((stop) => stop.day === "2026-11-20")?.kickoffs[0]?.kind, "showcase");
+  assert.equal(stops.find((stop) => stop.day === "2026-11-21")?.kickoffs[0]?.kind, "conference");
+  assert.equal(stops.find((stop) => stop.day === "2026-11-21")?.eventLabel, null);
+});
+
+test("one national game is badged without a trip title, and a missing kind stays conference", () => {
+  const alone = buildStops([
+    game({ id: 1, day: "2026-11-20", squad: boys, competition_kind: "playoff", event: "ECNL Playoffs" }),
+  ]);
+  assert.equal(alone[0]?.eventLabel, null);
+  assert.equal(alone[0]?.kickoffs[0]?.kind, "playoff");
+  const missing = buildStops([
+    game({ id: 1, day: "2026-11-20", squad: boys, event: "ECNL Phoenix" }),
+    game({ id: 2, day: "2026-11-21", squad: girls, event: "ECNL Phoenix" }),
+  ]);
+  assert.equal(missing[0]?.eventLabel, null);
+  assert.equal(missing[0]?.kickoffs[0]?.kind, "conference");
+  const apart = buildStops([
+    game({ id: 1, day: "2026-11-20", squad: boys, competition_kind: "tournament", event: "West Coast Super Cup", venue_key: "cup" }),
+    game({ id: 2, day: "2026-12-20", squad: girls, competition_kind: "tournament", event: "West Coast Super Cup", venue_key: "cup" }),
+  ]);
+  assert.equal(apart.every((stop) => stop.eventLabel == null), true);
+  assert.equal(apart[0]?.kickoffs[0]?.kind, "tournament");
+});
+
 test("games at the same complex on the same day share one row", () => {
   const stops = buildStops([
     game({ id: 1, day: "2026-11-28", squad: boys }),
