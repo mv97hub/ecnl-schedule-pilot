@@ -1,5 +1,5 @@
-import { fetchClub, fetchClubMap, fetchSchedule, fetchTeams } from "@/lib/api";
-import { assembleDeviceWeekend, easternDay, emptyWeekend, type DeviceGame, type StoredField } from "@/lib/homeScreen";
+import { fetchClub, fetchClubMap, fetchSchedule, fetchStoredFieldPins, fetchTeams } from "@/lib/api";
+import { assembleDeviceWeekend, devicePinPlaces, easternDay, emptyWeekend, type DeviceGame, type StoredField } from "@/lib/homeScreen";
 import type { ClubDetail, Team, WeekendMap, WeekendTeam } from "@/lib/types";
 
 const TEAM_ID_LIMIT = 100;
@@ -31,7 +31,7 @@ function recordOf(club: ClubDetail | null): { wins: number; draws: number; losse
   return { wins: club.record.wins, draws: club.record.draws, losses: club.record.losses };
 }
 
-/** Saved club and teams on this phone, plus stored field pins. Does not call GET /me/weekend. */
+/** Saved club and teams on this phone, plus stored field pins for home and away. Does not call GET /me/weekend. */
 export async function loadDeviceWeekend(clubId: string | null, teamIds: number[]): Promise<WeekendMap> {
   const today = easternDay(new Date());
   const savedTeams = teamIds.slice(0, 4);
@@ -112,6 +112,13 @@ export async function loadDeviceWeekend(clubId: string | null, teamIds: number[]
     }
   }
 
+  let storedPins: StoredField[] = [];
+  try {
+    storedPins = await fetchStoredFieldPins(devicePinPlaces(games));
+  } catch {
+    storedPins = [];
+  }
+
   return assembleDeviceWeekend({
     today,
     clubName,
@@ -120,6 +127,6 @@ export async function loadDeviceWeekend(clubId: string | null, teamIds: number[]
     clubGames,
     teams: squads,
     games,
-    fields,
+    fields: [...fields, ...storedPins],
   });
 }

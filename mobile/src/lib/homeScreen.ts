@@ -158,6 +158,26 @@ function isTbd(name: string): boolean {
   return fold(name) === "tbd";
 }
 
+export type PinPlace = {
+  venue_name: string;
+  city: string;
+  state: string;
+};
+
+/** One request row per place on the schedule, home or away. TBD and repeats stay off the lookup. */
+export function devicePinPlaces(games: readonly { venue_name: string; city: string; state: string }[]): PinPlace[] {
+  const places: PinPlace[] = [];
+  const seen = new Set<string>();
+  for (const game of games) {
+    if (isTbd(game.venue_name)) continue;
+    const key = placeKey(game.venue_name, game.city, game.state);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    places.push({ venue_name: game.venue_name, city: game.city, state: game.state });
+  }
+  return places;
+}
+
 function foundPin(field: StoredField): WeekendPin | null {
   if (field.status !== "found") return null;
   if (typeof field.latitude !== "number" || typeof field.longitude !== "number") return null;
@@ -178,7 +198,9 @@ function indexFields(fields: StoredField[]): Map<string, StoredField> {
 
 /**
  * Weekend payload for a phone with no session.
- * Pins come only from stored club-map fields with status `found`. Schedule coordinates are not an input.
+ * Pins come from stored fields with status `found`: the club home-field map, plus a
+ * stored-pin lookup for every scheduled place, including away venues. That lookup
+ * uses the same saved points as a signed-in weekend. Schedule coordinates are not an input.
  */
 export function assembleDeviceWeekend(input: {
   today: string;
