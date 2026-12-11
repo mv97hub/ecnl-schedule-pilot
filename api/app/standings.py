@@ -434,30 +434,80 @@ def official_standings(session: Session, conference: str, tier: str, age_group: 
     return [row for row in rows if short_conference(row.conference).casefold() == short]
 
 
-def conference_rank(session: Session, team: ScheduleTeam) -> int | None:
-    if team.id is None:
-        return None
-    peers = official_standings(session, team.conference, team.tier, team.age_group, team.gender or "boys")
-    if not peers:
-        return None
-    ordered = sort_standings(
-        [
-            {
-                "team_id": peer.team_id,
-                "team_name": peer.team_name,
-                "points_per_game": peer.points_per_game,
-                "goal_diff": peer.goal_diff,
-                "goals_for": peer.goals_for,
-                "table_rank": peer.table_rank,
-            }
-            for peer in peers
-        ]
-    )
-    published = all(row.get("table_rank") is not None for row in ordered)
+def _played_table(session: Session, conference: str, age_group: str, tier: str, gender: str) -> list[dict[str, object]]:
+    """Played-game rows for one table, reused for the rest of this session."""
+
+    key = (short_conference(conference).casefold(), tier, age_group, gender)
+    cache = session.info.setdefault("played_conference_tables", {})
+    cached = cache.get(key)
+    if isinstance(cached, list):
+        return cached
+    rows = ecnl_standings(session, conference, age_group, tier, gender)
+    cache[key] = rows
+    return rows
+
+
+def standings_source(
+    session: Session,
+    conference: str,
+    tier: str,
+    age_group: str,
+    gender: str,
+    mode: str = "official",
+) -> list[dict[str, object]]:
+    """Rows behind one conference table.
+
+    Calculated mode is games actually played. Official mode is the stored
+    snapshot. A snapshot whose counting columns are all zero uses those played
+    games when any squad in the conference has a result.
+    """
+
+    if mode == "calculated":
+        return _played_table(session, conference, age_group, tier, gender)
+    records = official_standings(session, conference, tier, age_group, gender)
+    if records and all(record.games_played == 0 for record in records):
+        played = _played_table(session, conference, age_group, tier, gender)
+        if any(int(row["games_played"]) > 0 for row in played):
+            return played
+    return [
+        {
+            "team_id": record.team_id,
+            "team_name": record.team_name,
+            "games_played": record.games_played,
+            "wins": record.wins,
+            "losses": record.losses,
+            "draws": record.draws,
+            "goals_for": record.goals_for,
+            "goals_against": record.goals_against,
+            "goal_diff": record.goal_diff,
+            "points": record.points,
+            "points_per_game": record.points_per_game,
+            "table_rank": record.table_rank,
+        }
+        for record in records
+    ]
+
+
+def _place(rows: list[dict[str, object]], team_id: int, team_name: str) -> int | None:
+    """Same place the standings table prints: published position, or order in the sorted rows."""
+
+    ordered = sort_standings(rows)
+    published = bool(rows) and all(row.get("table_rank") is not None for row in rows)
+    wanted = _canonical_name(team_name)
     for index, row in enumerate(ordered, start=1):
-        if row["team_id"] == team.id or _canonical_name(str(row["team_name"])) == _canonical_name(team.name):
+        same_team = row.get("team_id") == team_id or _canonical_name(str(row.get("team_name") or "")) == wanted
+        if same_team:
             return int(row["table_rank"]) if published else index
     return None
+
+
+def conference_rank(session: Session, team: ScheduleTeam) -> int | None:
+    """This squad's place on the table the standings page shows."""
+
+    if team.id is None:
+        return None
+    rows = standings_source(session, team.conference, team.tier, team.age_group, team.gender or "boys")
+    return _place(rows, team.id, team.name)
 
 
 def official_points_per_game(session: Session, team: ScheduleTeam) -> float | None:

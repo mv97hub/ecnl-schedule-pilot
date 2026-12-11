@@ -7,15 +7,14 @@ from app.database import get_session
 from app.predictions import predicted_table
 from app.schemas import PredictedStandingsOut, StandingOut
 from app.standings import (
-    ecnl_standings,
     league_key,
     normalize_age_for_league,
     normalize_gender,
     normalize_tier_for_league,
-    official_standings,
     recent_form,
     short_conference,
     sort_standings,
+    standings_source,
 )
 
 router = APIRouter()
@@ -95,32 +94,4 @@ def list_standings(
     if not short:
         raise HTTPException(status_code=400, detail="conference is required")
     form_by_team = recent_form(session, short, tier_name, age, chosen_gender)
-
-    if chosen == "calculated":
-        return _ranked(ecnl_standings(session, short, age, tier_name, chosen_gender), form_by_team)
-
-    records = official_standings(session, short, tier_name, age, chosen_gender)
-    if records and all(record.games_played == 0 for record in records):
-        played = ecnl_standings(session, short, age, tier_name, chosen_gender)
-        if any(int(row["games_played"]) > 0 for row in played):
-            return _ranked(played, form_by_team)
-    return _ranked(
-        [
-            {
-                "team_id": record.team_id,
-                "team_name": record.team_name,
-                "games_played": record.games_played,
-                "wins": record.wins,
-                "losses": record.losses,
-                "draws": record.draws,
-                "goals_for": record.goals_for,
-                "goals_against": record.goals_against,
-                "goal_diff": record.goal_diff,
-                "points": record.points,
-                "points_per_game": record.points_per_game,
-                "table_rank": record.table_rank,
-            }
-            for record in records
-        ],
-        form_by_team,
-    )
+    return _ranked(standings_source(session, short, tier_name, age, chosen_gender, chosen), form_by_team)
