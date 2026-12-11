@@ -16,7 +16,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.clubs import accumulate_records, club_detail, public_club_keys
-from app.ingestion.normalizer import public_competition_kind
+from app.ingestion.normalizer import display_field_name, public_competition_kind
 from app.favorites import read_favorites
 from app.locations import _listed_surface, _summarize, clean_venue_for_geocoding, make_venue_key, stored_pin_point
 from app.logos import club_logos
@@ -340,7 +340,7 @@ def _recent_played(session: Session, scope: list[int], now: datetime) -> list[We
                 goals_against=int(goals_against),
                 result=_result_mark(int(goals_for), int(goals_against)),
                 complex_name=clean_venue_for_geocoding(game.venue_name) or game.venue_name,
-                field_name=None if tbd else ((game.field_name or "").strip() or None),
+                field_name=None if tbd else display_field_name(game.venue_name, game.field_name),
                 city=" ".join((game.city or "").split()),
                 state=" ".join((game.state or "").split()).upper(),
                 venue_key=key,
@@ -524,7 +524,7 @@ def weekend_map(session: Session, user_id: int, today: date | None = None) -> We
                     side="home" if home else "away",
                     day=_eastern_day(game.starts_at).isoformat(),
                     complex_name=clean_venue_for_geocoding(game.venue_name) or game.venue_name,
-                    field_name=(game.field_name or "").strip() or None,
+                    field_name=((game.field_name or "").strip() or None) if tbd else display_field_name(game.venue_name, game.field_name),
                     city=" ".join((game.city or "").split()),
                     state=" ".join((game.state or "").split()).upper(),
                     venue_key=key,

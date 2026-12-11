@@ -30,7 +30,7 @@ from app.auth import author_for, bearer_token, has_current_terms, require_admin,
 from app.clubs import club_location_source
 from app.logos import published_logo_urls
 from app.database import get_session
-from app.ingestion.normalizer import public_competition_kind, split_venue
+from app.ingestion.normalizer import display_field_name, public_competition_kind, split_venue
 from app.models import (
     AppUser,
     Club,
@@ -782,7 +782,7 @@ def _games(session: Session, game_ids: list[int], now: datetime) -> tuple[list[L
     recent.sort(key=lambda row: (_utc(row.starts_at), row.id), reverse=True)
 
     def pack(row: ScheduleGame) -> LocationGameOut:
-        field_name = (row.field_name or "").strip() or None
+        field_name = display_field_name(row.venue_name, row.field_name)
         return LocationGameOut(
             id=row.id,
             starts_at=_utc(row.starts_at),

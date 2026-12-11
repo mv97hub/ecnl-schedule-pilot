@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.ingestion.normalizer import public_competition_kind, stored_team_name
+from app.ingestion.normalizer import complex_name, public_competition_kind, stored_team_name
 from app.logos import published_logo_urls
 from app.standings import league_tiers
 from app.models import Club, ScheduleGame, ScheduleTeam
@@ -483,13 +483,13 @@ def _upcoming_block(
 
 
 def home_venues(games: list[ScheduleGame], team_ids: set[int]) -> list[ClubVenueOut]:
-    """One row per home venue, city, and state. Several fields at that location stay one row."""
+    """One row per home complex, city, and state. Several pitches at that complex stay one row."""
 
     buckets: dict[tuple[str, str, str], dict[str, object]] = {}
     for game in games:
         if game.home_team_id not in team_ids or not game.is_conference_game:
             continue
-        venue_name = " ".join((game.venue_name or "").split())
+        venue_name = complex_name(game.venue_name)
         city = " ".join((game.city or "").split())
         state = " ".join((game.state or "").split())
         if not venue_name or not city or not state:

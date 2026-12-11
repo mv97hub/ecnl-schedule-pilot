@@ -477,3 +477,100 @@ class MlsApiTests(unittest.TestCase):
             conference.state = "ON"
             venues = home_venues(games, {ids["mls"]})
         self.assertEqual([row.venue_name for row in venues], ["Probe MLS Field"])
+
+    def test_pitch_is_stored_and_scores_only_leaves_it(self) -> None:
+        payload = _payload()
+        locations = payload["competition_season"]["event_locations"]
+        locations.append({"id": 2, "name": "Atlanta United Training Ground - 5"})
+        locations.append({"id": 3, "name": "TBD"})
+        locations[0]["name"] = "IMG Academy Field - 11"
+        events = payload["competition_season"]["events"]
+        events[1]["event_location_id"] = 2
+        events.append(
+            {
+                "id": 8905004,
+                "competition_id": 1605,
+                "home_squad_id": 8903747,
+                "away_squad_id": 8903748,
+                "home_organisation_id": MLS_CLUB_SOURCE,
+                "away_organisation_id": MLS_CLUB_SOURCE + 1,
+                "home_squad_name": "U19",
+                "away_squad_name": "U19",
+                "event_location_id": 3,
+                "start_time": "2026-09-04T18:00:00Z",
+                "local_timezone": "America/New_York",
+                "completed": False,
+            }
+        )
+        counts = upsert_parsed(parse_standings(payload, "MLS-NEXT"))
+        self.assertGreater(counts["standings"], 0)
+        with Session(engine) as session:
+            img = session.scalar(select(ScheduleGame).where(ScheduleGame.external_id == 8905001, ScheduleGame.source == "mls-assist"))
+            ground = session.scalar(select(ScheduleGame).where(ScheduleGame.external_id == 8905002, ScheduleGame.source == "mls-assist"))
+            tbd = session.scalar(select(ScheduleGame).where(ScheduleGame.external_id == 8905004, ScheduleGame.source == "mls-assist"))
+            assert img is not None and ground is not None and tbd is not None
+            self.assertEqual(img.venue_name, "IMG Academy Field")
+            self.assertEqual(img.field_name, "11")
+            self.assertEqual(img.city, "")
+            self.assertEqual(img.state, "")
+            self.assertIsNone(img.field_surface)
+            self.assertEqual(img.home_score, 2)
+            self.assertEqual(img.away_score, 2)
+            self.assertEqual(ground.venue_name, "Atlanta United Training Ground - 5")
+            self.assertIsNone(ground.field_name)
+            self.assertEqual(ground.city, "")
+            self.assertIsNone(ground.field_surface)
+            self.assertEqual(tbd.venue_name, "TBD")
+            self.assertIsNone(tbd.field_name)
+            self.assertEqual(tbd.city, "")
+            points = session.scalar(select(ConferenceStanding.points).where(ConferenceStanding.team_name == MLS_TEAM))
+        self.assertEqual(points, 4)
+        events[0]["home_score"] = 5
+        locations[0]["name"] = "TBD"
+        score_counts = upsert_parsed(parse_standings(payload, "MLS-NEXT"), scores_only=True)
+        self.assertEqual(score_counts["scores"], 1)
+        self.assertEqual(score_counts["standings"], 0)
+        with Session(engine) as session:
+            img = session.scalar(select(ScheduleGame).where(ScheduleGame.external_id == 8905001, ScheduleGame.source == "mls-assist"))
+            assert img is not None
+            self.assertEqual(img.venue_name, "IMG Academy Field")
+            self.assertEqual(img.field_name, "11")
+            self.assertEqual(img.city, "")
+            self.assertEqual(img.home_score, 5)
+            self.assertEqual(img.away_score, 2)
+            points = session.scalar(select(ConferenceStanding.points).where(ConferenceStanding.team_name == MLS_TEAM))
+        self.assertEqual(points, 4)
+
+    def test_home_venues_collapse_on_the_cleaned_complex(self) -> None:
+        from types import SimpleNamespace
+
+        kick = datetime(2026, 9, 1, tzinfo=UTC)
+
+        def game(name: str, city: str = "South Bradenton", state: str = "FL") -> SimpleNamespace:
+            return SimpleNamespace(
+                home_team_id=1,
+                is_conference_game=True,
+                venue_name=name,
+                city=city,
+                state=state,
+                venue_lat=27.44,
+                venue_lng=-82.61,
+                starts_at=kick,
+            )
+
+        venues = home_venues(
+            [
+                game("IMG Academy Field - 11"),
+                game("IMG Academy Field - 6"),
+                game("IMG Academy Field"),
+                game("Atlanta United Training Ground - 5", "Atlanta", "GA"),
+                game("TBD", "", ""),
+                game("Crocker Amazon Soccer Field - 5", "", ""),
+            ],
+            {1},
+        )
+        self.assertEqual(
+            [row.venue_name for row in venues],
+            ["Atlanta United Training Ground - 5", "IMG Academy Field"],
+        )
+        self.assertTrue(all(row.field_name is None for row in venues))

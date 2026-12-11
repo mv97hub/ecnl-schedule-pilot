@@ -4,10 +4,10 @@
  * ECNL already does this before the list is built. `_buckets_from_rows` keys
  * each place with `make_venue_key`, and the name comes from `split_venue`:
  * "Davis Park - Field 1" and "Field 2" are "Davis Park". MLS Next and Academy
- * use that same list, but the number sits after the complex ("IMG Academy
- * Field - 11"), which `split_venue` leaves in the name. The row label uses
- * the same split, then drops that trailing number. The tap still opens the
- * venue key the list returned.
+ * use that same list. The API key now peels a trailing dash-number when the
+ * remaining name ends in field, pitch, or court ("IMG Academy Field - 11").
+ * This label peel stays so a response that still has the number in the name
+ * groups with the parent. The tap still opens the venue key the list returned.
  */
 
 export type PlaceField = {
