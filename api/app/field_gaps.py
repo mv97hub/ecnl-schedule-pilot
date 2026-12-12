@@ -281,6 +281,16 @@ def unpinned_mls_complexes(session: Session) -> list[GapComplex]:
     return _unpinned_from_rows(_mls_rows(session), pin_keys)
 
 
+def mls_city_complexes(session: Session) -> list[GapComplex]:
+    """MLS complexes that have a city, including ones that already have a pin.
+
+    TBD is skipped. A blank city is skipped. ECNL games are not read.
+    Nothing is written.
+    """
+
+    return _unpinned_from_rows(_mls_rows(session), set())
+
+
 def _unpinned_from_rows(rows, pin_keys: set[str]) -> list[GapComplex]:
     buckets: dict[str, _Bucket] = {}
     for row in rows:
