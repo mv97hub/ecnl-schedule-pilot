@@ -18,6 +18,7 @@ from app.database import engine, ensure_capture_columns, ensure_mls_columns, ens
 from app.ingestion.normalizer import counts_as_conference, has_published_trailing_dash, standardize_team_name, stored_team_name
 from app.models import Base, Club, DataRefresh, ScheduleGame, ScheduleTeam
 from app.standings import replace_ecnl_standings
+from app.team_catalog import clear_team_catalog
 from app.team_repair import (
     attach_missing_club_ids,
     club_id_for_team_name,
@@ -78,10 +79,12 @@ def open_refresh(started: datetime, job: str = "schedule") -> int:
 
 
 def complete_refresh(run_id: int, finished: datetime, counts: RefreshCounts) -> None:
+    job: str | None = None
     with Session(engine) as session:
         row = session.get(DataRefresh, run_id)
         if row is None or row.status != "running":
             return
+        job = row.job
         row.status = "success"
         row.finished_at = finished
         row.teams_count = counts.teams
@@ -89,6 +92,10 @@ def complete_refresh(run_id: int, finished: datetime, counts: RefreshCounts) -> 
         row.scores_count = counts.scores
         row.error = None
         session.commit()
+    # People and reference do not import the team list. Score refresh reuses
+    # the schedule job name, so a success there drops the catalog too.
+    if job == "schedule":
+        clear_team_catalog()
 
 
 def fail_refresh(run_id: int, finished: datetime, error: str) -> None:
