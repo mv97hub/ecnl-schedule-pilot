@@ -367,7 +367,9 @@ test("empty favorites clear the home chips and the add button is available", () 
   assert.match(index, /<SignedInHome token=\{token\} \/>/);
   assert.doesNotMatch(index, /UnsignedHome/);
   assert.match(editor, /favoriteSlotLabel\(team\)/);
-  assert.match(editor, /Slot 1 is the default team on Schedules, Tables, and Matchup\./);
+  assert.match(editor, /Select your favorite club and teams to populate your home page\./);
+  assert.doesNotMatch(editor, /Slot 1 is the default team on Schedules, Tables, and Matchup\./);
+  assert.doesNotMatch(editor, /Stored on this phone\. No account needed\./);
   assert.match(editor, /Move up/);
   assert.match(editor, /Move down/);
   assert.match(editor, /label="Remove"/);

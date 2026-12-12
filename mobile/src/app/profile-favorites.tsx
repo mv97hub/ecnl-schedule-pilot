@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { Keyboard, ScrollView } from "react-native";
 
 import { FavoritesEditor } from "@/components/FavoritesEditor";
-import { SheetDoneButton } from "@/components/ui";
+import { GoldButton } from "@/components/ui";
 import { retryFavoriteSync } from "@/lib/accountFavorites";
 import { colors } from "@/theme";
 
@@ -20,9 +20,10 @@ export default function ProfileFavorites() {
 
   return (
     <>
-      <Stack.Screen options={{ title: "Favorites", headerRight: () => <SheetDoneButton onPress={close} /> }} />
-      <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1, backgroundColor: colors.bone }} contentContainerStyle={{ padding: 20, paddingBottom: 40 }}>
+      <Stack.Screen options={{ title: "Favorites" }} />
+      <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1, backgroundColor: colors.bone }} contentContainerStyle={{ padding: 20, paddingBottom: 40, gap: 16 }}>
         <FavoritesEditor />
+        <GoldButton label="Done" onPress={close} />
       </ScrollView>
     </>
   );

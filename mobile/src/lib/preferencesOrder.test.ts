@@ -30,9 +30,10 @@ test("signed-out preferences opens favorite teams, then a sign-in pop-up with sk
   assert.doesNotMatch(screen, /FavoritesEditor|markSignInSeen|Skip sign-in/);
 });
 
-test("home address and favorite teams close from the same gold Done pill", () => {
+test("home address closes from the header Done pill and favorites Done follows the picks", () => {
   const home = readFileSync(new URL("../app/home-address.tsx", import.meta.url), "utf8");
   const favorites = readFileSync(new URL("../app/profile-favorites.tsx", import.meta.url), "utf8");
+  const editor = readFileSync(new URL("../components/FavoritesEditor.tsx", import.meta.url), "utf8");
   const ui = readFileSync(new URL("../components/ui.tsx", import.meta.url), "utf8");
   const theme = readFileSync(new URL("../theme.ts", import.meta.url), "utf8");
   assert.match(home, /SheetDoneButton onPress=\{\(\) => router\.back\(\)\}/);
@@ -46,8 +47,14 @@ test("home address and favorite teams close from the same gold Done pill", () =>
   const clear = home.indexOf('label="Clear"');
   assert.ok(done > 0 && done < change && change < clear);
   assert.match(favorites, /title: "Favorites"/);
-  assert.match(favorites, /SheetDoneButton onPress=\{close\}/);
-  assert.doesNotMatch(favorites, /onDone|doneLabel|GoldButton|>Done</);
+  assert.doesNotMatch(favorites, /SheetDoneButton|headerRight/);
+  const editorStart = favorites.indexOf("<FavoritesEditor");
+  const favoritesDone = favorites.indexOf('GoldButton label="Done"');
+  assert.ok(editorStart > 0 && favoritesDone > editorStart);
+  assert.match(favorites, /GoldButton label="Done" onPress=\{close\}/);
+  const clubList = editor.indexOf(">CLUB<");
+  const teamPicks = editor.indexOf("Teams in this club");
+  assert.ok(clubList > 0 && teamPicks > clubList);
   assert.match(ui, /function SheetDoneButton/);
   assert.match(ui, /accessibilityLabel="Done"/);
   assert.match(ui, /backgroundColor: colors\.gold/);

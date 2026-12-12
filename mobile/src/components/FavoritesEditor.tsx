@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Keyboard, ScrollView, Text, TextInput, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 
-import { Chip, Crest, GoldButton, Hit, OutlineButton } from "@/components/ui";
+import { Chip, Crest, Hit, OutlineButton } from "@/components/ui";
 import { useAccount } from "@/store/account";
 import { CLUB_SEARCH_LIMIT, fetchClub, fetchClubChoices, fetchTeams, requestErrorText } from "@/lib/api";
 import { favoriteSlotLabel, tableLeagueLabel } from "@/lib/leagues";
@@ -39,13 +39,7 @@ function useDebounced(value: string): string {
   return settled;
 }
 
-export function FavoritesEditor({
-  onDone,
-  doneLabel = "Done",
-}: {
-  onDone?: () => void;
-  doneLabel?: string;
-}) {
+export function FavoritesEditor() {
   const syncNote = useAccount((state) => state.favoritesSyncNote);
   const clubId = useFavorites((state) => state.favoriteClubId);
   const teamIds = useFavorites((state) => state.favoriteTeamIds);
@@ -76,7 +70,6 @@ export function FavoritesEditor({
 
   return (
     <View style={{ gap: 16 }}>
-      {onDone ? <GoldButton label={doneLabel} onPress={press(onDone)} /> : null}
       {syncNote ? <Text style={{ color: colors.ink, lineHeight: 20 }}>{syncNote}</Text> : null}
 
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
@@ -85,7 +78,7 @@ export function FavoritesEditor({
           {teamIds.length} / {MAX_FAVORITE_TEAMS}
         </Text>
       </View>
-      <Text style={{ color: colors.secondary }}>Slot 1 is the default team on Schedules, Tables, and Matchup.</Text>
+      <Text style={{ color: colors.secondary }}>Select your favorite club and teams to populate your home page.</Text>
       {savedTeams.isError ? <Text style={{ color: colors.loss, fontWeight: "700" }}>{requestErrorText(savedTeams.error)}</Text> : null}
       {teamIds.length === 0 ? <Text style={{ color: colors.secondary }}>No teams yet.</Text> : null}
       {teamIds.map((id, index) => {
@@ -177,8 +170,6 @@ export function FavoritesEditor({
           </View>
         </View>
       ) : null}
-
-      <Text style={{ color: colors.secondary, lineHeight: 20 }}>Stored on this phone. No account needed.</Text>
     </View>
   );
 }
