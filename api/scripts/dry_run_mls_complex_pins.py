@@ -20,19 +20,21 @@ state, is printed as skipped and is not a saveable pin.
 
 The snapshot is scripts/snapshots/mls-unpinned-complex-soccer.json. Review it
 before saving anything. A failed lookup is retried three times, waiting 1
-second, then 2, then 4. If Geoapify is still unavailable, every complex that
-finished is written with complete set to false, and the script prints how to
-resume. Run the same command again with no extra flags. That run continues
-after the last completed complex and does not start over at the first name.
+second, then 2, then 4. If Geoapify is still unavailable, that complex is
+recorded as skipped (lookup unavailable) and is not a saveable pin. Every
+complex through that skip is written with complete set to false, and the
+script prints how to resume. Run the same command again with no extra flags.
+That run continues after the skipped complex and does not look it up again.
 Delete the partial snapshot to start over.
 
     python scripts/dry_run_mls_complex_pins.py --apply
 
 --apply reads a finished snapshot and saves each kept hit the same way an
 admin manual pin is saved: pin_rule manual, so a later lookup does not replace
-it. It does not call Geoapify again. It does not write a skipped hit. It does
-not change games, scores, or ECNL rows. A complex that gained a pin row after
-the dry-run is left alone. A partial snapshot is not applied.
+it. It does not call Geoapify again. It does not write a skipped hit, including
+a lookup that was recorded as skipped. It does not change games, scores, or
+ECNL rows. A complex that gained a pin row after the dry-run is left alone. A
+partial snapshot is not applied.
 """
 
 from __future__ import annotations
@@ -69,6 +71,7 @@ _SECRET_MARKERS = ("apikey", "api_key", "authorization", "password", "geoapify_a
 _COMPLETE_NOTE = (
     "Dry run. No pins were written. Games, scores, and ECNL rows were not changed. "
     "A skipped hit is a different state, or no state, and is not a saveable pin. "
+    "A skipped lookup was unavailable after retries and is not a saveable pin. "
     "--apply saves a kept hit as a manual pin and does not call Geoapify again."
 )
 
@@ -123,19 +126,30 @@ def _record(complex_row: GapComplex, hit: SoccerComplexHit | None) -> dict:
     }
 
 
+def _unavailable_record(complex_row: GapComplex) -> dict:
+    """A lookup that stayed down. Skipped, with no pin, so resume moves past it."""
+
+    row = _record(complex_row, None)
+    row["skipped"] = True
+    row["skip_reason"] = "lookup unavailable"
+    return row
+
+
 def _skipped_line(row: dict) -> str:
-    return "\t".join(
-        (
-            "skipped",
-            _blank(row["name"]),
-            _blank(row["city"]),
-            _blank(row["state"]),
-            str(row["game_count"]),
-            _blank(row["top_hit_name"]),
-            _blank(row["formatted_address"]),
-            _blank(row["hit_state"]),
-        )
-    )
+    fields = [
+        "skipped",
+        _blank(row["name"]),
+        _blank(row["city"]),
+        _blank(row["state"]),
+        str(row["game_count"]),
+        _blank(row["top_hit_name"]),
+        _blank(row["formatted_address"]),
+        _blank(row["hit_state"]),
+    ]
+    reason = _blank(str(row.get("skip_reason") or ""))
+    if reason:
+        fields.append(reason)
+    return "\t".join(fields)
 
 
 def _line(row: dict) -> str:
@@ -295,10 +309,13 @@ def _lookup_with_backoff(complex_row: GapComplex) -> SoccerComplexHit | None:
 
 
 def _print_stopped(rows: list[dict], snapshot_path: Path, failed: GapComplex) -> None:
+    count = len(rows)
+    noun = "complex" if count == 1 else "complexes"
     print(
         "Geoapify lookup unavailable for "
         f"{_blank(failed.name)}, {_blank(failed.city)}, {_blank(failed.state)}. "
-        f"Wrote a partial snapshot of {len(rows)} completed complexes. No pins were written.",
+        "Recorded as skipped. "
+        f"Wrote a partial snapshot of {count} {noun}. No pins were written.",
         flush=True,
     )
     print(f"Wrote {snapshot_path.resolve()}", flush=True)
@@ -327,6 +344,9 @@ def dry_run(session: Session, *, sleep: float, snapshot_path: Path) -> int:
         try:
             hit = _lookup_with_backoff(complex_row)
         except PlacesUnavailable:
+            row = _unavailable_record(complex_row)
+            rows.append(row)
+            print(_skipped_line(row), flush=True)
             write_snapshot(snapshot_path, rows, complete=False)
             _print_stopped(rows, snapshot_path, complex_row)
             return 1
