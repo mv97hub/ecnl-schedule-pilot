@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { test } from "node:test";
-import type { FieldGaps, GapGame, GapPages } from "./adminFieldGaps.ts";
+import type { BlankCityLocation, FieldGaps, GapGame, GapPages } from "./adminFieldGaps.ts";
 
 await register(new URL("./aliasHook.mjs", import.meta.url).href, import.meta.url);
 
@@ -28,11 +28,16 @@ function game(id: number): GapGame {
   };
 }
 
+function location(index: number, state = ""): BlankCityLocation {
+  return { name: `Place ${String(index).padStart(3, "0")}`, game_count: 2, state };
+}
+
 function payload(count: number, total: number): unknown {
+  const places = Array.from({ length: count }, (_, index) => location(index + 1, index === 0 ? "FL" : ""));
   const rows = Array.from({ length: count }, (_, index) => game(index + 1));
   return {
     page_size: PAGE_SIZE,
-    blank_city_games: { total, page: 1, rows },
+    blank_city_locations: { total, page: 1, rows: places },
     unpinned_complexes: {
       total: 1,
       page: 1,
@@ -53,23 +58,31 @@ function payload(count: number, total: number): unknown {
 test("one page is 50 rows and the heading keeps the full count", () => {
   const gaps = readFieldGaps(payload(80, 10_600));
   assert.ok(gaps);
-  assert.equal(gaps.blank_city_games.rows.length, PAGE_SIZE);
-  assert.equal(gaps.blank_city_games.total, 10_600);
+  assert.equal(gaps.blank_city_locations.rows.length, PAGE_SIZE);
+  assert.equal(gaps.blank_city_locations.total, 10_600);
   assert.equal(gaps.tbd_games.rows.length, PAGE_SIZE);
-  assert.equal(gaps.blank_city_games.rows[0]?.name, "Game 001");
-  assert.equal(gaps.blank_city_games.rows.at(-1)?.name, "Game 050");
+  assert.equal(gaps.blank_city_locations.rows[0]?.name, "Place 001");
+  assert.equal(gaps.blank_city_locations.rows[0]?.game_count, 2);
+  assert.equal(gaps.blank_city_locations.rows[0]?.state, "FL");
+  assert.equal(gaps.blank_city_locations.rows.at(-1)?.name, "Place 050");
 
   const html = fieldGapsPage(gaps, false, null, { blank: 1, complex: 1, tbd: 1 });
-  assert.equal(html.includes("Game 001"), true);
-  assert.equal(html.includes("Game 050"), true);
-  assert.equal(html.includes("Game 051"), false);
-  assert.equal(html.includes("Game 080"), false);
-  assert.match(html, /MLS games with a blank city \(10,600\)/);
+  assert.equal(html.includes("Place 001"), true);
+  assert.equal(html.includes("Place 050"), true);
+  assert.equal(html.includes("Place 051"), false);
+  assert.equal(html.includes("Place 080"), false);
+  assert.equal(html.includes("MLS games with a blank city"), false);
+  assert.match(html, /MLS locations with a blank city \(10,600\)/);
+  assert.match(html, /name="action" value="city"/);
+  assert.match(html, /name="location" value="Place 001"/);
+  assert.match(html, /aria-label="City for Place 001"/);
+  assert.match(html, /aria-label="State for Place 001" value="FL"/);
   assert.match(html, /TBD games \(10,600\)/);
   assert.match(html, /Showing 1–50 of 10,600/);
   assert.match(html, /Save manual pin/);
   assert.match(html, /name="venue_key" value="probe gap park\|tampa\|FL"/);
   assert.match(html, /name="point"/);
+  assert.match(html, /A later lookup will not replace it/);
 });
 
 test("the next page keeps the other lists on their current page", () => {
@@ -86,12 +99,24 @@ test("a full bare list is not rendered", () => {
   assert.equal(
     readFieldGaps({
       page_size: PAGE_SIZE,
-      blank_city_games: rows,
+      blank_city_locations: rows,
       unpinned_complexes: [],
       tbd_games: rows,
     }),
     null,
   );
+  const gamesAsLocations = readFieldGaps({
+    page_size: PAGE_SIZE,
+    blank_city_locations: { total: 3, page: 1, rows },
+    unpinned_complexes: { total: 0, page: 1, rows: [] },
+    tbd_games: { total: 0, page: 1, rows: [] },
+  });
+  assert.ok(gamesAsLocations);
+  assert.equal(gamesAsLocations.blank_city_locations.rows.length, 0);
+  assert.equal(gamesAsLocations.blank_city_locations.total, 3);
+  const html = fieldGapsPage(gamesAsLocations, false, null, { blank: 1, complex: 1, tbd: 1 });
+  assert.equal(html.includes("Game 001"), false);
+  assert.match(html, /MLS locations with a blank city \(3\)/);
   assert.equal(parseFieldGapsBody(new Uint8Array(MAX_GAPS_BYTES + 1)), null);
 });
 
