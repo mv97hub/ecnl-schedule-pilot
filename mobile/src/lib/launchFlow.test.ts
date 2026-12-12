@@ -46,13 +46,22 @@ test("favorites chooser puts Done after the club list and team picks", () => {
   assert.doesNotMatch(profile, /Team calendar/);
 });
 
-test("choosing a club clears the search and the team list says how to save", () => {
+test("choosing a club clears the search and the steps sit above the club and its teams", () => {
   const editor = readFileSync(new URL("../components/FavoritesEditor.tsx", import.meta.url), "utf8");
+  const onboarding = readFileSync(new URL("../app/onboarding.tsx", import.meta.url), "utf8");
+  const favorites = readFileSync(new URL("../app/profile-favorites.tsx", import.meta.url), "utf8");
   assert.match(editor, /setClub\(String\(item\.id\)\);\s*setClubDraft\(""\)/);
   assert.match(editor, /const clubResultsOpen = !clubId \|\| clubDraft\.trim\(\)\.length > 0/);
   assert.match(editor, /label="Clear club"/);
+  assert.match(editor, /\{teamIds\.length\} \/ \{MAX_FAVORITE_TEAMS\}/);
+  const step1 = editor.indexOf("1. Choose your club.");
+  const club = editor.indexOf(">CLUB<");
   const heading = editor.indexOf("Teams in this club");
-  const instruction = editor.indexOf("Choose your teams to save as favorites.");
+  const step2 = editor.indexOf("2. Select your favorite teams.");
   const save = editor.indexOf("selected ? removeTeam(squad.id) : addTeam(squad.id)");
-  assert.ok(heading > 0 && heading < instruction && instruction < save);
+  assert.ok(step1 > 0 && step1 < club && club < heading && heading < step2 && step2 < save);
+  assert.doesNotMatch(editor, /Select your favorite club and teams to populate your home page/);
+  assert.doesNotMatch(editor, /Choose your teams to save as favorites/);
+  assert.match(onboarding, /keyboardShouldPersistTaps="always"/);
+  assert.match(favorites, /keyboardShouldPersistTaps="always"/);
 });

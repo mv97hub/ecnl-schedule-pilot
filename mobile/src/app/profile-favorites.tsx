@@ -21,7 +21,7 @@ export default function ProfileFavorites() {
   return (
     <>
       <Stack.Screen options={{ title: "Favorites", headerBackVisible: false }} />
-      <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1, backgroundColor: colors.bone }} contentContainerStyle={{ padding: 20, paddingBottom: 40, gap: 16 }}>
+      <ScrollView keyboardShouldPersistTaps="always" style={{ flex: 1, backgroundColor: colors.bone }} contentContainerStyle={{ padding: 20, paddingBottom: 40, gap: 16 }}>
         <FavoritesEditor />
         <View style={{ flexDirection: "row", gap: 8 }}>
           <View style={{ flex: 1 }}>

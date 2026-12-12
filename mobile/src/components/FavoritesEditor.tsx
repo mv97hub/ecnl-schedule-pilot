@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Keyboard, ScrollView, Text, TextInput, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 
@@ -24,14 +24,6 @@ function teamCountLabel(count: number): string {
   return `${count} ${count === 1 ? "team" : "teams"}`;
 }
 
-/** Select and close the keyboard in the same press. Typed text alone never selects. */
-function press(action: () => void): () => void {
-  return () => {
-    Keyboard.dismiss();
-    action();
-  };
-}
-
 export function FavoritesEditor() {
   const syncNote = useAccount((state) => state.favoritesSyncNote);
   const clubId = useFavorites((state) => state.favoriteClubId);
@@ -41,6 +33,9 @@ export function FavoritesEditor() {
   const removeTeam = useFavorites((state) => state.removeTeam);
   const moveTeam = useFavorites((state) => state.moveTeam);
   const [clubDraft, setClubDraft] = useState("");
+  const clubPressHeld = useRef(false);
+  const clubListDragged = useRef(false);
+  const clubTouch = useRef({ x: 0, y: 0 });
   const clubQueryText = clubDraft.trim();
   const clubCatalog = useClubCatalog();
   const teamCatalog = useTeamCatalog();
@@ -57,6 +52,11 @@ export function FavoritesEditor() {
   const full = teamIds.length >= MAX_FAVORITE_TEAMS;
   const clubResultsOpen = !clubId || clubDraft.trim().length > 0;
 
+  function changeClubDraft(value: string) {
+    if (clubPressHeld.current) return;
+    setClubDraft(value);
+  }
+
   return (
     <View style={{ gap: 16 }}>
       {syncNote ? <Text style={{ color: colors.ink, lineHeight: 20 }}>{syncNote}</Text> : null}
@@ -67,7 +67,6 @@ export function FavoritesEditor() {
           {teamIds.length} / {MAX_FAVORITE_TEAMS}
         </Text>
       </View>
-      <Text style={{ color: colors.secondary }}>Select your favorite club and teams to populate your home page.</Text>
       {teamCatalog.isError ? <Text style={{ color: colors.loss, fontWeight: "700" }}>{requestErrorText(teamCatalog.error)}</Text> : null}
       {teamIds.length === 0 ? <Text style={{ color: colors.secondary }}>No teams yet.</Text> : null}
       {teamIds.map((id, index) => {
@@ -92,6 +91,7 @@ export function FavoritesEditor() {
       })}
       {full ? <Text style={{ color: colors.ink, fontWeight: "700" }}>4 of 4</Text> : null}
 
+      <Text style={{ color: colors.secondary }}>1. Choose your club.</Text>
       <View style={{ backgroundColor: colors.navy, borderRadius: 16, padding: 16, gap: 10 }}>
         <Text style={{ color: colors.gold, fontWeight: "800", letterSpacing: 0.4 }}>CLUB</Text>
         {club.data ? (
@@ -110,11 +110,12 @@ export function FavoritesEditor() {
         </View>
         <TextInput
           value={clubDraft}
-          onChangeText={setClubDraft}
+          onChangeText={changeClubDraft}
           placeholder="Search clubs"
           placeholderTextColor={colors.secondary}
-          autoCapitalize="words"
+          autoCapitalize="none"
           autoCorrect={false}
+          spellCheck={false}
           style={inputStyle}
         />
         {clubResultsOpen ? (
@@ -123,26 +124,59 @@ export function FavoritesEditor() {
           ) : clubQueryText.length > 0 && clubCatalog.isSuccess && clubRows.length === 0 ? (
             <Text style={{ color: colors.white, fontWeight: "700" }}>No clubs found</Text>
           ) : (
-            <ScrollView style={{ maxHeight: 8 * 44 + 7 * 10 }} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
+            <ScrollView
+              style={{ maxHeight: 8 * 44 + 7 * 10 }}
+              keyboardShouldPersistTaps="always"
+              keyboardDismissMode="none"
+              nestedScrollEnabled
+            >
               <View style={{ gap: 10 }}>
-                {clubRows.slice(0, CLUB_SEARCH_LIMIT).map((item) => (
-                  <Hit
-                    key={String(item.id)}
-                    label={`Choose ${item.name}`}
-                    onPress={press(() => {
-                      setClub(String(item.id));
-                      setClubDraft("");
-                    })}
-                    style={{ flexDirection: "row", alignItems: "center", gap: 10 }}
-                  >
-                    <Crest uri={item.logo_url} name={item.name} size={32} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ color: colors.white, fontWeight: "700" }}>{item.name}</Text>
-                      {clubQueryText.length > 0 ? <Text style={{ color: colors.gold }}>{item.league}</Text> : null}
-                    </View>
-                    <Text style={{ color: colors.gold }}>{teamCountLabel(item.team_count)}</Text>
-                  </Hit>
-                ))}
+                {clubRows.slice(0, CLUB_SEARCH_LIMIT).map((item) => {
+                  function chooseThisClub() {
+                    Keyboard.dismiss();
+                    setClub(String(item.id));
+                    setClubDraft("");
+                  }
+                  return (
+                    <Hit
+                      key={String(item.id)}
+                      label={`Choose ${item.name}`}
+                      pressRetentionOffset={48}
+                      onTouchStart={(event) => {
+                        clubPressHeld.current = true;
+                        clubListDragged.current = false;
+                        clubTouch.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY };
+                      }}
+                      onTouchMove={(event) => {
+                        const dx = Math.abs(event.nativeEvent.pageX - clubTouch.current.x);
+                        const dy = Math.abs(event.nativeEvent.pageY - clubTouch.current.y);
+                        if (dx > 8 || dy > 8) clubListDragged.current = true;
+                      }}
+                      onPressIn={() => {
+                        clubPressHeld.current = true;
+                      }}
+                      onPressOut={() => {
+                        clubPressHeld.current = false;
+                        const dragged = clubListDragged.current;
+                        // A nested scroller or a search refresh can cancel finger-up.
+                        // If the finger never dragged, still choose this club.
+                        requestAnimationFrame(() => {
+                          if (dragged || clubListDragged.current) return;
+                          chooseThisClub();
+                        });
+                      }}
+                      onPress={chooseThisClub}
+                      style={{ flexDirection: "row", alignItems: "center", gap: 10 }}
+                    >
+                      <Crest uri={item.logo_url} name={item.name} size={32} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ color: colors.white, fontWeight: "700" }}>{item.name}</Text>
+                        {clubQueryText.length > 0 ? <Text style={{ color: colors.gold }}>{item.league}</Text> : null}
+                      </View>
+                      <Text style={{ color: colors.gold }}>{teamCountLabel(item.team_count)}</Text>
+                    </Hit>
+                  );
+                })}
               </View>
             </ScrollView>
           )
@@ -152,7 +186,7 @@ export function FavoritesEditor() {
       {club.data ? (
         <View style={{ gap: 8 }}>
           <Text style={{ color: colors.ink, fontWeight: "800" }}>Teams in this club</Text>
-          <Text style={{ color: colors.secondary }}>Choose your teams to save as favorites.</Text>
+          <Text style={{ color: colors.secondary }}>2. Select your favorite teams.</Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             {club.data.squads.map((squad) => {
               const selected = teamIds.includes(squad.id);
