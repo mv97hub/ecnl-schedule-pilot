@@ -1,4 +1,8 @@
-"""The field-gaps admin list reads the database and does not write it."""
+"""Field-gap lists, and the blank-city location save.
+
+A read does not write. Saving city and state updates those two columns on the
+MLS games in that location group.
+"""
 
 from __future__ import annotations
 
@@ -16,7 +20,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.database import engine
-from app.field_gaps import PAGE_SIZE, collect_page
+from app.field_gaps import PAGE_SIZE, collect_page, location_name
 from app.locations import make_venue_key
 from app.main import app
 from app.models import Base, ScheduleGame, ScheduleTeam, VenueFieldPoint
@@ -24,7 +28,7 @@ from sqlmodel import SQLModel
 
 SECRET = "probe-gap-secret"
 _PAGE_PARAMS = {
-    "blank_city_games": "blank_page",
+    "blank_city_locations": "blank_page",
     "unpinned_complexes": "complex_page",
     "tbd_games": "tbd_page",
 }
@@ -380,8 +384,6 @@ class FieldGapTests(unittest.TestCase):
             mls_home_id = int(mls_home.id)
             mls_away_id = int(mls_away.id)
             blank_id = int(blank.id)
-            spaces_id = int(spaces.id)
-            nbsp_id = int(nbsp.id)
             mls_tbd_id = int(mls_tbd.id)
             numbered_id = int(numbered.id)
             annex_id = int(annex.id)
@@ -394,7 +396,12 @@ class FieldGapTests(unittest.TestCase):
             self.assertEqual(client.get("/admin/field-gaps").status_code, 401)
             stranger = _sign_in(client, "probe-gap-stranger", "someone@example.com")
             self.assertEqual(client.get("/admin/field-gaps", headers={"Authorization": f"Bearer {stranger}"}).status_code, 403)
-            self.assertEqual(client.post("/admin/field-gaps").status_code, 405)
+            denied = {"location": "Probe Gap Blank", "city": "Tampa", "state": "FL"}
+            self.assertEqual(client.post("/admin/field-gaps", json=denied).status_code, 401)
+            self.assertEqual(
+                client.post("/admin/field-gaps", headers={"Authorization": f"Bearer {stranger}"}, json=denied).status_code,
+                403,
+            )
 
             token = _sign_in(client, "probe-gap-admin", "myuranv97@gmail.com")
             headers = {"Authorization": f"Bearer {token}"}
@@ -403,18 +410,13 @@ class FieldGapTests(unittest.TestCase):
                 patch("app.places.geocode_city_point", side_effect=AssertionError("city")),
                 patch("app.maps_check.read_maps_result", side_effect=AssertionError("maps")),
             ):
-                blank_rows = self._ordered_games(
-                    client,
-                    headers,
-                    "blank_city_games",
-                    [blank_id, nbsp_id, spaces_id],
-                    {ecnl_blank_id, mls_tbd_id, numbered_id},
+                blank_rows = self._probe_rows(client, headers, "blank_city_locations")
+                self.assertEqual(
+                    [(row["name"], row["game_count"], row["state"]) for row in blank_rows],
+                    [("Probe Gap Blank", 1, ""), ("Probe Gap Nbsp", 1, ""), ("Probe Gap Spaces", 1, "")],
                 )
-                blank_row = next(row for row in blank_rows if row["id"] == blank_id)
-                self.assertEqual(blank_row["name"], "Probe Gap Blank")
-                self.assertEqual(blank_row["city"], "")
-                self.assertEqual(blank_row["state"], "")
-                self.assertTrue(blank_row["kickoff"].startswith("2026-09-01T18:00:00"))
+                self.assertNotIn("Probe Gap ECNL", [row["name"] for row in blank_rows])
+                self.assertEqual(set(blank_rows[0]), {"name", "game_count", "state"})
 
                 complexes = {row["name"]: row for row in self._probe_rows(client, headers, "unpinned_complexes")}
                 self.assertEqual(set(complexes), {"Probe Gap Park", "Probe Gap Stadium TBD Annex"})
@@ -453,15 +455,12 @@ class FieldGapTests(unittest.TestCase):
                 patch("app.places.geocode_city_point", side_effect=AssertionError("city")),
                 patch("app.maps_check.read_maps_result", side_effect=AssertionError("maps")),
             ):
-                second_blank = self._ordered_games(
-                    client,
-                    headers,
-                    "blank_city_games",
-                    [blank_id, added_id, nbsp_id, spaces_id],
-                    {ecnl_blank_id},
-                )
-            self.assertNotIn(added_id, [row["id"] for row in blank_rows])
-            self.assertEqual([row["id"] for row in second_blank], [blank_id, added_id, nbsp_id, spaces_id])
+                second_blank = self._probe_rows(client, headers, "blank_city_locations")
+            self.assertNotIn("Probe Gap Later", [row["name"] for row in blank_rows])
+            self.assertEqual(
+                [row["name"] for row in second_blank],
+                ["Probe Gap Blank", "Probe Gap Later", "Probe Gap Nbsp", "Probe Gap Spaces"],
+            )
 
         with Session(engine) as session:
             after_rows = {tuple(row) for row in self._rows(session) if row.id != added_id}
@@ -559,6 +558,14 @@ class FieldGapTests(unittest.TestCase):
                     state="FL",
                     kickoff=moment,
                 )
+            self._game(
+                session,
+                home,
+                away,
+                "Probe Gap Bound Blank 00 - Field 2",
+                source="mls-assist",
+                kickoff=kick,
+            )
             session.commit()
 
         with TestClient(app) as client:
@@ -571,7 +578,12 @@ class FieldGapTests(unittest.TestCase):
             ):
                 body = self._gaps(client, headers)
                 second = self._gaps(client, headers, blank_page=2, complex_page=2, tbd_page=2)
-        for key in ("blank_city_games", "unpinned_complexes", "tbd_games"):
+                blank_rows = self._probe_rows(client, headers, "blank_city_locations")
+        self.assertEqual(set(body["blank_city_locations"]["rows"][0]), {"name", "game_count", "state"})
+        merged = next(row for row in blank_rows if row["name"] == "Probe Gap Bound Blank 00")
+        self.assertEqual(merged["game_count"], 2)
+        self.assertNotIn("Probe Gap Bound Blank 00 - Field 2", [row["name"] for row in blank_rows])
+        for key in ("blank_city_locations", "unpinned_complexes", "tbd_games"):
             block = body[key]
             self.assertGreaterEqual(block["total"], added)
             self.assertEqual(block["page"], 1)
@@ -580,9 +592,240 @@ class FieldGapTests(unittest.TestCase):
             self.assertEqual(second[key]["page"], 2)
             self.assertGreater(len(second[key]["rows"]), 0)
             self.assertLessEqual(len(second[key]["rows"]), PAGE_SIZE)
-            first_ids = [row.get("id", row.get("venue_key")) for row in block["rows"]]
-            second_ids = [row.get("id", row.get("venue_key")) for row in second[key]["rows"]]
+            first_ids = [row.get("id", row.get("venue_key", row.get("name"))) for row in block["rows"]]
+            second_ids = [row.get("id", row.get("venue_key", row.get("name"))) for row in second[key]["rows"]]
             self.assertTrue(set(first_ids).isdisjoint(second_ids))
+
+
+    def test_save_writes_city_and_state_on_the_location_group(self) -> None:
+        kick = datetime(2026, 9, 6, 18, tzinfo=UTC)
+        with Session(engine) as session:
+            home, away, ecnl_home, ecnl_away = self._teams(session)
+            field_two = self._game(
+                session,
+                home,
+                away,
+                "Probe Gap Complex - Field 2",
+                source="mls-assist",
+                state="ga",
+                kickoff=kick,
+            )
+            field_two.home_score = 2
+            field_two.away_score = 1
+            field_two.home_penalty_score = 5
+            field_two.away_penalty_score = 4
+            field_two.venue_lat = 1.25
+            field_two.field_surface = "Turf"
+            field_one = self._game(
+                session,
+                home,
+                away,
+                "Probe Gap Complex - Field 1",
+                source="mls-assist",
+                city="\xa0",
+                state="GA",
+                kickoff=kick,
+            )
+            bare = self._game(
+                session,
+                home,
+                away,
+                "Probe Gap Complex",
+                source="mls-assist",
+                state="GA",
+                kickoff=kick,
+                field_name="4",
+            )
+            lower = self._game(
+                session,
+                home,
+                away,
+                "probe gap complex - Field 3",
+                source="mls-assist",
+                city="   ",
+                state="ga",
+                kickoff=kick,
+            )
+            filled = self._game(
+                session,
+                home,
+                away,
+                "Probe Gap Complex",
+                source="mls-assist",
+                city="Tampa",
+                state="FL",
+                kickoff=kick,
+                field_name="Keep",
+            )
+            ecnl = self._game(
+                session,
+                ecnl_home,
+                ecnl_away,
+                "Probe Gap Complex - Field 2",
+                source="athleteone",
+                kickoff=kick,
+            )
+            station = self._game(session, home, away, "Probe Gap Station - 12", source="mls-assist", kickoff=kick)
+            station_bare = self._game(session, home, away, "Probe Gap Station", source="mls-assist", kickoff=kick)
+            academy = self._game(session, home, away, "Probe Gap Academy Field - 11", source="mls-assist", kickoff=kick)
+            academy_stored = self._game(
+                session,
+                home,
+                away,
+                "Probe Gap Academy Field",
+                source="mls-assist",
+                kickoff=kick,
+                field_name="11",
+            )
+            ground = self._game(session, home, away, "Probe Gap Training Ground - 5", source="mls-assist", kickoff=kick)
+            ground_bare = self._game(session, home, away, "Probe Gap Training Ground", source="mls-assist", kickoff=kick)
+            opened = self._game(session, home, away, "Probe Gap Open - Field 1", source="mls-assist", kickoff=kick)
+            self._pin(session, "Probe Gap Complex", "Tampa", "FL", "miss")
+            miss = session.get(VenueFieldPoint, make_venue_key("Probe Gap Complex", "Tampa", "FL"))
+            assert miss is not None
+            miss.pin_rule = "miss"
+            session.commit()
+            ids = {
+                "field_two": int(field_two.id),
+                "field_one": int(field_one.id),
+                "bare": int(bare.id),
+                "lower": int(lower.id),
+                "filled": int(filled.id),
+                "ecnl": int(ecnl.id),
+                "station": int(station.id),
+                "station_bare": int(station_bare.id),
+                "academy": int(academy.id),
+                "academy_stored": int(academy_stored.id),
+                "ground": int(ground.id),
+                "ground_bare": int(ground_bare.id),
+                "opened": int(opened.id),
+            }
+            pin_key = make_venue_key("Probe Gap Complex", "Tampa", "FL")
+
+        def stored(session: Session, game_id: int) -> tuple:
+            game = session.get(ScheduleGame, game_id)
+            assert game is not None
+            return (
+                game.venue_name,
+                game.field_name,
+                game.city,
+                game.state,
+                game.home_score,
+                game.away_score,
+                game.home_penalty_score,
+                game.away_penalty_score,
+                game.venue_lat,
+                game.field_surface,
+                game.source,
+            )
+
+        with TestClient(app) as client:
+            token = _sign_in(client, "probe-gap-save", "myuranv97@gmail.com")
+            headers = {"Authorization": f"Bearer {token}"}
+            with (
+                patch("app.places.geocode_complex", side_effect=AssertionError("geocode")),
+                patch("app.places.geocode_city_point", side_effect=AssertionError("city")),
+                patch("app.maps_check.read_maps_result", side_effect=AssertionError("maps")),
+            ):
+                listed = {row["name"]: row for row in self._probe_rows(client, headers, "blank_city_locations")}
+                self.assertEqual(listed["Probe Gap Complex"]["game_count"], 4)
+                self.assertEqual(listed["Probe Gap Complex"]["state"], "GA")
+                self.assertNotIn("probe gap complex", listed)
+                self.assertEqual(listed["Probe Gap Academy Field"]["game_count"], 2)
+                self.assertEqual(listed["Probe Gap Station - 12"]["game_count"], 1)
+                self.assertEqual(listed["Probe Gap Station"]["game_count"], 1)
+                self.assertEqual(listed["Probe Gap Training Ground - 5"]["game_count"], 1)
+                self.assertEqual(listed["Probe Gap Training Ground"]["game_count"], 1)
+                self.assertNotIn("id", listed["Probe Gap Complex"])
+
+                empty = client.post(
+                    "/admin/field-gaps",
+                    headers=headers,
+                    json={"location": "Probe Gap Complex", "city": "  ", "state": ""},
+                )
+                self.assertEqual(empty.status_code, 200, empty.text)
+                self.assertEqual(empty.json()["updated"], 0)
+
+                rejected = client.post(
+                    "/admin/field-gaps",
+                    headers=headers,
+                    json={"location": "Probe Gap Complex", "city": "tampa", "state": "Florida"},
+                )
+                self.assertEqual(rejected.status_code, 400, rejected.text)
+                too_long = client.post(
+                    "/admin/field-gaps",
+                    headers=headers,
+                    json={"location": "Probe Gap Complex", "city": "T" * 81, "state": "FL"},
+                )
+                self.assertEqual(too_long.status_code, 400, too_long.text)
+
+                saved = client.post(
+                    "/admin/field-gaps",
+                    headers=headers,
+                    json={"location": "Probe Gap Complex - Field 2", "city": "  tampa  ", "state": "fl"},
+                )
+                self.assertEqual(saved.status_code, 200, saved.text)
+                self.assertEqual(saved.json()["updated"], 4)
+
+                state_only = client.post(
+                    "/admin/field-gaps",
+                    headers=headers,
+                    json={"location": "Probe Gap Station - 12", "city": "", "state": "nc"},
+                )
+                self.assertEqual(state_only.status_code, 200, state_only.text)
+                self.assertEqual(state_only.json()["updated"], 1)
+
+                opened_save = client.post(
+                    "/admin/field-gaps",
+                    headers=headers,
+                    json={"location": "Probe Gap Open", "city": "Orlando", "state": "FL"},
+                )
+                self.assertEqual(opened_save.status_code, 200, opened_save.text)
+                self.assertEqual(opened_save.json()["updated"], 1)
+
+                again = self._probe_rows(client, headers, "blank_city_locations")
+                again_names = {row["name"]: row for row in again}
+                self.assertNotIn("Probe Gap Complex", again_names)
+                self.assertNotIn("Probe Gap Open", again_names)
+                self.assertEqual(again_names["Probe Gap Station - 12"]["state"], "NC")
+                self.assertEqual(again_names["Probe Gap Station"]["state"], "")
+                complexes = {row["name"]: row for row in self._probe_rows(client, headers, "unpinned_complexes")}
+                self.assertNotIn("Probe Gap Complex", complexes)
+                self.assertEqual(complexes["Probe Gap Open"]["city"], "Orlando")
+                self.assertEqual(complexes["Probe Gap Open"]["state"], "FL")
+                self.assertEqual(complexes["Probe Gap Open"]["game_count"], 1)
+
+        with Session(engine) as session:
+            field_two_row = stored(session, ids["field_two"])
+            self.assertEqual(
+                field_two_row,
+                ("Probe Gap Complex - Field 2", None, "tampa", "FL", 2, 1, 5, 4, 1.25, "Turf", "mls-assist"),
+            )
+            self.assertEqual(stored(session, ids["field_one"])[:4], ("Probe Gap Complex - Field 1", None, "tampa", "FL"))
+            self.assertEqual(stored(session, ids["bare"])[:4], ("Probe Gap Complex", "4", "tampa", "FL"))
+            self.assertEqual(stored(session, ids["lower"])[:4], ("probe gap complex - Field 3", None, "tampa", "FL"))
+            self.assertEqual(stored(session, ids["filled"])[:4], ("Probe Gap Complex", "Keep", "Tampa", "FL"))
+            self.assertEqual(stored(session, ids["ecnl"])[2:4], ("", ""))
+            self.assertEqual(stored(session, ids["ecnl"])[-1], "athleteone")
+            self.assertEqual(stored(session, ids["station"])[2:4], ("", "NC"))
+            self.assertEqual(stored(session, ids["station"])[0], "Probe Gap Station - 12")
+            self.assertEqual(stored(session, ids["station_bare"])[2:4], ("", ""))
+            self.assertEqual(stored(session, ids["ground"])[0], "Probe Gap Training Ground - 5")
+            self.assertEqual(stored(session, ids["ground"])[2], "")
+            self.assertEqual(stored(session, ids["ground_bare"])[0], "Probe Gap Training Ground")
+            self.assertEqual(stored(session, ids["academy"])[0], "Probe Gap Academy Field - 11")
+            self.assertEqual(stored(session, ids["academy_stored"])[:2], ("Probe Gap Academy Field", "11"))
+            opened_row = stored(session, ids["opened"])
+            self.assertEqual(opened_row[0], "Probe Gap Open - Field 1")
+            self.assertEqual(opened_row[1], None)
+            self.assertEqual(opened_row[2:4], ("Orlando", "FL"))
+            pin = session.get(VenueFieldPoint, pin_key)
+            assert pin is not None
+            self.assertEqual(pin.status, "miss")
+            self.assertEqual(pin.pin_rule, "miss")
+            self.assertIsNone(pin.latitude)
+            self.assertIsNone(pin.longitude)
+            self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Probe Gap Open", "Orlando", "FL")))
 
 
 class FieldGapPageTests(unittest.TestCase):
@@ -600,6 +843,17 @@ class FieldGapPageTests(unittest.TestCase):
         self.assertEqual(len(first), PAGE_SIZE)
         self.assertEqual(second, list(range(PAGE_SIZE, PAGE_SIZE + 10)))
         self.assertTrue(set(first).isdisjoint(second))
+
+    def test_location_name_uses_the_ingest_peel(self) -> None:
+        self.assertEqual(location_name("Matt Park - Field 2", None), "Matt Park")
+        self.assertEqual(location_name("Matt Park", "2"), "Matt Park")
+        self.assertEqual(location_name("Matt Park - Field 2", "2"), "Matt Park")
+        self.assertEqual(location_name("IMG Academy Field - 11", None), "IMG Academy Field")
+        self.assertEqual(location_name("IMG Academy Field", "11"), "IMG Academy Field")
+        self.assertEqual(location_name("Station - 12", None), "Station - 12")
+        self.assertEqual(location_name("Atlanta United Training Ground - 5", None), "Atlanta United Training Ground - 5")
+        self.assertEqual(location_name("Crocker Amazon Soccer Field 3", ""), "Crocker Amazon Soccer")
+        self.assertEqual(location_name("  Probe Gap Park - Field 1  ", None), "Probe Gap Park")
 
     def test_a_page_past_the_end_is_empty(self) -> None:
         page, total = collect_page(range(10), 4, PAGE_SIZE)

@@ -18,10 +18,19 @@ function emptyPage<T>(): GapPage<T> {
 }
 
 const EMPTY: FieldGaps = {
-  blank_city_games: emptyPage(),
+  blank_city_locations: emptyPage(),
   unpinned_complexes: emptyPage(),
   tbd_games: emptyPage(),
 };
+
+function savedCount(value: string | null): number | null {
+  if (!value || !/^[1-9]\d{0,6}$/.test(value)) return null;
+  return Number(value);
+}
+
+function collapsed(value: FormDataEntryValue | null): string {
+  return textValue(value).replace(/\s+/g, " ");
+}
 
 function textValue(value: FormDataEntryValue | null): string {
   return typeof value === "string" ? value.trim() : "";
@@ -64,6 +73,7 @@ async function readGaps(upstream: Response): Promise<FieldGaps | null> {
 
 export async function GET(request: NextRequest): Promise<Response> {
   const notice = request.nextUrl.searchParams.get("notice");
+  const updated = savedCount(request.nextUrl.searchParams.get("updated"));
   const pages = pagesFrom(
     request.nextUrl.searchParams.get("blank_page"),
     request.nextUrl.searchParams.get("complex_page"),
@@ -84,7 +94,7 @@ export async function GET(request: NextRequest): Promise<Response> {
       cache: "no-store",
     });
   } catch {
-    return htmlResponse(fieldGapsPage(EMPTY, true, notice, pages));
+    return htmlResponse(fieldGapsPage(EMPTY, true, notice, pages, updated));
   }
   if (upstream.status === 401) {
     await cancelBody(upstream);
@@ -96,11 +106,53 @@ export async function GET(request: NextRequest): Promise<Response> {
   }
   if (!upstream.ok) {
     await cancelBody(upstream);
-    return htmlResponse(fieldGapsPage(EMPTY, true, notice, pages));
+    return htmlResponse(fieldGapsPage(EMPTY, true, notice, pages, updated));
   }
   const gaps = await readGaps(upstream);
-  if (!gaps) return htmlResponse(fieldGapsPage(EMPTY, true, notice, pages));
-  return htmlResponse(fieldGapsPage(gaps, false, notice, pages));
+  if (!gaps) return htmlResponse(fieldGapsPage(EMPTY, true, notice, pages, updated));
+  return htmlResponse(fieldGapsPage(gaps, false, notice, pages, updated));
+}
+
+async function saveCity(request: NextRequest, form: FormData, pages: GapPages, token: string): Promise<Response> {
+  const here = fieldGapsHref(pages, null, "blank-city");
+  const city = collapsed(form.get("city"));
+  const state = collapsed(form.get("state"));
+  if (!city && !state) return redirectTo(fieldGapsHref(pages, "empty", "blank-city"), [], request);
+  if (city.length > 80) return redirectTo(fieldGapsHref(pages, "citylen", "blank-city"), [], request);
+  if (state && !/^[A-Za-z]{2}$/.test(state)) return redirectTo(fieldGapsHref(pages, "state", "blank-city"), [], request);
+
+  let upstream: Response;
+  try {
+    upstream = await fetch(`${await apiOrigin()}/admin/field-gaps`, {
+      method: "POST",
+      headers: { accept: "application/json", authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ location: collapsed(form.get("location")), city, state }),
+      cache: "no-store",
+    });
+  } catch {
+    return redirectTo(fieldGapsHref(pages, "error", "blank-city"), [], request);
+  }
+  if (upstream.status === 401) {
+    await cancelBody(upstream);
+    return redirectTo(`/profile?next=${encodeURIComponent(here)}`, [], request);
+  }
+  if (upstream.status === 403) {
+    await cancelBody(upstream);
+    return redirectTo("/", [], request);
+  }
+  if (!upstream.ok) {
+    await cancelBody(upstream);
+    return redirectTo(fieldGapsHref(pages, "error", "blank-city"), [], request);
+  }
+  let updated = 0;
+  try {
+    const body = (await upstream.json()) as { updated?: unknown };
+    if (typeof body.updated === "number" && Number.isInteger(body.updated) && body.updated > 0) updated = body.updated;
+  } catch {
+    return redirectTo(fieldGapsHref(pages, "error", "blank-city"), [], request);
+  }
+  if (!updated) return redirectTo(fieldGapsHref(pages, "missing", "blank-city"), [], request);
+  return redirectTo(fieldGapsHref(pages, "saved", "blank-city", updated), [], request);
 }
 
 export async function POST(request: NextRequest): Promise<Response> {
@@ -109,7 +161,9 @@ export async function POST(request: NextRequest): Promise<Response> {
   const here = fieldGapsHref(pages);
   const gate = await openAdmin(request, here);
   if (gate instanceof Response) return gate;
-  if (textValue(form.get("action")) !== "manual") return redirectTo(fieldGapsHref(pages, "error"), [], request);
+  const action = textValue(form.get("action"));
+  if (action === "city") return saveCity(request, form, pages, gate.token);
+  if (action !== "manual") return redirectTo(fieldGapsHref(pages, "error"), [], request);
 
   const pair = coordinatePair(textValue(form.get("point")));
   const venueKey = textValue(form.get("venue_key"));

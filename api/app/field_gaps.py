@@ -1,9 +1,12 @@
-"""Read-only MLS city gaps, unpinned complexes, and TBD games.
+"""MLS city gaps, unpinned complexes, and TBD games.
 
-Each call reads `game` and `venue_field_point`. It returns one page of each
-list plus the full count. It does not insert or update pins, cities, venue
-names, or field names, and it does not call Geoapify, Maps, or a schedule
-refresh.
+Each call reads `game` and `venue_field_point` and returns one page of each
+list plus the full count. The first list is one row per complex, not one row
+per game. Saving a city and state writes only those columns, and only on the
+MLS games in that blank-city group.
+
+Nothing here inserts pins, changes venue names, field names, or scores, or
+calls Geoapify, Maps, or a schedule refresh.
 """
 
 from __future__ import annotations
@@ -14,15 +17,21 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.ingestion.normalizer import split_venue
 from app.locations import _display_city, _display_name, _display_state, _is_tbd, make_venue_key
 from app.models import ScheduleGame, VenueFieldPoint
 
 MLS_SOURCE = "mls-assist"
 PAGE_SIZE = 50
 MAX_PAGE = 100_000
+CITY_LIMIT = 80
+
+
+class CityInputError(ValueError):
+    """City or state cannot be stored as submitted."""
 
 
 class GapGame(BaseModel):
@@ -41,6 +50,12 @@ class GapComplex(BaseModel):
     game_count: int
 
 
+class BlankCityLocation(BaseModel):
+    name: str
+    game_count: int
+    state: str
+
+
 class GamePage(BaseModel):
     total: int
     page: int
@@ -53,11 +68,27 @@ class ComplexPage(BaseModel):
     rows: list[GapComplex]
 
 
+class LocationPage(BaseModel):
+    total: int
+    page: int
+    rows: list[BlankCityLocation]
+
+
 class FieldGaps(BaseModel):
     page_size: int
-    blank_city_games: GamePage
+    blank_city_locations: LocationPage
     unpinned_complexes: ComplexPage
     tbd_games: GamePage
+
+
+class BlankCitySave(BaseModel):
+    location: str = ""
+    city: str = ""
+    state: str = ""
+
+
+class BlankCitySaveResult(BaseModel):
+    updated: int
 
 
 @dataclass
@@ -81,8 +112,50 @@ class _Bucket:
         return self.states.most_common(1)[0][0] if self.states else ""
 
 
+@dataclass
+class _Location:
+    names: Counter[str] = field(default_factory=Counter)
+    states: Counter[str] = field(default_factory=Counter)
+    game_ids: list[int] = field(default_factory=list)
+
+    @property
+    def name(self) -> str:
+        if not self.names:
+            return ""
+        return sorted(self.names.items(), key=lambda item: (-item[1], item[0].casefold(), item[0]))[0][0]
+
+    @property
+    def game_count(self) -> int:
+        return sum(self.names.values())
+
+    @property
+    def state(self) -> str:
+        """The state shared by every game in the group, or blank when they differ."""
+
+        if len(self.states) != 1:
+            return ""
+        state = next(iter(self.states))
+        return state
+
+
 def _stored_name(value: str | None) -> str:
     return " ".join((value or "").replace("\xa0", " ").split())
+
+
+def location_name(venue_name: str | None, field_name: str | None) -> str:
+    """Complex used to group blank-city MLS games.
+
+    A stored field name means the pitch already sits on its own column, so
+    the location is venue_name. When the number is still inside venue_name,
+    `split_venue` peels it. Field 2 and the bare complex are one location.
+    """
+
+    venue = _stored_name(venue_name)
+    stored_pitch = _stored_name(field_name)
+    peeled, number = split_venue(venue)
+    if stored_pitch and not number:
+        return venue
+    return peeled or venue
 
 
 def _moment(value: datetime) -> datetime:
@@ -129,10 +202,41 @@ def _game_columns():
     return (
         ScheduleGame.id,
         ScheduleGame.venue_name,
+        ScheduleGame.field_name,
         ScheduleGame.city,
         ScheduleGame.state,
         ScheduleGame.starts_at,
     )
+
+
+def _mls_rows(session: Session):
+    return session.execute(select(*_game_columns()).where(ScheduleGame.source == MLS_SOURCE)).all()
+
+
+def _index_blank(rows) -> dict[str, _Location]:
+    groups: dict[str, _Location] = {}
+    for row in rows:
+        raw = row.venue_name or ""
+        if _display_city(row.city or "") != "" or _is_tbd(raw):
+            continue
+        label = location_name(raw, row.field_name)
+        group = groups.get(label.casefold())
+        if group is None:
+            group = _Location()
+            groups[label.casefold()] = group
+        group.names[label] += 1
+        group.states[_display_state(row.state or "")] += 1
+        group.game_ids.append(int(row.id))
+    return groups
+
+
+def _location_rows(groups: dict[str, _Location]) -> list[BlankCityLocation]:
+    rows = [
+        BlankCityLocation(name=group.name, game_count=group.game_count, state=group.state)
+        for group in groups.values()
+    ]
+    rows.sort(key=lambda row: (row.name.casefold(), row.name))
+    return rows
 
 
 def unpinned_mls_complexes(session: Session) -> list[GapComplex]:
@@ -143,8 +247,7 @@ def unpinned_mls_complexes(session: Session) -> list[GapComplex]:
     """
 
     pin_keys = set(session.scalars(select(VenueFieldPoint.venue_key)).all())
-    rows = session.execute(select(*_game_columns()).where(ScheduleGame.source == MLS_SOURCE)).all()
-    return _unpinned_from_rows(rows, pin_keys)
+    return _unpinned_from_rows(_mls_rows(session), pin_keys)
 
 
 def _unpinned_from_rows(rows, pin_keys: set[str]) -> list[GapComplex]:
@@ -190,8 +293,9 @@ def read_field_gaps(
 ) -> FieldGaps:
     """Load one page of each list from the database. Nothing is written.
 
-    The response holds at most `PAGE_SIZE` blank-city games, unpinned complexes,
-    and TBD games. Totals still count the whole list.
+    The blank-city page holds at most `PAGE_SIZE` locations. Its total is the
+    number of locations, not the number of games. The other two lists are
+    unchanged: one page of complexes, one page of TBD games.
     """
 
     blank_page = _page_index(blank_page)
@@ -199,29 +303,61 @@ def read_field_gaps(
     tbd_page = _page_index(tbd_page)
 
     pin_keys = set(session.scalars(select(VenueFieldPoint.venue_key)).all())
-    mls_rows = session.execute(select(*_game_columns()).where(ScheduleGame.source == MLS_SOURCE)).all()
-
-    blank = []
-    for row in mls_rows:
-        raw = row.venue_name or ""
-        city = _display_city(row.city or "")
-        if city == "" and not _is_tbd(raw):
-            blank.append(row)
-
+    mls_rows = _mls_rows(session)
+    locations = _location_rows(_index_blank(mls_rows))
     complexes = _unpinned_from_rows(mls_rows, pin_keys)
     tbd_candidates = session.execute(select(*_game_columns()).where(ScheduleGame.venue_name.ilike("%tbd%"))).all()
     tbd = [row for row in tbd_candidates if _is_tbd(row.venue_name or "")]
 
-    blank.sort(key=lambda row: (_stored_name(row.venue_name).casefold(), _moment(row.starts_at), int(row.id)))
     complexes.sort(key=lambda row: (row.name.casefold(), row.state, row.city.casefold()))
     tbd.sort(key=lambda row: (_moment(row.starts_at), int(row.id)))
 
-    blank_page_rows, blank_total = collect_page(blank, blank_page)
+    blank_page_rows, blank_total = collect_page(locations, blank_page)
     complex_page_rows, complex_total = collect_page(complexes, complex_page)
     tbd_page_rows, tbd_total = collect_page(tbd, tbd_page)
     return FieldGaps(
         page_size=PAGE_SIZE,
-        blank_city_games=GamePage(total=blank_total, page=blank_page, rows=[_game(row) for row in blank_page_rows]),
+        blank_city_locations=LocationPage(total=blank_total, page=blank_page, rows=blank_page_rows),
         unpinned_complexes=ComplexPage(total=complex_total, page=complex_page, rows=complex_page_rows),
         tbd_games=GamePage(total=tbd_total, page=tbd_page, rows=[_game(row) for row in tbd_page_rows]),
     )
+
+
+def _clean_place(city: str, state: str) -> tuple[str, str]:
+    cleaned_city = _display_city(city)
+    cleaned_state = _display_state(state)
+    if not cleaned_city and not cleaned_state:
+        return "", ""
+    if len(cleaned_city) > CITY_LIMIT:
+        raise CityInputError("City is too long.")
+    if cleaned_state and (len(cleaned_state) != 2 or not cleaned_state.isalpha()):
+        raise CityInputError("State must be a two-letter code.")
+    return cleaned_city, cleaned_state
+
+
+def save_blank_city(session: Session, location: str, city: str, state: str) -> int:
+    """Write the submitted city and state onto each MLS game in the group.
+
+    Both boxes blank does nothing. A city is stored only when one was
+    submitted. Venue name, field name, scores, pins, and ECNL rows stay as
+    they are. Returns the number of MLS games updated.
+    """
+
+    cleaned_city, cleaned_state = _clean_place(city, state)
+    if not cleaned_city and not cleaned_state:
+        return 0
+    label = location_name(location, None)
+    group = _index_blank(_mls_rows(session)).get(label.casefold())
+    if group is None or not group.game_ids:
+        return 0
+    result = session.execute(
+        update(ScheduleGame)
+        .where(ScheduleGame.id.in_(group.game_ids), ScheduleGame.source == MLS_SOURCE)
+        .values(city=cleaned_city, state=cleaned_state)
+    )
+    updated = int(result.rowcount or 0)
+    if updated:
+        session.commit()
+    else:
+        session.rollback()
+    return updated

@@ -176,12 +176,18 @@ export function htmlResponse(html: string, status = 200): Response {
   });
 }
 
+function loopbackOrigin(request?: NextRequest): string | null {
+  if (!request) return null;
+  const candidates = [request.headers.get("host") ?? "", request.nextUrl.host ?? ""];
+  const host = candidates.find((value) => /^(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(value.trim()));
+  if (!host) return null;
+  const protocol = request.nextUrl.protocol === "https:" ? "https:" : "http:";
+  return `${protocol}//${host.trim()}`;
+}
+
 export function redirectTo(path: string, cookies: string[] = [], request?: NextRequest): Response {
-  const host = request?.nextUrl.host ?? "";
-  const location =
-    host.startsWith("127.0.0.1:") || host.startsWith("localhost:")
-      ? new URL(safeNext(path), `${request?.nextUrl.protocol}//${host}`).toString()
-      : publicUrl(path).toString();
+  const origin = loopbackOrigin(request);
+  const location = origin ? new URL(safeNext(path), origin).toString() : publicUrl(path).toString();
   const headers = new Headers();
   headers.set("location", location);
   headers.set("cache-control", "private, no-store");
