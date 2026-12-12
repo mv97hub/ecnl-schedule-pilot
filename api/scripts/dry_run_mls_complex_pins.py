@@ -19,15 +19,20 @@ state name and a two-letter code match. A hit with no state, or a different
 state, is printed as skipped and is not a saveable pin.
 
 The snapshot is scripts/snapshots/mls-unpinned-complex-soccer.json. Review it
-before saving anything.
+before saving anything. A failed lookup is retried three times, waiting 1
+second, then 2, then 4. If Geoapify is still unavailable, every complex that
+finished is written with complete set to false, and the script prints how to
+resume. Run the same command again with no extra flags. That run continues
+after the last completed complex and does not start over at the first name.
+Delete the partial snapshot to start over.
 
     python scripts/dry_run_mls_complex_pins.py --apply
 
---apply reads that snapshot and saves each kept hit the same way an admin
-manual pin is saved: pin_rule manual, so a later lookup does not replace it.
-It does not call Geoapify again. It does not write a skipped hit. It does not
-change games, scores, or ECNL rows. A complex that gained a pin row after the
-dry-run is left alone.
+--apply reads a finished snapshot and saves each kept hit the same way an
+admin manual pin is saved: pin_rule manual, so a later lookup does not replace
+it. It does not call Geoapify again. It does not write a skipped hit. It does
+not change games, scores, or ECNL rows. A complex that gained a pin row after
+the dry-run is left alone. A partial snapshot is not applied.
 """
 
 from __future__ import annotations
@@ -58,7 +63,14 @@ from app.places import (
 )
 
 SNAPSHOT = Path(__file__).resolve().parent / "snapshots" / "mls-unpinned-complex-soccer.json"
+RESUME_COMMAND = "python scripts/dry_run_mls_complex_pins.py"
+_LOOKUP_BACKOFF_SECONDS = (1.0, 2.0, 4.0)
 _SECRET_MARKERS = ("apikey", "api_key", "authorization", "password", "geoapify_api_key", "database_url", "bearer")
+_COMPLETE_NOTE = (
+    "Dry run. No pins were written. Games, scores, and ECNL rows were not changed. "
+    "A skipped hit is a different state, or no state, and is not a saveable pin. "
+    "--apply saves a kept hit as a manual pin and does not call Geoapify again."
+)
 
 
 def _game_rows(session: Session) -> list[tuple]:
@@ -143,19 +155,30 @@ def _line(row: dict) -> str:
     )
 
 
-def _payload(rows: list[dict]) -> dict:
+def _note(rows: list[dict], *, complete: bool) -> str:
+    if complete:
+        return _COMPLETE_NOTE
+    if rows:
+        last = _blank(str(rows[-1].get("name") or ""))
+        where = f"The next run continues after {last}."
+    else:
+        where = "The next run starts at the first complex."
+    return (
+        "Partial dry run. Geoapify stopped before the list finished. "
+        "No pins were written. Games, scores, and ECNL rows were not changed. "
+        f"{where} Resume with: {RESUME_COMMAND}"
+    )
+
+
+def _payload(rows: list[dict], *, complete: bool) -> dict:
     hits = sum(1 for row in rows if row["latitude"] is not None and row["longitude"] is not None and not row["skipped"])
     skipped = sum(1 for row in rows if row["skipped"])
     return {
         "captured_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-        "complete": True,
+        "complete": complete,
         "dry_run": True,
         "provider": "geoapify",
-        "note": (
-            "Dry run. No pins were written. Games, scores, and ECNL rows were not changed. "
-            "A skipped hit is a different state, or no state, and is not a saveable pin. "
-            "--apply saves a kept hit as a manual pin and does not call Geoapify again."
-        ),
+        "note": _note(rows, complete=complete),
         "counts": {"candidates": len(rows), "hits": hits, "skipped": skipped, "misses": len(rows) - hits - skipped},
         "complexes": rows,
     }
@@ -180,8 +203,8 @@ def _reject_secrets(payload: dict, text: str) -> None:
     walk(payload)
 
 
-def write_snapshot(path: Path, rows: list[dict]) -> None:
-    payload = _payload(rows)
+def write_snapshot(path: Path, rows: list[dict], *, complete: bool = True) -> None:
+    payload = _payload(rows, complete=complete)
     text = json.dumps(payload, indent=2) + "\n"
     _reject_secrets(payload, text)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -197,27 +220,120 @@ def collect_unpinned(session: Session) -> list[GapComplex]:
     return rows
 
 
+def _sort_key(name: str, state: str, city: str) -> tuple[str, str, str]:
+    return (name.casefold(), state, city.casefold())
+
+
+def _load_partial(path: Path) -> list[dict] | None:
+    """Rows already finished in an incomplete snapshot.
+
+    None means start at the first complex: there is no snapshot, the snapshot
+    is finished, or the file is not a partial complex list. A finished
+    snapshot is replaced by a fresh run.
+    """
+
+    if not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict) or payload.get("complete") is True:
+        return None
+    complexes = payload.get("complexes")
+    if not isinstance(complexes, list):
+        return None
+    return [row for row in complexes if isinstance(row, dict)]
+
+
+def _pending_after(complexes: list[GapComplex], done: list[dict]) -> list[GapComplex] | None:
+    """Complexes after the last completed row.
+
+    None means the last row cannot be placed, so the caller starts over
+    without merging those rows.
+    """
+
+    last = done[-1]
+    last_key = str(last.get("venue_key") or "")
+    if last_key:
+        for index, row in enumerate(complexes):
+            if row.venue_key == last_key:
+                return list(complexes[index + 1 :])
+    name = str(last.get("name") or "")
+    if not name and not last_key:
+        return None
+    last_sort = _sort_key(name, str(last.get("state") or ""), str(last.get("city") or ""))
+    return [row for row in complexes if _sort_key(row.name, row.state, row.city) > last_sort]
+
+
+def _resume(complexes: list[GapComplex], done: list[dict] | None) -> tuple[list[dict], list[GapComplex]]:
+    if not done:
+        return [], list(complexes)
+    pending = _pending_after(complexes, done)
+    if pending is None:
+        return [], list(complexes)
+    return list(done), pending
+
+
+def _lookup_with_backoff(complex_row: GapComplex) -> SoccerComplexHit | None:
+    """Look up one complex. A failed call waits, then tries again."""
+
+    attempts = len(_LOOKUP_BACKOFF_SECONDS) + 1
+    for attempt in range(attempts):
+        try:
+            return lookup_soccer_complex(complex_row.name, complex_row.city, complex_row.state)
+        except PlacesUnavailable:
+            if attempt == attempts - 1:
+                raise
+            delay = _LOOKUP_BACKOFF_SECONDS[attempt]
+            print(
+                f"retry\t{_blank(complex_row.name)}\t{_blank(complex_row.city)}\t{_blank(complex_row.state)}\t{delay:.0f}s",
+                flush=True,
+            )
+            time.sleep(delay)
+    raise PlacesUnavailable()
+
+
+def _print_stopped(rows: list[dict], snapshot_path: Path, failed: GapComplex) -> None:
+    print(
+        "Geoapify lookup unavailable for "
+        f"{_blank(failed.name)}, {_blank(failed.city)}, {_blank(failed.state)}. "
+        f"Wrote a partial snapshot of {len(rows)} completed complexes. No pins were written.",
+        flush=True,
+    )
+    print(f"Wrote {snapshot_path.resolve()}", flush=True)
+    if rows:
+        print(f"The next run continues after {_blank(str(rows[-1].get('name') or ''))}.", flush=True)
+    else:
+        print("The next run starts at the first complex.", flush=True)
+    print(f"Resume with: {RESUME_COMMAND}", flush=True)
+
+
 def dry_run(session: Session, *, sleep: float, snapshot_path: Path) -> int:
     if not os.environ.get("GEOAPIFY_API_KEY", "").strip():
         print("GEOAPIFY_API_KEY is not set. No lookup was sent. No pins were written.", flush=True)
         return 1
     complexes = collect_unpinned(session)
     session.close()
+    rows, pending = _resume(complexes, _load_partial(snapshot_path))
+    if rows:
+        last = _blank(str(rows[-1].get("name") or ""))
+        print(f"resuming after {last} completed={len(rows)} remaining={len(pending)}", flush=True)
     print(f"candidates={len(complexes)}", flush=True)
     print("name\tcity\tstate\tgames\ttop_hit\taddress\tlatitude\tlongitude", flush=True)
-    rows: list[dict] = []
-    for index, complex_row in enumerate(complexes):
+    for index, complex_row in enumerate(pending):
         if index:
             time.sleep(max(0.0, sleep))
         try:
-            hit = lookup_soccer_complex(complex_row.name, complex_row.city, complex_row.state)
+            hit = _lookup_with_backoff(complex_row)
         except PlacesUnavailable:
-            print("Geoapify lookup unavailable. No snapshot was written. No pins were written.", flush=True)
+            write_snapshot(snapshot_path, rows, complete=False)
+            _print_stopped(rows, snapshot_path, complex_row)
             return 1
         row = _record(complex_row, hit)
         rows.append(row)
         print(_skipped_line(row) if row["skipped"] else _line(row), flush=True)
-    write_snapshot(snapshot_path, rows)
+    write_snapshot(snapshot_path, rows, complete=True)
     hits = sum(1 for row in rows if row["latitude"] is not None and not row["skipped"])
     skipped = sum(1 for row in rows if row["skipped"])
     print(f"candidates={len(rows)} hits={hits} skipped={skipped} misses={len(rows) - hits - skipped}", flush=True)
@@ -242,7 +358,9 @@ def apply_snapshot(session: Session, snapshot_path: Path) -> int:
         raise SystemExit(f"No snapshot at {snapshot_path}. Run the dry-run first. Nothing was written.")
     payload = json.loads(snapshot_path.read_text(encoding="utf-8"))
     if not isinstance(payload, dict) or payload.get("complete") is not True:
-        raise SystemExit("Snapshot is incomplete. Run the dry-run again. Nothing was written.")
+        raise SystemExit(
+            "Snapshot is incomplete. A partial snapshot is not applied. Run the dry-run again. Nothing was written."
+        )
     complexes = payload.get("complexes")
     if not isinstance(complexes, list):
         raise SystemExit("Snapshot has no complex list. Nothing was written.")

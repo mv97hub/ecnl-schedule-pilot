@@ -313,6 +313,14 @@ class DryRunTests(unittest.TestCase):
     def _games(self, session: Session) -> list[tuple]:
         return script._game_rows(session)
 
+    def _add_mls_complex(self, venue: str, city: str = "Tampa", state: str = "FL") -> None:
+        kick = datetime(2026, 9, 1, 18, tzinfo=UTC)
+        with Session(self.engine) as session:
+            home = session.scalars(select(ScheduleTeam).where(ScheduleTeam.name == "Probe Dry Home")).one()
+            away = session.scalars(select(ScheduleTeam).where(ScheduleTeam.name == "Probe Dry Away")).one()
+            session.add(self._game(home, away, venue, "mls-assist", city, state, kick, 1, 0))
+            session.commit()
+
     def test_dry_run_prints_the_top_hit_and_writes_no_pin(self) -> None:
         calls: list[tuple[str, str, str]] = []
 
@@ -367,17 +375,86 @@ class DryRunTests(unittest.TestCase):
             self.assertEqual(manual.pin_rule, "manual")
             self.assertEqual(manual.latitude, 30.1)
 
-    def test_lookup_failure_writes_no_snapshot_and_no_pin(self) -> None:
+    def test_lookup_failure_retries_then_writes_a_partial_snapshot(self) -> None:
+        calls: list[str] = []
+        delays: list[float] = []
+
         def explode(name: str, city: str, state: str):
+            calls.append(name)
             raise PlacesUnavailable()
 
-        with patch.object(script, "lookup_soccer_complex", side_effect=explode), patch("app.places._get", side_effect=AssertionError("geocode")):
+        def record_sleep(seconds: float) -> None:
+            delays.append(seconds)
+
+        backoff = script._LOOKUP_BACKOFF_SECONDS
+        self.assertGreaterEqual(len(backoff), 2)
+        self.assertTrue(all(later > earlier for earlier, later in zip(backoff, backoff[1:])))
+        with (
+            patch.object(script, "lookup_soccer_complex", side_effect=explode),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+            patch.object(script.time, "sleep", side_effect=record_sleep),
+            patch("sys.stdout") as stdout,
+        ):
+            lines: list[str] = []
+            stdout.write.side_effect = lambda text: lines.append(text)
             with Session(self.engine) as session:
                 code = script.dry_run(session, sleep=0, snapshot_path=self.snapshot)
         self.assertEqual(code, 1)
-        self.assertFalse(self.snapshot.exists())
+        self.assertEqual(calls, ["Probe Open Park"] * (len(backoff) + 1))
+        self.assertEqual(delays, list(backoff))
+        printed = "".join(lines)
+        self.assertIn("Geoapify lookup unavailable for Probe Open Park, Tampa, FL.", printed)
+        self.assertIn("Wrote a partial snapshot of 0 completed complexes. No pins were written.", printed)
+        self.assertIn("The next run starts at the first complex.", printed)
+        self.assertIn(f"Resume with: {script.RESUME_COMMAND}", printed)
+        self.assertNotIn("--apply", printed)
+        self.assertNotIn("No snapshot was written.", printed)
+        payload = json.loads(self.snapshot.read_text())
+        self.assertFalse(payload["complete"])
+        self.assertEqual(payload["complexes"], [])
+        self.assertIn(script.RESUME_COMMAND, payload["note"])
+        self.assertNotIn(FAKE_KEY, self.snapshot.read_text())
+        with (
+            patch.object(script, "lookup_soccer_complex", side_effect=AssertionError("geocode")),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+        ):
+            with Session(self.engine) as session:
+                with self.assertRaises(SystemExit) as caught:
+                    script.apply_snapshot(session, self.snapshot)
+        self.assertIn("partial snapshot is not applied", str(caught.exception))
         with Session(self.engine) as session:
             self.assertEqual(session.scalar(select(VenueFieldPoint.venue_key).where(VenueFieldPoint.venue_name == "Probe Open Park")), None)
+
+    def test_a_failed_lookup_succeeds_on_a_later_attempt(self) -> None:
+        calls = 0
+        delays: list[float] = []
+
+        def flaky(name: str, city: str, state: str) -> SoccerComplexHit:
+            nonlocal calls
+            calls += 1
+            if calls < 3:
+                raise PlacesUnavailable()
+            return _hit()
+
+        def record_sleep(seconds: float) -> None:
+            delays.append(seconds)
+
+        with (
+            patch.object(script, "lookup_soccer_complex", side_effect=flaky),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+            patch.object(script.time, "sleep", side_effect=record_sleep),
+        ):
+            with Session(self.engine) as session:
+                code = script.dry_run(session, sleep=0, snapshot_path=self.snapshot)
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, 3)
+        self.assertEqual(delays, list(script._LOOKUP_BACKOFF_SECONDS[:2]))
+        payload = json.loads(self.snapshot.read_text())
+        self.assertTrue(payload["complete"])
+        self.assertEqual(payload["complexes"][0]["latitude"], 27.9506)
+        self.assertFalse(payload["complexes"][0]["skipped"])
+        with Session(self.engine) as session:
+            self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Probe Open Park", "Tampa", "FL")))
 
     def test_apply_saves_a_manual_pin_and_leaves_games_alone(self) -> None:
         def fake(name: str, city: str, state: str) -> SoccerComplexHit:
@@ -614,6 +691,239 @@ class DryRunTests(unittest.TestCase):
         with Session(self.engine) as session:
             self.assertEqual(self._games(session), before)
             self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Probe Open Park", "Tampa", "FL")))
+
+    def test_apply_does_not_save_a_partial_snapshot(self) -> None:
+        payload = {
+            "complete": False,
+            "complexes": [
+                {
+                    "venue_key": make_venue_key("Probe Open Park", "Tampa", "FL"),
+                    "name": "Probe Open Park",
+                    "city": "Tampa",
+                    "state": "FL",
+                    "game_count": 2,
+                    "latitude": 27.9506,
+                    "longitude": -82.4572,
+                    "hit_state": "FL",
+                    "skipped": False,
+                }
+            ],
+        }
+        self.snapshot.write_text(json.dumps(payload), encoding="utf-8")
+        with Session(self.engine) as session:
+            before = self._games(session)
+        with (
+            patch.object(script, "lookup_soccer_complex", side_effect=AssertionError("geocode")),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+        ):
+            with Session(self.engine) as session:
+                with self.assertRaises(SystemExit) as caught:
+                    script.apply_snapshot(session, self.snapshot)
+        self.assertIn("partial snapshot is not applied", str(caught.exception))
+        with Session(self.engine) as session:
+            self.assertEqual(self._games(session), before)
+            self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Probe Open Park", "Tampa", "FL")))
+
+    def test_a_later_run_continues_after_the_last_completed_complex(self) -> None:
+        self._add_mls_complex("Alpha Park")
+        self._add_mls_complex("Bravo Park")
+        self._add_mls_complex("Charlie Park")
+        calls: list[str] = []
+        delays: list[float] = []
+        fail = {"charlie": True}
+
+        def fake(name: str, city: str, state: str) -> SoccerComplexHit:
+            calls.append(name)
+            if name == "Charlie Park" and fail["charlie"]:
+                raise PlacesUnavailable()
+            if name == "Bravo Park":
+                return _hit(name + " Soccer", state="Georgia")
+            return _hit(name + " Soccer", state="FL")
+
+        def record_sleep(seconds: float) -> None:
+            delays.append(seconds)
+
+        with (
+            patch.object(script, "lookup_soccer_complex", side_effect=fake),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+            patch.object(script.time, "sleep", side_effect=record_sleep),
+            patch("sys.stdout") as stdout,
+        ):
+            lines: list[str] = []
+            stdout.write.side_effect = lambda text: lines.append(text)
+            with Session(self.engine) as session:
+                self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 1)
+        printed = "".join(lines)
+        self.assertEqual(
+            calls,
+            ["Alpha Park", "Bravo Park", "Charlie Park", "Charlie Park", "Charlie Park", "Charlie Park"],
+        )
+        self.assertEqual(delays, [0.0, 0.0, *script._LOOKUP_BACKOFF_SECONDS])
+        self.assertIn("The next run continues after Bravo Park.", printed)
+        self.assertIn(f"Resume with: {script.RESUME_COMMAND}", printed)
+        self.assertNotIn("--apply", printed)
+        self.assertNotIn("No snapshot was written.", printed)
+        partial = json.loads(self.snapshot.read_text())
+        self.assertFalse(partial["complete"])
+        self.assertEqual([row["name"] for row in partial["complexes"]], ["Alpha Park", "Bravo Park"])
+        self.assertFalse(partial["complexes"][0]["skipped"])
+        self.assertEqual(partial["complexes"][0]["latitude"], 27.9506)
+        self.assertTrue(partial["complexes"][1]["skipped"])
+        self.assertEqual(partial["complexes"][1]["hit_state"], "Georgia")
+        self.assertIsNone(partial["complexes"][1]["latitude"])
+        with (
+            patch.object(script, "lookup_soccer_complex", side_effect=AssertionError("geocode")),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+        ):
+            with Session(self.engine) as session:
+                with self.assertRaises(SystemExit):
+                    script.apply_snapshot(session, self.snapshot)
+        with Session(self.engine) as session:
+            self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Alpha Park", "Tampa", "FL")))
+            self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Bravo Park", "Tampa", "FL")))
+
+        self._add_mls_complex("Aardvark Park")
+        self._add_mls_complex("Buck Park")
+        fail["charlie"] = False
+        calls.clear()
+        delays.clear()
+        with (
+            patch.object(script, "lookup_soccer_complex", side_effect=fake),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+            patch.object(script.time, "sleep", side_effect=record_sleep),
+            patch("sys.stdout") as stdout,
+        ):
+            lines = []
+            stdout.write.side_effect = lambda text: lines.append(text)
+            with Session(self.engine) as session:
+                before = self._games(session)
+                self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 0)
+        resumed = "".join(lines)
+        self.assertEqual(calls, ["Buck Park", "Charlie Park", "Probe Open Park"])
+        self.assertNotIn("Aardvark", resumed)
+        self.assertIn("resuming after Bravo Park completed=2 remaining=3", resumed)
+        self.assertNotIn("--apply", resumed)
+        finished = json.loads(self.snapshot.read_text())
+        self.assertTrue(finished["complete"])
+        self.assertEqual(
+            [row["name"] for row in finished["complexes"]],
+            ["Alpha Park", "Bravo Park", "Buck Park", "Charlie Park", "Probe Open Park"],
+        )
+        bravo = finished["complexes"][1]
+        self.assertTrue(bravo["skipped"])
+        self.assertEqual(bravo["hit_state"], "Georgia")
+        self.assertIsNone(bravo["latitude"])
+        self.assertEqual(finished["counts"], {"candidates": 5, "hits": 4, "skipped": 1, "misses": 0})
+        self.assertNotIn("Aardvark Park", [row["name"] for row in finished["complexes"]])
+        with (
+            patch.object(script, "lookup_soccer_complex", side_effect=AssertionError("geocode")),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+        ):
+            with Session(self.engine) as session:
+                self.assertEqual(script.apply_snapshot(session, self.snapshot), 0)
+        with Session(self.engine) as session:
+            self.assertEqual(self._games(session), before)
+            alpha = session.get(VenueFieldPoint, make_venue_key("Alpha Park", "Tampa", "FL"))
+            bravo_pin = session.get(VenueFieldPoint, make_venue_key("Bravo Park", "Tampa", "FL"))
+            buck = session.get(VenueFieldPoint, make_venue_key("Buck Park", "Tampa", "FL"))
+            charlie = session.get(VenueFieldPoint, make_venue_key("Charlie Park", "Tampa", "FL"))
+            probe = session.get(VenueFieldPoint, make_venue_key("Probe Open Park", "Tampa", "FL"))
+            assert alpha is not None and buck is not None and charlie is not None and probe is not None
+            self.assertEqual(alpha.pin_rule, "manual")
+            self.assertEqual(alpha.latitude, 27.9506)
+            self.assertIsNone(bravo_pin)
+            self.assertEqual(buck.pin_rule, "manual")
+            self.assertEqual(charlie.latitude, 27.9506)
+            self.assertEqual(probe.pin_rule, "manual")
+            self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Aardvark Park", "Tampa", "FL")))
+            ecnl = session.scalars(select(ScheduleGame).where(ScheduleGame.venue_name == "Probe ECNL Only Park")).one()
+            self.assertEqual(ecnl.city, "Tampa")
+            self.assertEqual(ecnl.state, "FL")
+            self.assertEqual(ecnl.field_name, "Keep Me")
+            self.assertEqual(ecnl.home_score, 6)
+            self.assertEqual(ecnl.venue_name, "Probe ECNL Only Park")
+
+    def test_resume_skips_ahead_when_the_last_complex_was_pinned(self) -> None:
+        self._add_mls_complex("Alpha Park")
+        self._add_mls_complex("Bravo Park")
+        self._add_mls_complex("Charlie Park")
+        fail = {"charlie": True}
+        calls: list[str] = []
+
+        def fake(name: str, city: str, state: str) -> SoccerComplexHit:
+            calls.append(name)
+            if name == "Charlie Park" and fail["charlie"]:
+                raise PlacesUnavailable()
+            if name == "Bravo Park":
+                return _hit(name + " Soccer", state="Georgia")
+            return _hit(name + " Soccer", state="FL")
+
+        with (
+            patch.object(script, "lookup_soccer_complex", side_effect=fake),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+            patch.object(script.time, "sleep", return_value=None),
+        ):
+            with Session(self.engine) as session:
+                self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 1)
+        partial = json.loads(self.snapshot.read_text())
+        bravo = partial["complexes"][1]
+        with Session(self.engine) as session:
+            session.add(
+                VenueFieldPoint(
+                    venue_key=bravo["venue_key"],
+                    venue_name="Bravo Park",
+                    city="Tampa",
+                    state="FL",
+                    status="miss",
+                    pin_rule="miss",
+                    fetched_at=datetime(2026, 9, 2, tzinfo=UTC),
+                )
+            )
+            session.commit()
+        fail["charlie"] = False
+        calls.clear()
+        with (
+            patch.object(script, "lookup_soccer_complex", side_effect=fake),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+            patch.object(script.time, "sleep", return_value=None),
+        ):
+            with Session(self.engine) as session:
+                self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 0)
+        self.assertEqual(calls, ["Charlie Park", "Probe Open Park"])
+        finished = json.loads(self.snapshot.read_text())
+        self.assertTrue(finished["complete"])
+        self.assertEqual(
+            [row["name"] for row in finished["complexes"]],
+            ["Alpha Park", "Bravo Park", "Charlie Park", "Probe Open Park"],
+        )
+        self.assertTrue(finished["complexes"][1]["skipped"])
+        self.assertEqual(finished["complexes"][1]["hit_state"], "Georgia")
+        with Session(self.engine) as session:
+            pinned = session.get(VenueFieldPoint, bravo["venue_key"])
+            assert pinned is not None
+            self.assertEqual(pinned.status, "miss")
+            self.assertIsNone(pinned.latitude)
+            self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Alpha Park", "Tampa", "FL")))
+            self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Charlie Park", "Tampa", "FL")))
+
+    def test_a_finished_snapshot_is_not_a_resume_point(self) -> None:
+        calls: list[str] = []
+
+        def fake(name: str, city: str, state: str) -> SoccerComplexHit:
+            calls.append(name)
+            return _hit()
+
+        with patch.object(script, "lookup_soccer_complex", side_effect=fake), patch("app.places._get", side_effect=AssertionError("geocode")):
+            with Session(self.engine) as session:
+                self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 0)
+            self.assertEqual(calls, ["Probe Open Park"])
+            calls.clear()
+            with Session(self.engine) as session:
+                self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 0)
+        self.assertEqual(calls, ["Probe Open Park"])
+        payload = json.loads(self.snapshot.read_text())
+        self.assertTrue(payload["complete"])
+        self.assertEqual([row["name"] for row in payload["complexes"]], ["Probe Open Park"])
 
 
 if __name__ == "__main__":
