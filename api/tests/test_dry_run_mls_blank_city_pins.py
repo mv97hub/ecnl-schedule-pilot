@@ -27,9 +27,10 @@ from collections import Counter
 from app import places
 from app.locations import make_venue_key
 from app.models import ScheduleGame, ScheduleTeam, VenueFieldPoint
-from app.places import PlacesUnavailable, SoccerComplexHit, soccer_complex_query
+from app.places import PlacesUnavailable, SoccerComplexHit, names_match, soccer_complex_query
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "dry_run_mls_blank_city_pins.py"
+KNOWN_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "dry_run_mls_complex_pins.py"
 FAKE_KEY = "unit-test-geoapify-key-not-a-secret"
 
 
@@ -44,14 +45,26 @@ def _load_script():
 script = _load_script()
 
 
+def _load_known():
+    spec = importlib.util.spec_from_file_location("dry_run_mls_complex_pins_rule", KNOWN_SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+known = _load_known()
+
+
 def _hit(
     name: str = "Probe Open Soccer Complex",
     city: str = "Tampa",
     state: str = "FL",
+    address: str = "100 Kickoff Way, Tampa, FL 33601, United States",
 ) -> SoccerComplexHit:
     return SoccerComplexHit(
         name=name,
-        formatted_address="100 Kickoff Way, Tampa, FL 33601, United States",
+        formatted_address=address,
         latitude=27.9506,
         longitude=-82.4572,
         place_id="a1b2c3d4e5f67890",
@@ -59,6 +72,147 @@ def _hit(
         state=state,
         city=city,
     )
+
+
+def _place(name: str, city: str, hit_name: str, address: str, kind: str) -> dict:
+    return {
+        "name": name,
+        "inferred_city": city,
+        "top_hit_name": hit_name,
+        "formatted_address": address,
+        "geocode_kind": kind,
+    }
+
+
+class PlaceNameTests(unittest.TestCase):
+    def test_apply_uses_the_known_city_place_rule(self) -> None:
+        self.assertTrue(names_match("Veterans Memorial", "Veterans Memorial"))
+        self.assertTrue(names_match("Wilder", "Wilder Apartments"))
+        self.assertTrue(names_match("WSFS Bank SportsPlex", "WSFS Bank SportsPlex"))
+        self.assertTrue(names_match("Zion's Bank Indoor West", "Zion's Bank Indoor West"))
+        cases = [
+            (
+                "veterans in abington",
+                _place(
+                    "Weymouth High School",
+                    "Weymouth",
+                    "Veterans Memorial",
+                    "Veterans Memorial, Abington, MA 02351, United States",
+                    "venue",
+                ),
+                "different place",
+            ),
+            (
+                "veterans same name in abington",
+                _place(
+                    "Veterans Memorial",
+                    "Weymouth",
+                    "Veterans Memorial",
+                    "Veterans Memorial, Abington, MA 02351, United States",
+                    "venue",
+                ),
+                "different city",
+            ),
+            (
+                "wilder apartments in bluff springs",
+                _place(
+                    "Leander Soccer Complex",
+                    "Leander",
+                    "Wilder Apartments",
+                    "Wilder Apartments, Bluff Springs, TX 78602, United States",
+                    "venue",
+                ),
+                "different place",
+            ),
+            (
+                "wilder name in bluff springs",
+                _place(
+                    "Wilder",
+                    "Leander",
+                    "Wilder Apartments",
+                    "Wilder Apartments, Bluff Springs, TX 78602, United States",
+                    "building",
+                ),
+                "different city",
+            ),
+            (
+                "wsfs town center",
+                _place(
+                    "WSFS Bank SportsPlex",
+                    "Somers Point",
+                    "Somers Point",
+                    "Somers Point, NJ 08244, United States",
+                    "city",
+                ),
+                "town or city center",
+            ),
+            (
+                "zion west street",
+                _place(
+                    "Zion's Bank Indoor West",
+                    "Herriman",
+                    "West 2600 West",
+                    "West 2600 West, Herriman, UT 84096, United States",
+                    "venue",
+                ),
+                "street or trail",
+            ),
+            (
+                "veterans in weymouth",
+                _place(
+                    "Veterans Memorial",
+                    "Weymouth",
+                    "Veterans Memorial",
+                    "Veterans Memorial, Weymouth, MA 02188, United States",
+                    "venue",
+                ),
+                None,
+            ),
+            (
+                "wilder in leander",
+                _place(
+                    "Wilder",
+                    "Leander",
+                    "Wilder",
+                    "Wilder, Leander, TX 78641, United States",
+                    "venue",
+                ),
+                None,
+            ),
+            (
+                "wsfs the plex",
+                _place(
+                    "WSFS Bank SportsPlex",
+                    "Somers Point",
+                    "WSFS Bank SportsPlex",
+                    "WSFS Bank SportsPlex, Somers Point, NJ 08244, United States",
+                    "venue",
+                ),
+                None,
+            ),
+            (
+                "zion the field",
+                _place(
+                    "Zion's Bank Indoor West",
+                    "Herriman",
+                    "Zion's Bank Indoor West",
+                    "Zion's Bank Indoor West, Herriman, UT 84096, United States",
+                    "venue",
+                ),
+                None,
+            ),
+        ]
+        for label, row, expected in cases:
+            with self.subTest(label):
+                adapted = {
+                    "name": row["name"],
+                    "city": row["inferred_city"],
+                    "top_hit_name": row["top_hit_name"],
+                    "formatted_address": row["formatted_address"],
+                    "geocode_kind": row["geocode_kind"],
+                }
+                self.assertEqual(script._place_skip_reason(row), expected)
+                self.assertEqual(known._place_skip_reason(adapted), expected)
 
 
 class InferHomeTests(unittest.TestCase):
@@ -438,7 +592,12 @@ class DryRunTests(unittest.TestCase):
             if name == "Probe Tie Park":
                 self.assertEqual((city, state), ("Orlando", "FL"))
                 self.assertNotIn("Probe Alpha", name)
-                return _hit(name="Tie Park Soccer", city="Orlando", state="FL")
+                return _hit(
+                    name="Probe Tie Park",
+                    city="Orlando",
+                    state="FL",
+                    address="Probe Tie Park, Orlando, FL 32801, United States",
+                )
             return None
 
         with patch.object(script, "lookup_soccer_complex", side_effect=fake), patch("app.places._get", side_effect=AssertionError("geocode")):
@@ -671,6 +830,209 @@ class DryRunTests(unittest.TestCase):
                 self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Probe Tie Park", "New York", "NY")))
                 self.assertEqual(self._stored(session, "Probe Open Park - Field 1", "mls-assist")[0][2:4], ("   ", "fl"))
                 self.assertEqual(self._stored(session, "Probe Tie Park", "mls-assist")[0][2:4], ("", ""))
+
+    def test_apply_writes_only_a_hit_that_names_the_field(self) -> None:
+        kick = datetime(2026, 9, 1, 18, tzinfo=UTC)
+        with Session(self.engine) as session:
+            home = session.scalars(select(ScheduleTeam).where(ScheduleTeam.name == "Probe Dry Home")).one()
+            away = session.scalars(select(ScheduleTeam).where(ScheduleTeam.name == "Probe Dry Away")).one()
+            veterans = self._game(home, away, "Veterans Memorial", "mls-assist", "", "MA", kick, 1, 0)
+            veterans.field_name = "Keep Me"
+            leander = self._game(home, away, "Leander Soccer Complex", "mls-assist", "", "TX", kick, 2, 0)
+            wilder = self._game(home, away, "Wilder", "mls-assist", "", "TX", kick, 3, 0)
+            wsfs = self._game(home, away, "WSFS Bank SportsPlex", "mls-assist", "", "NJ", kick, 4, 0)
+            zion = self._game(home, away, "Zion's Bank Indoor West", "mls-assist", "", "UT", kick, 5, 0)
+            kept = self._game(home, away, "Probe Kept Field", "mls-assist", "", "FL", kick, 6, 0)
+            kept.field_name = "Keep Me"
+            session.add_all([veterans, leander, wilder, wsfs, zion, kept])
+            session.commit()
+
+        def row(
+            name: str,
+            inferred_city: str,
+            inferred_state: str,
+            hit_name: str,
+            address: str,
+            kind: str,
+            hit_city: str,
+            hit_state: str,
+            latitude: float,
+            longitude: float,
+            *,
+            skipped: bool = False,
+        ) -> dict:
+            return {
+                "name": name,
+                "venue_key": make_venue_key(name, "", inferred_state),
+                "inferred_city": inferred_city,
+                "inferred_state": inferred_state,
+                "top_hit_name": hit_name,
+                "formatted_address": address,
+                "geocode_kind": kind,
+                "city": hit_city,
+                "state": hit_state,
+                "hit_city": hit_city,
+                "hit_state": hit_state,
+                "latitude": latitude,
+                "longitude": longitude,
+                "skipped": skipped,
+            }
+
+        payload = {
+            "complete": True,
+            "complexes": [
+                row(
+                    "Veterans Memorial",
+                    "Weymouth",
+                    "MA",
+                    "Veterans Memorial",
+                    "Veterans Memorial, Abington, MA 02351, United States",
+                    "venue",
+                    "Abington",
+                    "MA",
+                    42.104,
+                    -70.945,
+                ),
+                row(
+                    "Leander Soccer Complex",
+                    "Leander",
+                    "TX",
+                    "Wilder Apartments",
+                    "Wilder Apartments, Bluff Springs, TX 78602, United States",
+                    "venue",
+                    "Bluff Springs",
+                    "TX",
+                    30.441,
+                    -97.853,
+                ),
+                row(
+                    "Wilder",
+                    "Leander",
+                    "TX",
+                    "Wilder Apartments",
+                    "Wilder Apartments, Bluff Springs, TX 78602, United States",
+                    "building",
+                    "Bluff Springs",
+                    "TX",
+                    30.442,
+                    -97.854,
+                ),
+                row(
+                    "WSFS Bank SportsPlex",
+                    "Somers Point",
+                    "NJ",
+                    "Somers Point",
+                    "Somers Point, NJ 08244, United States",
+                    "city",
+                    "Somers Point",
+                    "NJ",
+                    39.3176,
+                    -74.5946,
+                ),
+                row(
+                    "Zion's Bank Indoor West",
+                    "Herriman",
+                    "UT",
+                    "West 2600 West",
+                    "West 2600 West, Herriman, UT 84096, United States",
+                    "venue",
+                    "Herriman",
+                    "UT",
+                    40.514,
+                    -112.033,
+                ),
+                row(
+                    "Probe Tie Park",
+                    "Orlando",
+                    "FL",
+                    "Probe Tie Park",
+                    "Probe Tie Park, Orlando, FL 32801, United States",
+                    "venue",
+                    "Orlando",
+                    "NY",
+                    28.54,
+                    -81.38,
+                ),
+                row(
+                    "Probe Kept Field",
+                    "Tampa",
+                    "FL",
+                    "Probe Kept Field",
+                    "Probe Kept Field, Tampa, FL 33601, United States",
+                    "venue",
+                    "Tampa",
+                    "FL",
+                    27.9506,
+                    -82.4572,
+                ),
+            ],
+        }
+        self.assertIsNone(script._place_skip_reason(payload["complexes"][-1]))
+        self.assertTrue(script._state_blocked(payload["complexes"][-2], 28.54, -81.38))
+        self.snapshot.write_text(json.dumps(payload), encoding="utf-8")
+        with (
+            patch.object(script, "lookup_soccer_complex", side_effect=AssertionError("geocode")),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+            patch("sys.stdout") as stdout,
+        ):
+            lines: list[str] = []
+            stdout.write.side_effect = lambda text: lines.append(text)
+            with Session(self.engine) as session:
+                self.assertEqual(script.apply_snapshot(session, self.snapshot), 0)
+        printed = "".join(lines)
+        self.assertIn("skip\tVeterans Memorial\tWeymouth\tMA\tdifferent city", printed)
+        self.assertIn("skip\tLeander Soccer Complex\tLeander\tTX\tdifferent place", printed)
+        self.assertIn("skip\tWilder\tLeander\tTX\tdifferent city", printed)
+        self.assertIn("skip\tWSFS Bank SportsPlex\tSomers Point\tNJ\ttown or city center", printed)
+        self.assertIn("skip\tZion's Bank Indoor West\tHerriman\tUT\tstreet or trail", printed)
+        self.assertNotIn("skip\tProbe Tie Park", printed)
+        self.assertIn("save\tProbe Kept Field\tTampa\tFL\t27.950600\t-82.457200", printed)
+        self.assertNotIn(FAKE_KEY, printed)
+        with Session(self.engine) as session:
+            pins = session.scalars(select(VenueFieldPoint)).all()
+            self.assertEqual([pin.venue_name for pin in pins], ["Probe Kept Field"])
+            pin = pins[0]
+            self.assertEqual(pin.pin_rule, "manual")
+            self.assertEqual(pin.geocode_kind, "manual")
+            self.assertEqual(pin.status, "found")
+            self.assertIsNone(pin.provider)
+            self.assertIsNone(pin.place_id)
+            self.assertIsNone(pin.formatted_address)
+            self.assertEqual(pin.city, "Tampa")
+            self.assertEqual(pin.state, "FL")
+            self.assertEqual(pin.latitude, 27.9506)
+            self.assertEqual(pin.longitude, -82.4572)
+            self.assertEqual(self._stored(session, "Probe Kept Field", "mls-assist"), [("Probe Kept Field", "Keep Me", "Tampa", "FL", 6, 0, None, None, None, None)])
+            self.assertEqual(self._stored(session, "Veterans Memorial", "mls-assist"), [("Veterans Memorial", "Keep Me", "", "MA", 1, 0, None, None, None, None)])
+            self.assertEqual(self._stored(session, "Leander Soccer Complex", "mls-assist")[0][2:6], ("", "TX", 2, 0))
+            self.assertEqual(self._stored(session, "Wilder", "mls-assist")[0][2:6], ("", "TX", 3, 0))
+            self.assertEqual(self._stored(session, "WSFS Bank SportsPlex", "mls-assist")[0][2:6], ("", "NJ", 4, 0))
+            self.assertEqual(self._stored(session, "Zion's Bank Indoor West", "mls-assist")[0][2:6], ("", "UT", 5, 0))
+            self.assertEqual(self._stored(session, "Probe Tie Park", "mls-assist")[0][2:4], ("", ""))
+            self.assertEqual(self._stored(session, "Probe Open Park - Field 1", "mls-assist")[0][2:4], ("   ", "fl"))
+            self.assertEqual(self._stored(session, "Probe Open Park - Field 1", "athleteone")[0][1:6], ("Keep Me", "", "", 4, 4))
+            self.assertEqual(self._stored(session, "Probe ECNL Only Park", "athleteone")[0][0], "Probe ECNL Only Park")
+            self.assertEqual(self._stored(session, "Probe ECNL Only Park", "athleteone")[0][2:6], ("", "", 6, 1))
+            for name, city, state in (
+                ("Veterans Memorial", "Abington", "MA"),
+                ("Veterans Memorial", "Weymouth", "MA"),
+                ("Veterans Memorial", "", "MA"),
+                ("Leander Soccer Complex", "Bluff Springs", "TX"),
+                ("Leander Soccer Complex", "Leander", "TX"),
+                ("Leander Soccer Complex", "", "TX"),
+                ("Wilder", "Bluff Springs", "TX"),
+                ("Wilder", "Leander", "TX"),
+                ("Wilder", "", "TX"),
+                ("WSFS Bank SportsPlex", "Somers Point", "NJ"),
+                ("WSFS Bank SportsPlex", "", "NJ"),
+                ("Zion's Bank Indoor West", "Herriman", "UT"),
+                ("Zion's Bank Indoor West", "", "UT"),
+                ("Probe Tie Park", "Orlando", "FL"),
+                ("Probe Tie Park", "New York", "NY"),
+                ("Probe Tie Park", "", "FL"),
+                ("Probe Kept Field", "", "FL"),
+            ):
+                self.assertIsNone(session.get(VenueFieldPoint, make_venue_key(name, city, state)))
 
     def test_lookup_failure_writes_no_snapshot_and_no_pin(self) -> None:
         def explode(name: str, city: str, state: str):
