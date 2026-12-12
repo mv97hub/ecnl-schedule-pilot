@@ -404,14 +404,25 @@ class DryRunTests(unittest.TestCase):
         self.assertEqual(delays, list(backoff))
         printed = "".join(lines)
         self.assertIn("Geoapify lookup unavailable for Probe Open Park, Tampa, FL.", printed)
-        self.assertIn("Wrote a partial snapshot of 0 completed complexes. No pins were written.", printed)
-        self.assertIn("The next run starts at the first complex.", printed)
+        self.assertIn("Recorded as skipped.", printed)
+        self.assertIn("Wrote a partial snapshot of 1 complex. No pins were written.", printed)
+        self.assertIn("The next run continues after Probe Open Park.", printed)
+        self.assertIn("lookup unavailable", printed)
         self.assertIn(f"Resume with: {script.RESUME_COMMAND}", printed)
         self.assertNotIn("--apply", printed)
         self.assertNotIn("No snapshot was written.", printed)
+        self.assertNotIn("The next run starts at the first complex.", printed)
         payload = json.loads(self.snapshot.read_text())
         self.assertFalse(payload["complete"])
-        self.assertEqual(payload["complexes"], [])
+        self.assertEqual([row["name"] for row in payload["complexes"]], ["Probe Open Park"])
+        skipped = payload["complexes"][0]
+        self.assertTrue(skipped["skipped"])
+        self.assertEqual(skipped["skip_reason"], "lookup unavailable")
+        self.assertIsNone(skipped["latitude"])
+        self.assertIsNone(skipped["longitude"])
+        self.assertEqual(skipped["hit_state"], "")
+        self.assertEqual(payload["counts"], {"candidates": 1, "hits": 0, "skipped": 1, "misses": 0})
+        self.assertIn("continues after Probe Open Park", payload["note"])
         self.assertIn(script.RESUME_COMMAND, payload["note"])
         self.assertNotIn(FAKE_KEY, self.snapshot.read_text())
         with (
@@ -759,18 +770,25 @@ class DryRunTests(unittest.TestCase):
             ["Alpha Park", "Bravo Park", "Charlie Park", "Charlie Park", "Charlie Park", "Charlie Park"],
         )
         self.assertEqual(delays, [0.0, 0.0, *script._LOOKUP_BACKOFF_SECONDS])
-        self.assertIn("The next run continues after Bravo Park.", printed)
+        self.assertIn("The next run continues after Charlie Park.", printed)
+        self.assertIn("lookup unavailable", printed)
         self.assertIn(f"Resume with: {script.RESUME_COMMAND}", printed)
         self.assertNotIn("--apply", printed)
         self.assertNotIn("No snapshot was written.", printed)
         partial = json.loads(self.snapshot.read_text())
         self.assertFalse(partial["complete"])
-        self.assertEqual([row["name"] for row in partial["complexes"]], ["Alpha Park", "Bravo Park"])
+        self.assertEqual([row["name"] for row in partial["complexes"]], ["Alpha Park", "Bravo Park", "Charlie Park"])
         self.assertFalse(partial["complexes"][0]["skipped"])
         self.assertEqual(partial["complexes"][0]["latitude"], 27.9506)
         self.assertTrue(partial["complexes"][1]["skipped"])
         self.assertEqual(partial["complexes"][1]["hit_state"], "Georgia")
         self.assertIsNone(partial["complexes"][1]["latitude"])
+        charlie = partial["complexes"][2]
+        self.assertTrue(charlie["skipped"])
+        self.assertEqual(charlie["skip_reason"], "lookup unavailable")
+        self.assertEqual(charlie["hit_state"], "")
+        self.assertIsNone(charlie["latitude"])
+        self.assertIsNone(charlie["longitude"])
         with (
             patch.object(script, "lookup_soccer_complex", side_effect=AssertionError("geocode")),
             patch("app.places._get", side_effect=AssertionError("geocode")),
@@ -799,22 +817,30 @@ class DryRunTests(unittest.TestCase):
                 before = self._games(session)
                 self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 0)
         resumed = "".join(lines)
-        self.assertEqual(calls, ["Buck Park", "Charlie Park", "Probe Open Park"])
+        self.assertEqual(calls, ["Probe Open Park"])
         self.assertNotIn("Aardvark", resumed)
-        self.assertIn("resuming after Bravo Park completed=2 remaining=3", resumed)
+        self.assertNotIn("Buck Park", resumed)
+        self.assertNotIn("retry\tCharlie Park", resumed)
+        self.assertIn("resuming after Charlie Park completed=3 remaining=1", resumed)
         self.assertNotIn("--apply", resumed)
         finished = json.loads(self.snapshot.read_text())
         self.assertTrue(finished["complete"])
         self.assertEqual(
             [row["name"] for row in finished["complexes"]],
-            ["Alpha Park", "Bravo Park", "Buck Park", "Charlie Park", "Probe Open Park"],
+            ["Alpha Park", "Bravo Park", "Charlie Park", "Probe Open Park"],
         )
         bravo = finished["complexes"][1]
         self.assertTrue(bravo["skipped"])
         self.assertEqual(bravo["hit_state"], "Georgia")
         self.assertIsNone(bravo["latitude"])
-        self.assertEqual(finished["counts"], {"candidates": 5, "hits": 4, "skipped": 1, "misses": 0})
+        charlie = finished["complexes"][2]
+        self.assertTrue(charlie["skipped"])
+        self.assertEqual(charlie["skip_reason"], "lookup unavailable")
+        self.assertIsNone(charlie["latitude"])
+        self.assertIsNone(charlie["longitude"])
+        self.assertEqual(finished["counts"], {"candidates": 4, "hits": 2, "skipped": 2, "misses": 0})
         self.assertNotIn("Aardvark Park", [row["name"] for row in finished["complexes"]])
+        self.assertNotIn("Buck Park", [row["name"] for row in finished["complexes"]])
         with (
             patch.object(script, "lookup_soccer_complex", side_effect=AssertionError("geocode")),
             patch("app.places._get", side_effect=AssertionError("geocode")),
@@ -825,17 +851,16 @@ class DryRunTests(unittest.TestCase):
             self.assertEqual(self._games(session), before)
             alpha = session.get(VenueFieldPoint, make_venue_key("Alpha Park", "Tampa", "FL"))
             bravo_pin = session.get(VenueFieldPoint, make_venue_key("Bravo Park", "Tampa", "FL"))
-            buck = session.get(VenueFieldPoint, make_venue_key("Buck Park", "Tampa", "FL"))
-            charlie = session.get(VenueFieldPoint, make_venue_key("Charlie Park", "Tampa", "FL"))
+            charlie_pin = session.get(VenueFieldPoint, make_venue_key("Charlie Park", "Tampa", "FL"))
             probe = session.get(VenueFieldPoint, make_venue_key("Probe Open Park", "Tampa", "FL"))
-            assert alpha is not None and buck is not None and charlie is not None and probe is not None
+            assert alpha is not None and probe is not None
             self.assertEqual(alpha.pin_rule, "manual")
             self.assertEqual(alpha.latitude, 27.9506)
             self.assertIsNone(bravo_pin)
-            self.assertEqual(buck.pin_rule, "manual")
-            self.assertEqual(charlie.latitude, 27.9506)
+            self.assertIsNone(charlie_pin)
             self.assertEqual(probe.pin_rule, "manual")
             self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Aardvark Park", "Tampa", "FL")))
+            self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Buck Park", "Tampa", "FL")))
             ecnl = session.scalars(select(ScheduleGame).where(ScheduleGame.venue_name == "Probe ECNL Only Park")).one()
             self.assertEqual(ecnl.city, "Tampa")
             self.assertEqual(ecnl.state, "FL")
@@ -866,12 +891,14 @@ class DryRunTests(unittest.TestCase):
             with Session(self.engine) as session:
                 self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 1)
         partial = json.loads(self.snapshot.read_text())
-        bravo = partial["complexes"][1]
+        charlie = partial["complexes"][2]
+        self.assertEqual(charlie["skip_reason"], "lookup unavailable")
+        self.assertIsNone(charlie["latitude"])
         with Session(self.engine) as session:
             session.add(
                 VenueFieldPoint(
-                    venue_key=bravo["venue_key"],
-                    venue_name="Bravo Park",
+                    venue_key=charlie["venue_key"],
+                    venue_name="Charlie Park",
                     city="Tampa",
                     state="FL",
                     status="miss",
@@ -889,7 +916,7 @@ class DryRunTests(unittest.TestCase):
         ):
             with Session(self.engine) as session:
                 self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 0)
-        self.assertEqual(calls, ["Charlie Park", "Probe Open Park"])
+        self.assertEqual(calls, ["Probe Open Park"])
         finished = json.loads(self.snapshot.read_text())
         self.assertTrue(finished["complete"])
         self.assertEqual(
@@ -898,13 +925,18 @@ class DryRunTests(unittest.TestCase):
         )
         self.assertTrue(finished["complexes"][1]["skipped"])
         self.assertEqual(finished["complexes"][1]["hit_state"], "Georgia")
+        self.assertIsNone(finished["complexes"][1]["latitude"])
+        self.assertTrue(finished["complexes"][2]["skipped"])
+        self.assertEqual(finished["complexes"][2]["skip_reason"], "lookup unavailable")
+        self.assertIsNone(finished["complexes"][2]["latitude"])
         with Session(self.engine) as session:
-            pinned = session.get(VenueFieldPoint, bravo["venue_key"])
+            pinned = session.get(VenueFieldPoint, charlie["venue_key"])
             assert pinned is not None
             self.assertEqual(pinned.status, "miss")
+            self.assertEqual(pinned.pin_rule, "miss")
             self.assertIsNone(pinned.latitude)
             self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Alpha Park", "Tampa", "FL")))
-            self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Charlie Park", "Tampa", "FL")))
+            self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Bravo Park", "Tampa", "FL")))
 
     def test_a_finished_snapshot_is_not_a_resume_point(self) -> None:
         calls: list[str] = []
@@ -924,6 +956,140 @@ class DryRunTests(unittest.TestCase):
         payload = json.loads(self.snapshot.read_text())
         self.assertTrue(payload["complete"])
         self.assertEqual([row["name"] for row in payload["complexes"]], ["Probe Open Park"])
+
+    def test_exhausted_lookup_is_skipped_and_the_next_run_continues(self) -> None:
+        self._add_mls_complex("Alpha Park")
+        self._add_mls_complex("Gainesville High School - AUX", city="Northern Virginia", state="VA")
+        self._add_mls_complex("Hotel Park")
+        calls: list[str] = []
+        delays: list[float] = []
+
+        def fake(name: str, city: str, state: str) -> SoccerComplexHit:
+            calls.append(name)
+            if name == "Gainesville High School - AUX":
+                raise PlacesUnavailable()
+            if name == "Alpha Park":
+                return _hit(name + " Soccer", state="Georgia")
+            return _hit(name + " Soccer", state="FL")
+
+        def record_sleep(seconds: float) -> None:
+            delays.append(seconds)
+
+        with (
+            patch.object(script, "lookup_soccer_complex", side_effect=fake),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+            patch.object(script.time, "sleep", side_effect=record_sleep),
+            patch("sys.stdout") as stdout,
+        ):
+            lines: list[str] = []
+            stdout.write.side_effect = lambda text: lines.append(text)
+            with Session(self.engine) as session:
+                self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 1)
+        self.assertEqual(
+            calls,
+            ["Alpha Park", *["Gainesville High School - AUX"] * (len(script._LOOKUP_BACKOFF_SECONDS) + 1)],
+        )
+        self.assertEqual(delays, [0.0, *script._LOOKUP_BACKOFF_SECONDS])
+        printed = "".join(lines)
+        self.assertIn(
+            "skipped\tGainesville High School - AUX\tNorthern Virginia\tVA\t1\t\t\t\tlookup unavailable",
+            printed,
+        )
+        self.assertIn(
+            "Geoapify lookup unavailable for Gainesville High School - AUX, Northern Virginia, VA.",
+            printed,
+        )
+        self.assertIn("The next run continues after Gainesville High School - AUX.", printed)
+        self.assertIn(f"Resume with: {script.RESUME_COMMAND}", printed)
+        self.assertNotIn("--apply", printed)
+        partial = json.loads(self.snapshot.read_text())
+        self.assertFalse(partial["complete"])
+        self.assertEqual([row["name"] for row in partial["complexes"]], ["Alpha Park", "Gainesville High School - AUX"])
+        alpha = partial["complexes"][0]
+        self.assertTrue(alpha["skipped"])
+        self.assertEqual(alpha["hit_state"], "Georgia")
+        self.assertIsNone(alpha["latitude"])
+        self.assertNotIn("skip_reason", alpha)
+        gainesville = partial["complexes"][1]
+        self.assertTrue(gainesville["skipped"])
+        self.assertEqual(gainesville["skip_reason"], "lookup unavailable")
+        self.assertEqual(gainesville["hit_state"], "")
+        self.assertIsNone(gainesville["latitude"])
+        self.assertIsNone(gainesville["longitude"])
+        self.assertIn("continues after Gainesville High School - AUX", partial["note"])
+        with (
+            patch.object(script, "lookup_soccer_complex", side_effect=AssertionError("geocode")),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+        ):
+            with Session(self.engine) as session:
+                with self.assertRaises(SystemExit) as caught:
+                    script.apply_snapshot(session, self.snapshot)
+        self.assertIn("partial snapshot is not applied", str(caught.exception))
+        gainesville_key = make_venue_key("Gainesville High School - AUX", "Northern Virginia", "VA")
+        with Session(self.engine) as session:
+            self.assertIsNone(session.get(VenueFieldPoint, gainesville_key))
+            self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Alpha Park", "Tampa", "FL")))
+            self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Hotel Park", "Tampa", "FL")))
+
+        calls.clear()
+        delays.clear()
+        with (
+            patch.object(script, "lookup_soccer_complex", side_effect=fake),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+            patch.object(script.time, "sleep", side_effect=record_sleep),
+            patch("sys.stdout") as stdout,
+        ):
+            lines = []
+            stdout.write.side_effect = lambda text: lines.append(text)
+            with Session(self.engine) as session:
+                before = self._games(session)
+                self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 0)
+        resumed = "".join(lines)
+        self.assertEqual(calls, ["Hotel Park", "Probe Open Park"])
+        self.assertNotIn("retry\tGainesville High School - AUX", resumed)
+        self.assertIn(
+            "resuming after Gainesville High School - AUX completed=2 remaining=2",
+            resumed,
+        )
+        self.assertEqual(delays, [0.0])
+        finished = json.loads(self.snapshot.read_text())
+        self.assertTrue(finished["complete"])
+        self.assertEqual(
+            [row["name"] for row in finished["complexes"]],
+            ["Alpha Park", "Gainesville High School - AUX", "Hotel Park", "Probe Open Park"],
+        )
+        self.assertEqual(finished["complexes"][0]["hit_state"], "Georgia")
+        self.assertTrue(finished["complexes"][0]["skipped"])
+        self.assertIsNone(finished["complexes"][0]["latitude"])
+        skipped_lookup = finished["complexes"][1]
+        self.assertTrue(skipped_lookup["skipped"])
+        self.assertEqual(skipped_lookup["skip_reason"], "lookup unavailable")
+        self.assertIsNone(skipped_lookup["latitude"])
+        self.assertIsNone(skipped_lookup["longitude"])
+        self.assertEqual(finished["complexes"][2]["latitude"], 27.9506)
+        self.assertFalse(finished["complexes"][2]["skipped"])
+        self.assertEqual(finished["counts"], {"candidates": 4, "hits": 2, "skipped": 2, "misses": 0})
+        with (
+            patch.object(script, "lookup_soccer_complex", side_effect=AssertionError("geocode")),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+        ):
+            with Session(self.engine) as session:
+                self.assertEqual(script.apply_snapshot(session, self.snapshot), 0)
+        with Session(self.engine) as session:
+            self.assertEqual(self._games(session), before)
+            self.assertIsNone(session.get(VenueFieldPoint, gainesville_key))
+            self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Alpha Park", "Tampa", "FL")))
+            hotel = session.get(VenueFieldPoint, make_venue_key("Hotel Park", "Tampa", "FL"))
+            probe = session.get(VenueFieldPoint, make_venue_key("Probe Open Park", "Tampa", "FL"))
+            assert hotel is not None and probe is not None
+            self.assertEqual(hotel.pin_rule, "manual")
+            self.assertEqual(hotel.latitude, 27.9506)
+            self.assertEqual(probe.pin_rule, "manual")
+            ecnl = session.scalars(select(ScheduleGame).where(ScheduleGame.venue_name == "Probe ECNL Only Park")).one()
+            self.assertEqual(ecnl.city, "Tampa")
+            self.assertEqual(ecnl.state, "FL")
+            self.assertEqual(ecnl.field_name, "Keep Me")
+            self.assertEqual(ecnl.home_score, 6)
 
 
 if __name__ == "__main__":
