@@ -8,7 +8,9 @@ import { FieldMap } from "@/components/FieldMap";
 import type { MapPoint } from "@/components/fieldMap";
 import { TipVotes } from "@/components/TipVotes";
 import { Card, Chip, Crest, GoldButton, Hit, Loading, NavyHeader, Notice, Segmented } from "@/components/ui";
-import { ApiError, CLUB_SEARCH_LIMIT, fetchClubChoices, fetchClubLocations, fetchClubMap, fetchLocationDetail, postVote } from "@/lib/api";
+import { ApiError, CLUB_SEARCH_LIMIT, fetchClubLocations, fetchClubMap, fetchLocationDetail, postVote } from "@/lib/api";
+import { clubChoices } from "@/lib/catalog";
+import { useClubCatalog } from "@/lib/useCatalog";
 import { placePath, signInPath } from "@/lib/finishSignIn";
 import { formatKickoff } from "@/lib/format";
 import { categoryLabel, countLabel, scoreText, sortTips } from "@/lib/placeCopy";
@@ -78,11 +80,8 @@ export default function PlacesScreen() {
   }, [opened]);
   const clubId = picked ?? favoriteClubId;
   const query = draft.trim();
-  const search = useQuery({
-    queryKey: ["clubs", "places", query],
-    queryFn: () => fetchClubChoices(query),
-    enabled: query.length >= 2,
-  });
+  const clubCatalog = useClubCatalog();
+  const choices = useMemo(() => (query.length >= 2 ? clubChoices(clubCatalog.data, query) : []), [clubCatalog.data, query]);
   const locations = useQuery({
     queryKey: ["locations", "club", clubId, Boolean(token)],
     queryFn: () => fetchClubLocations(clubId!, token),
@@ -156,10 +155,10 @@ export default function PlacesScreen() {
         {query.length >= 2 ? (
           <ScrollView style={{ maxHeight: 200 }} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
             <View style={{ gap: 4 }}>
-              {search.isPending ? <Text style={{ color: colors.secondary }}>Searching clubs…</Text> : null}
-              {search.isError ? <Text style={{ color: colors.loss, fontWeight: "700" }}>Club search failed.</Text> : null}
-              {!search.isPending && !search.isError && (search.data ?? []).length === 0 ? <Text style={{ color: colors.secondary }}>No clubs match.</Text> : null}
-              {(search.data ?? []).slice(0, CLUB_SEARCH_LIMIT).map((item) => (
+              {clubCatalog.isPending ? <Text style={{ color: colors.secondary }}>Searching clubs…</Text> : null}
+              {clubCatalog.isError ? <Text style={{ color: colors.loss, fontWeight: "700" }}>Club search failed.</Text> : null}
+              {!clubCatalog.isPending && !clubCatalog.isError && choices.length === 0 ? <Text style={{ color: colors.secondary }}>No clubs match.</Text> : null}
+              {choices.slice(0, CLUB_SEARCH_LIMIT).map((item) => (
                 <Hit
                   key={String(item.id)}
                   label={item.name}

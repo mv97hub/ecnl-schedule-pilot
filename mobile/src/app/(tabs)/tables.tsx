@@ -4,6 +4,8 @@ import { Modal, RefreshControl, ScrollView, Text, View, type ViewStyle } from "r
 
 import { Chip, Crest, GoldButton, Hit, Loading, NavyHeader, Notice, ProjectionBar, ResultBadge, SavedDataNote, Segmented } from "@/components/ui";
 import { fetchPredicted, fetchStandings, fetchTeams, requestErrorText } from "@/lib/api";
+import { filterTeamCatalog } from "@/lib/catalog";
+import { useTeamCatalog } from "@/lib/useCatalog";
 import { AGE_GROUPS, CONFERENCES, TIERS, ageGroupsFor, divisionChipLabel, tableLeagueLabel, tiersFor, type CompetitionLeague, type LeagueGender } from "@/lib/leagues";
 import { shareText } from "@/lib/maps";
 import { conferenceNames, ordinal, ppg, shortConference, signed } from "@/lib/present";
@@ -313,17 +315,17 @@ function DivisionSheet({
   const [age, setAge] = useState(AGE_GROUPS[0]?.value ?? "U13");
   const [conference, setConference] = useState<string>(CONFERENCES[0]);
   const ages = ageGroupsFor(gender, league);
-  const roster = useQuery({
-    queryKey: ["teams", "mls-roster", gender],
-    queryFn: () => fetchTeams({ gender, league: "mls-next" }),
-    enabled: visible && league === "MLS NEXT",
-  });
+  const roster = useTeamCatalog(visible && league === "MLS NEXT");
+  const rosterRows = useMemo(
+    () => filterTeamCatalog(roster.data ?? [], { gender, league: "mls-next" }),
+    [roster.data, gender],
+  );
   const conferences = useMemo(
     () =>
       league === "MLS NEXT"
-        ? conferenceNames((roster.data ?? []).filter((team) => team.tier === tier).map((team) => team.conference))
+        ? conferenceNames(rosterRows.filter((team) => team.tier === tier).map((team) => team.conference))
         : [...CONFERENCES],
-    [league, roster.data, tier],
+    [league, rosterRows, tier],
   );
   useEffect(() => {
     if (league !== "MLS NEXT") return;

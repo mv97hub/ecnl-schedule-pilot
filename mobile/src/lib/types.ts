@@ -15,6 +15,8 @@ export type Team = {
   /** Public `/clubs/{club_key}` id. Split clubs are `{id}-{name-slug}`, not the numeric `club_id`. */
   club_key?: string | null;
   logo_url?: string | null;
+  /** `ecnl` or `mls-next`. GET /teams already sends this. */
+  league?: string;
 };
 
 export type Opponent = {
