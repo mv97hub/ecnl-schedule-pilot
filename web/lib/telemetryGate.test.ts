@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { cgroupCpuSeconds, cgroupCpuUsageSeconds } from "./cgroupCpu.ts";
 import { cgroupBytes } from "./cgroupMemory.ts";
 import { ACTIVE_TRACEPARENT } from "./traceparent.ts";
 import { shouldExportTelemetry } from "../instrumentation.ts";
@@ -13,6 +14,15 @@ test("cgroup memory skips a missing file, the word max, and a non-integer", () =
   assert.equal(cgroupBytes("42"), 42);
   assert.equal(cgroupBytes("  2048\n"), 2048);
   assert.equal(cgroupBytes("99999999999999999999"), undefined);
+});
+
+test("cgroup cpu reads usage_usec and skips a missing stat", () => {
+  assert.equal(cgroupCpuSeconds("usage_usec 2500000\nuser_usec 1\nsystem_usec 1\n"), 2.5);
+  assert.equal(cgroupCpuSeconds("usage_usec 0\n"), 0);
+  assert.equal(cgroupCpuSeconds("user_usec 1\n"), undefined);
+  assert.equal(cgroupCpuSeconds("usage_usec nope\n"), undefined);
+  assert.equal(cgroupCpuSeconds(""), undefined);
+  assert.equal(cgroupCpuUsageSeconds("/tmp/ecnl-no-such-cgroup/cpu.stat"), undefined);
 });
 
 test("telemetry stays off unless the Node runtime has an OTLP endpoint", () => {

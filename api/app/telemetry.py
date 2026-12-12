@@ -94,6 +94,14 @@ _DB_GAUGES = (
     "db.slow_statements",
     "db.statements.available",
 )
+_CGROUP_MEMORY_USAGE = "/sys/fs/cgroup/memory.current"
+_CGROUP_MEMORY_LIMIT = "/sys/fs/cgroup/memory.max"
+_CGROUP_CPU_STAT = "/sys/fs/cgroup/cpu.stat"
+_CGROUP_GAUGES = (
+    "process.cgroup.memory.usage",
+    "process.cgroup.memory.limit",
+    "process.cgroup.cpu.usage",
+)
 _SENSITIVE_KEY_PARTS = (
     "authorization",
     "cookie",
@@ -580,6 +588,8 @@ def _views():
         views.append(View(instrument_name=name, attribute_keys=_DB_METRIC_KEYS))
     for name in _DB_GAUGES:
         views.append(View(instrument_name=name, attribute_keys=set()))
+    for name in _CGROUP_GAUGES:
+        views.append(View(instrument_name=name, attribute_keys=set()))
     views.append(View(instrument_name="db.sessions", attribute_keys={"state"}))
     views.append(View(instrument_name="cron.runs", attribute_keys={"outcome"}))
     return views
@@ -714,6 +724,90 @@ def _install_db_gauges(meter) -> None:
     meter.create_observable_gauge("db.sessions", callbacks=[sessions])
 
 
+def _read_cgroup(path: str) -> str | None:
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return handle.read()
+    except (OSError, UnicodeError):
+        return None
+
+
+def _cgroup_int(text: str) -> int | None:
+    stripped = text.strip()
+    if not stripped.isdecimal():
+        return None
+    return int(stripped)
+
+
+def _cgroup_memory_usage() -> int | None:
+    text = _read_cgroup(_CGROUP_MEMORY_USAGE)
+    if text is None:
+        return None
+    return _cgroup_int(text)
+
+
+def _cgroup_memory_limit() -> int | None:
+    """Skip the limit when memory.max is missing or contains the word max."""
+
+    text = _read_cgroup(_CGROUP_MEMORY_LIMIT)
+    if text is None or "max" in text.split():
+        return None
+    return _cgroup_int(text)
+
+
+def _cgroup_cpu_seconds() -> float | None:
+    """Cumulative CPU seconds from cpu.stat usage_usec."""
+
+    text = _read_cgroup(_CGROUP_CPU_STAT)
+    if text is None:
+        return None
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] == "usage_usec" and parts[1].isdecimal():
+            return int(parts[1]) / 1_000_000
+    return None
+
+
+def _install_cgroup_gauges(meter) -> None:
+    """Container memory and CPU for the API process. No route, URL, or team labels."""
+
+    from opentelemetry.metrics import Observation
+
+    def memory_usage(_options):
+        value = _cgroup_memory_usage()
+        if value is not None:
+            yield Observation(value)
+
+    def memory_limit(_options):
+        value = _cgroup_memory_limit()
+        if value is not None:
+            yield Observation(value)
+
+    def cpu_usage(_options):
+        value = _cgroup_cpu_seconds()
+        if value is not None:
+            yield Observation(value)
+
+    meter.create_observable_gauge(
+        "process.cgroup.memory.usage",
+        callbacks=[memory_usage],
+        unit="By",
+        description="cgroup memory.current",
+    )
+    meter.create_observable_gauge(
+        "process.cgroup.memory.limit",
+        callbacks=[memory_limit],
+        unit="By",
+        description="cgroup memory.max",
+    )
+    meter.create_observable_gauge(
+        "process.cgroup.cpu.usage",
+        callbacks=[cpu_usage],
+        unit="s",
+        description="Cumulative cgroup CPU time from cpu.stat usage_usec",
+    )
+
+
 def _apply_env_defaults() -> None:
     for key, value in _ENV_DEFAULTS.items():
         os.environ.setdefault(key, value)
@@ -758,6 +852,8 @@ def _install(*, cron: bool) -> None:
         _state["cron_counter"] = meter.create_counter("cron.runs", unit="1", description="Completed cron runs")
     else:
         _install_db_gauges(meter)
+        # The four crons are short-lived. Container gauges stay on the API process.
+        _install_cgroup_gauges(meter)
 
     logger_provider = LoggerProvider(resource=resource)
     logger_provider.add_log_record_processor(BatchLogRecordProcessor(log_exporter))
