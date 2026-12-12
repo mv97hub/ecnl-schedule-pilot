@@ -6,7 +6,9 @@ import { Modal, RefreshControl, ScrollView, Text, TextInput, View } from "react-
 
 import { KindBadge } from "@/components/KindBadge";
 import { Chip, Crest, GoldButton, Hit, Loading, NavyHeader, Notice, OutlineButton, ResultBadge, SavedDataNote, Segmented } from "@/components/ui";
-import { fetchSchedule, fetchTeams } from "@/lib/api";
+import { fetchSchedule, fetchTeams, requestErrorText } from "@/lib/api";
+import { filterTeamCatalog } from "@/lib/catalog";
+import { useTeamCatalog } from "@/lib/useCatalog";
 import { EVENT_FILTERS, eventKind, kindWord } from "@/lib/competitionKind";
 import { clubPlacesPath } from "@/lib/finishSignIn";
 import { formatKickoff, scheduleChipLabel, teamDisplayLabel } from "@/lib/format";
@@ -289,21 +291,28 @@ function BrowseSheet({ visible, onClose, onPick }: { visible: boolean; onClose: 
   const [age, setAge] = useState("U13");
   const [conference, setConference] = useState<string>(CONFERENCES[0]);
   const [draft, setDraft] = useState("");
-  const search = useQuery({
-    queryKey: ["browse", league, gender, age, tier, draft],
-    queryFn: () => fetchTeams({ q: draft.trim().length >= 2 ? draft : undefined, gender, ageGroup: age, tier, league: leagueQuery(league) }),
-    enabled: visible,
-  });
+  const catalog = useTeamCatalog(visible);
+  const matched = useMemo(
+    () =>
+      filterTeamCatalog(catalog.data ?? [], {
+        q: draft.trim().length >= 2 ? draft : undefined,
+        gender,
+        ageGroup: age,
+        tier,
+        league: leagueQuery(league),
+      }),
+    [catalog.data, draft, gender, age, tier, league],
+  );
   const conferences = useMemo(
-    () => (league === "MLS NEXT" ? conferenceNames((search.data ?? []).map((team) => team.conference)) : [...CONFERENCES]),
-    [league, search.data],
+    () => (league === "MLS NEXT" ? conferenceNames(matched.map((team) => team.conference)) : [...CONFERENCES]),
+    [league, matched],
   );
   useEffect(() => {
     if (league !== "MLS NEXT") return;
     if (conferences.length === 0) return;
     if (!conferences.includes(conference)) setConference(conferences[0]);
   }, [league, conference, conferences]);
-  const rows = (search.data ?? []).filter((team) => shortConference(team.conference) === conference);
+  const rows = matched.filter((team) => shortConference(team.conference) === conference);
 
   function chooseLeague(next: CompetitionLeague) {
     setLeague(next);
@@ -346,6 +355,8 @@ function BrowseSheet({ visible, onClose, onPick }: { visible: boolean; onClose: 
           placeholderTextColor={colors.secondary}
           style={{ minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.white, paddingHorizontal: 12, color: colors.ink }}
         />
+        {catalog.isPending ? <Text style={{ color: colors.secondary }}>Loading teams.</Text> : null}
+        {catalog.isError ? <Text style={{ color: colors.loss, fontWeight: "700" }}>{requestErrorText(catalog.error)}</Text> : null}
         {rows.slice(0, 20).map((team) => (
           <Hit key={team.id} label={teamDisplayLabel(team)} onPress={() => onPick(team.id)} style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
             <Crest uri={team.logo_url} name={team.name} size={32} />

@@ -9,8 +9,9 @@ import { Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 
 import { enableFavoriteSync } from "@/lib/accountFavorites";
+import { warmCatalogs } from "@/lib/api";
 import { loadAccount } from "@/lib/loadAccount";
-import { QUERY_MAX_AGE, queryClient, queryPersister } from "@/lib/queryClient";
+import { QUERY_MAX_AGE, queryClient, queryPersister, shouldPersistQuery } from "@/lib/queryClient";
 import { ensureProfileKey } from "@/lib/profileKey";
 import { useAccount } from "@/store/account";
 import { useFavorites } from "@/store/favorites";
@@ -49,6 +50,7 @@ export default function RootLayout() {
   const onNavyHeader = segments[0] === "(tabs)" || segments[0] === "place";
 
   useEffect(() => {
+    warmCatalogs();
     void ensureProfileKey();
     let started = false;
     const finish = () => {
@@ -68,7 +70,10 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.bone }}>
-      <PersistQueryClientProvider client={queryClient} persistOptions={{ persister: queryPersister, maxAge: QUERY_MAX_AGE }}>
+      <PersistQueryClientProvider
+        client={queryClient}
+        persistOptions={{ persister: queryPersister, maxAge: QUERY_MAX_AGE, dehydrateOptions: { shouldDehydrateQuery: shouldPersistQuery } }}
+      >
         <StatusBar style={onNavyHeader ? "light" : "dark"} />
         <Stack
           screenOptions={{

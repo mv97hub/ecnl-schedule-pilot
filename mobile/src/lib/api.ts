@@ -1,6 +1,16 @@
 import Constants from "expo-constants";
 import { Platform } from "react-native";
 
+import {
+  clubChoices,
+  filterClubs,
+  filterTeamCatalog,
+  loadClubCatalog,
+  loadTeamCatalog,
+  mergeTeamLists,
+  type ClubCatalog,
+  type ClubSearchRow,
+} from "@/lib/catalog";
 import { clubsQuery, predictedQuery, standingsQuery, teamsQuery, type LeagueGender } from "@/lib/leagues";
 import { phoneClient } from "@/lib/phoneClient";
 import { traceparent } from "@/lib/traceparent";
@@ -125,6 +135,43 @@ export function requestErrorText(error: unknown): string {
   return "Request failed.";
 }
 
+function downloadTeamCatalog(): Promise<Team[]> {
+  const lists = [
+    request<Team[]>(`/teams?${teamsQuery({ gender: "boys" })}`),
+    request<Team[]>(`/teams?${teamsQuery({ gender: "girls" })}`),
+    request<Team[]>(`/teams?${teamsQuery({ gender: "boys", league: "mls-next" })}`),
+    request<Team[]>(`/teams?${teamsQuery({ gender: "girls", league: "mls-next" })}`),
+  ];
+  return Promise.all(lists).then((groups) => mergeTeamLists(groups));
+}
+
+function downloadClubCatalog(): Promise<ClubCatalog> {
+  return Promise.all([
+    request<ClubListItem[]>(`/clubs?${clubsQuery()}`),
+    request<ClubListItem[]>(`/clubs?${clubsQuery(undefined, "mls-next")}`),
+  ]).then(([ecnl, mls]) => ({ ecnl, mls }));
+}
+
+/** The team list for this process. Callers share one download. */
+export function ensureTeamCatalog(): Promise<Team[]> {
+  return loadTeamCatalog(downloadTeamCatalog);
+}
+
+/** The club list for this process. Callers share one download. */
+export function ensureClubCatalog(): Promise<ClubCatalog> {
+  return loadClubCatalog(downloadClubCatalog);
+}
+
+/** Start both catalogs. The caller keeps going; this does not block the home screen. */
+export function warmCatalogs(): void {
+  void ensureTeamCatalog().catch(() => undefined);
+  void ensureClubCatalog().catch(() => undefined);
+}
+
+/**
+ * A list or a search reads the process catalog.
+ * An id lookup stays on GET /teams so home, schedules, and logos do not wait on that download.
+ */
 export function fetchTeams(options?: {
   q?: string;
   gender?: LeagueGender;
@@ -133,11 +180,14 @@ export function fetchTeams(options?: {
   ids?: number[];
   league?: "mls-next";
 }): Promise<Team[]> {
-  const query = teamsQuery(options);
-  return request<Team[]>(`/teams${query ? `?${query}` : ""}`).then((rows) => {
-    if (!options?.tier) return rows;
-    return rows.filter((row) => (row.tier ?? "ECNL") === options.tier);
-  });
+  if (options?.ids?.length) {
+    const query = teamsQuery(options);
+    return request<Team[]>(`/teams${query ? `?${query}` : ""}`).then((rows) => {
+      if (!options.tier) return rows;
+      return rows.filter((row) => (row.tier ?? "ECNL") === options.tier);
+    });
+  }
+  return ensureTeamCatalog().then((rows) => filterTeamCatalog(rows, options));
 }
 
 export function fetchSchedule(teamId: number, filter: ScheduleFilter): Promise<ScheduleResponse> {
@@ -157,11 +207,7 @@ export function fetchDashboard(teamIds: number[], clubId: string | null): Promis
   return request<MobileDashboard>(`/mobile/dashboard${query ? `?${query}` : ""}`);
 }
 
-export function fetchClubs(q?: string, league?: "mls-next"): Promise<ClubListItem[]> {
-  return request<ClubListItem[]>(`/clubs?${clubsQuery(q, league)}`);
-}
-
-export type ClubSearchRow = ClubListItem & { league: "ECNL" | "MLS NEXT" };
+export type { ClubSearchRow };
 
 /**
  * How many clubs a phone search list shows.
@@ -169,21 +215,14 @@ export type ClubSearchRow = ClubListItem & { league: "ECNL" | "MLS NEXT" };
  */
 export const CLUB_SEARCH_LIMIT = 20;
 
-/**
- * An empty query stays the ECNL club list. A typed name also asks for MLS NEXT
- * and tags each row with the request that returned it.
- */
-export async function fetchClubChoices(q?: string): Promise<ClubSearchRow[]> {
-  const needle = q?.trim() ?? "";
-  if (!needle) {
-    const rows = await fetchClubs();
-    return rows.map((item) => ({ ...item, league: "ECNL" as const }));
-  }
-  const [ecnlRows, mlsRows] = await Promise.all([fetchClubs(needle), fetchClubs(needle, "mls-next")]);
-  return [
-    ...ecnlRows.map((item) => ({ ...item, league: "ECNL" as const })),
-    ...mlsRows.map((item) => ({ ...item, league: "MLS NEXT" as const })),
-  ].sort((left, right) => left.name.localeCompare(right.name) || left.league.localeCompare(right.league) || String(left.id).localeCompare(String(right.id)));
+/** Clubs from the process catalog. A typed name filters that copy. */
+export function fetchClubs(q?: string, league?: "mls-next"): Promise<ClubListItem[]> {
+  return ensureClubCatalog().then((catalog) => filterClubs(league === "mls-next" ? catalog.mls : catalog.ecnl, q));
+}
+
+/** Search rows from the process club catalog. */
+export function fetchClubChoices(q?: string): Promise<ClubSearchRow[]> {
+  return ensureClubCatalog().then((catalog) => clubChoices(catalog, q));
 }
 
 export function fetchClub(clubKey: string): Promise<ClubDetail> {

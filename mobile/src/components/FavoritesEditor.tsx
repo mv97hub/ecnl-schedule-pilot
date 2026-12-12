@@ -1,11 +1,13 @@
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import { Keyboard, ScrollView, Text, TextInput, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 
 import { Chip, Crest, Hit, OutlineButton } from "@/components/ui";
 import { useAccount } from "@/store/account";
-import { CLUB_SEARCH_LIMIT, fetchClub, fetchClubChoices, fetchTeams, requestErrorText } from "@/lib/api";
+import { CLUB_SEARCH_LIMIT, fetchClub, requestErrorText } from "@/lib/api";
+import { clubChoices, filterTeamCatalog } from "@/lib/catalog";
 import { favoriteSlotLabel, tableLeagueLabel } from "@/lib/leagues";
+import { useClubCatalog, useTeamCatalog } from "@/lib/useCatalog";
 import { MAX_FAVORITE_TEAMS, useFavorites } from "@/store/favorites";
 import { colors } from "@/theme";
 
@@ -30,15 +32,6 @@ function press(action: () => void): () => void {
   };
 }
 
-function useDebounced(value: string): string {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(value.trim()), 250);
-    return () => clearTimeout(timer);
-  }, [value]);
-  return settled;
-}
-
 export function FavoritesEditor() {
   const syncNote = useAccount((state) => state.favoritesSyncNote);
   const clubId = useFavorites((state) => state.favoriteClubId);
@@ -48,24 +41,19 @@ export function FavoritesEditor() {
   const removeTeam = useFavorites((state) => state.removeTeam);
   const moveTeam = useFavorites((state) => state.moveTeam);
   const [clubDraft, setClubDraft] = useState("");
-  const clubQueryText = useDebounced(clubDraft);
-
-  const clubs = useQuery({
-    queryKey: ["clubs", clubQueryText],
-    queryFn: () => fetchClubChoices(clubQueryText),
-  });
+  const clubQueryText = clubDraft.trim();
+  const clubCatalog = useClubCatalog();
+  const teamCatalog = useTeamCatalog();
+  const clubRows = useMemo(() => clubChoices(clubCatalog.data, clubQueryText), [clubCatalog.data, clubQueryText]);
   const club = useQuery({
     queryKey: ["club", clubId],
     queryFn: () => fetchClub(clubId!),
     enabled: !!clubId,
   });
-  const savedTeams = useQuery({
-    queryKey: ["teams", "ids", teamIds],
-    queryFn: () => fetchTeams({ ids: teamIds }),
-    enabled: teamIds.length > 0,
-  });
-
-  const byId = new Map((savedTeams.data ?? []).map((team) => [team.id, team]));
+  const byId = useMemo(() => {
+    const rows = filterTeamCatalog(teamCatalog.data ?? [], { ids: teamIds });
+    return new Map(rows.map((team) => [team.id, team]));
+  }, [teamCatalog.data, teamIds]);
   const full = teamIds.length >= MAX_FAVORITE_TEAMS;
   const clubResultsOpen = !clubId || clubDraft.trim().length > 0;
 
@@ -80,7 +68,7 @@ export function FavoritesEditor() {
         </Text>
       </View>
       <Text style={{ color: colors.secondary }}>Select your favorite club and teams to populate your home page.</Text>
-      {savedTeams.isError ? <Text style={{ color: colors.loss, fontWeight: "700" }}>{requestErrorText(savedTeams.error)}</Text> : null}
+      {teamCatalog.isError ? <Text style={{ color: colors.loss, fontWeight: "700" }}>{requestErrorText(teamCatalog.error)}</Text> : null}
       {teamIds.length === 0 ? <Text style={{ color: colors.secondary }}>No teams yet.</Text> : null}
       {teamIds.map((id, index) => {
         const team = byId.get(id);
@@ -132,14 +120,14 @@ export function FavoritesEditor() {
           style={inputStyle}
         />
         {clubResultsOpen ? (
-          clubs.isError ? (
-            <Text style={{ color: colors.gold, fontWeight: "700" }}>{requestErrorText(clubs.error)}</Text>
-          ) : clubQueryText.length > 0 && clubs.isFetched && !clubs.isFetching && (clubs.data ?? []).length === 0 ? (
+          clubCatalog.isError ? (
+            <Text style={{ color: colors.gold, fontWeight: "700" }}>{requestErrorText(clubCatalog.error)}</Text>
+          ) : clubQueryText.length > 0 && clubCatalog.isSuccess && clubRows.length === 0 ? (
             <Text style={{ color: colors.white, fontWeight: "700" }}>No clubs found</Text>
           ) : (
             <ScrollView style={{ maxHeight: 8 * 44 + 7 * 10 }} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
               <View style={{ gap: 10 }}>
-                {(clubs.data ?? []).slice(0, CLUB_SEARCH_LIMIT).map((item) => (
+                {clubRows.slice(0, CLUB_SEARCH_LIMIT).map((item) => (
                   <Hit
                     key={String(item.id)}
                     label={`Choose ${item.name}`}

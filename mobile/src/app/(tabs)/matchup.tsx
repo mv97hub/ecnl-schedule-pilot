@@ -9,6 +9,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KindBadge } from "@/components/KindBadge";
 import { Card, Chip, Crest, EdgeMeter, GoldButton, Hit, Loading, Notice, PreferencesButton, ResultBadge, SavedDataNote, Segmented } from "@/components/ui";
 import { fetchDashboard, fetchHeadToHead, fetchTeams, requestErrorText, websiteOrigin } from "@/lib/api";
+import { filterTeamCatalog } from "@/lib/catalog";
+import { useTeamCatalog } from "@/lib/useCatalog";
 import { commonPlace, eventKind, kindWord } from "@/lib/competitionKind";
 import { teamDisplayLabel } from "@/lib/format";
 import { matchupSearch } from "@/lib/formatShareText";
@@ -438,26 +440,26 @@ function TeamSheet({
   const activeTier = tierChoices.some((item) => item === tier) ? tier : tierChoices[0];
   const ages = ageGroupsFor(who, which);
   const activeAge = ages.some((item) => item.value === age) ? age : (ages[0]?.value ?? "U13");
-  const roster = useQuery({
-    queryKey: ["matchup-roster", who, which],
-    queryFn: () => fetchTeams({ gender: who, league: leagueQuery(which) }),
-    enabled: visible,
-  });
+  const roster = useTeamCatalog(visible);
+  const rosterRows = useMemo(
+    () => filterTeamCatalog(roster.data ?? [], { gender: who, league: leagueQuery(which) }),
+    [roster.data, who, which],
+  );
   const conferences = useMemo(
-    () => pickerConferences(which, roster.data ?? [], activeTier),
-    [which, roster.data, activeTier],
+    () => pickerConferences(which, rosterRows, activeTier),
+    [which, rosterRows, activeTier],
   );
   const activeConference = conferences.includes(conference) ? conference : (conferences[0] ?? "");
   const rows = useMemo(
     () =>
-      filterMatchupTeams(roster.data ?? [], {
+      filterMatchupTeams(rosterRows, {
         league: which,
         tier: activeTier,
         ageGroup: activeAge,
         conference: which === "ECNL" ? activeConference : undefined,
         query: draft,
       }),
-    [roster.data, which, activeTier, activeAge, activeConference, draft],
+    [rosterRows, which, activeTier, activeAge, activeConference, draft],
   );
 
   function chooseLeague(next: CompetitionLeague) {
