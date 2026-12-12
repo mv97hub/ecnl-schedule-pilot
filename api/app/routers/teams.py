@@ -2,16 +2,25 @@ from typing import Annotated
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.clubs import public_club_keys
-from app.database import get_session
+from app.database import engine, get_session
 from app.ingestion.normalizer import public_competition_kind, public_venue_type
 from app.logos import club_logos
 from app.models import ScheduleGame as Game, ScheduleTeam as Team
 from app.schemas import OpponentOut, ScheduleGameOut, ScheduleResponse, TeamOut, TeamRecordSummary
 from app.standings import conference_rank, league_key, league_tiers, normalize_gender, public_league, short_conference
+from app.team_catalog import (
+    CatalogKey,
+    encode_team_catalog,
+    get_catalog,
+    latest_schedule_success,
+    note_schedule_finish,
+    store_catalog,
+)
 
 router = APIRouter()
 
@@ -63,36 +72,15 @@ def _gender(value: str) -> str:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.get("/teams", response_model=list[TeamOut])
-def list_teams(
-    session: Annotated[Session, Depends(get_session)],
-    q: Annotated[str | None, Query(description="Case-insensitive substring of the team name")] = None,
-    age_group: Annotated[str | None, Query(description="U13, U14, U15, U16, U17, or U18/19")] = None,
-    gender: Annotated[str | None, Query(description="boys or girls. Defaults to boys unless ids is set.")] = None,
-    ids: Annotated[str | None, Query(description="Comma-separated team ids, for example 53,108")] = None,
-    league: Annotated[str | None, Query(description="ecnl or mls-next. Omitted stays on ECNL and ECNL-RL.")] = None,
+def _load_teams(
+    session: Session,
+    *,
+    chosen: str | None,
+    q: str | None,
+    age_group: str | None,
+    requested: list[int],
+    league: str | None,
 ) -> list[TeamOut]:
-    try:
-        chosen_league = league_key(league)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    ages = MLS_AGE_GROUPS if chosen_league == "mls-next" else AGE_GROUPS
-    if age_group is not None and age_group not in ages:
-        detail = (
-            "age_group must be U13, U14, U15, U16, U17, or U19"
-            if chosen_league == "mls-next"
-            else "age_group must be U13, U14, U15, U16, U17, or U18/19"
-        )
-        raise HTTPException(status_code=400, detail=detail)
-    requested = parse_team_ids(ids, limit=MAX_TEAM_IDS)
-    chosen: str | None
-    if gender is not None and gender.strip():
-        chosen = _gender(gender)
-    elif requested:
-        chosen = None
-    else:
-        chosen = "boys"
-
     statement = select(Team)
     if chosen is not None:
         statement = statement.where(Team.gender == chosen)
@@ -128,6 +116,69 @@ def list_teams(
         )
         for team in teams
     ]
+
+
+def _catalog_key(
+    chosen: str | None,
+    league: str,
+    age_group: str | None,
+    requested: list[int],
+    q: str | None,
+) -> CatalogKey | None:
+    """The picker catalog key, or None for a search or an id lookup.
+
+    Omitted gender is boys, and omitted league is already normalized to ecnl,
+    so those requests share one catalog. `q` and `ids` are not the full list.
+    """
+
+    if requested or (q and q.strip()) or chosen is None:
+        return None
+    return CatalogKey(gender=chosen, league=league, age_group=age_group or "")
+
+
+@router.get("/teams", response_model=list[TeamOut])
+def list_teams(
+    q: Annotated[str | None, Query(description="Case-insensitive substring of the team name")] = None,
+    age_group: Annotated[str | None, Query(description="U13, U14, U15, U16, U17, or U18/19")] = None,
+    gender: Annotated[str | None, Query(description="boys or girls. Defaults to boys unless ids is set.")] = None,
+    ids: Annotated[str | None, Query(description="Comma-separated team ids, for example 53,108")] = None,
+    league: Annotated[str | None, Query(description="ecnl or mls-next. Omitted stays on ECNL and ECNL-RL.")] = None,
+) -> Response:
+    try:
+        chosen_league = league_key(league)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    ages = MLS_AGE_GROUPS if chosen_league == "mls-next" else AGE_GROUPS
+    if age_group is not None and age_group not in ages:
+        detail = (
+            "age_group must be U13, U14, U15, U16, U17, or U19"
+            if chosen_league == "mls-next"
+            else "age_group must be U13, U14, U15, U16, U17, or U18/19"
+        )
+        raise HTTPException(status_code=400, detail=detail)
+    requested = parse_team_ids(ids, limit=MAX_TEAM_IDS)
+    chosen: str | None
+    if gender is not None and gender.strip():
+        chosen = _gender(gender)
+    elif requested:
+        chosen = None
+    else:
+        chosen = "boys"
+
+    key = _catalog_key(chosen, chosen_league, age_group, requested, q)
+    if key is not None:
+        cached = get_catalog(key)
+        if cached is not None:
+            return Response(content=cached, media_type="application/json")
+
+    with Session(engine) as session:
+        teams = _load_teams(session, chosen=chosen, q=q, age_group=age_group, requested=requested, league=league)
+        finish = latest_schedule_success(session) if key is not None else None
+    body = encode_team_catalog(teams)
+    if key is not None:
+        store_catalog(key, body)
+        note_schedule_finish(finish)
+    return Response(content=body, media_type="application/json")
 
 
 def _marker(goals_for: int, goals_against: int) -> str:
