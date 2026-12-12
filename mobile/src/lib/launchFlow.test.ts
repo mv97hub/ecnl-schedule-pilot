@@ -23,17 +23,20 @@ test("launch sign-in stays first and skip opens the favorites chooser", () => {
   assert.match(signIn, /router\.replace\("\/onboarding"\)/);
 });
 
-test("favorites chooser leads with Done, then saved teams, then the club", () => {
+test("favorites chooser puts Done after the club list and team picks", () => {
   const editor = readFileSync(new URL("../components/FavoritesEditor.tsx", import.meta.url), "utf8");
   const onboarding = readFileSync(new URL("../app/onboarding.tsx", import.meta.url), "utf8");
   const profile = readFileSync(new URL("../app/favorites.tsx", import.meta.url), "utf8");
-  const done = editor.indexOf("doneLabel");
   const teams = editor.indexOf(">Teams<");
   const club = editor.indexOf(">CLUB<");
   const clubTeams = editor.indexOf("Teams in this club");
-  assert.ok(done > 0 && done < teams && teams < club && club < clubTeams);
+  assert.ok(teams > 0 && teams < club && club < clubTeams);
+  assert.doesNotMatch(editor, /GoldButton|onDone|doneLabel/);
   assert.doesNotMatch(editor, /Search the league|Team name|setGender|setLeague/);
-  assert.match(onboarding, /FavoritesEditor onDone=\{finish\}/);
+  const editorUse = onboarding.indexOf("<FavoritesEditor");
+  const legal = onboarding.indexOf("<LegalLinks");
+  const done = onboarding.indexOf('GoldButton label="Done"');
+  assert.ok(editorUse > 0 && editorUse < legal && legal < done);
   assert.match(onboarding, /Pick a favorite club and up to 4 teams\./);
   assert.doesNotMatch(onboarding, /Slot 1 is the default/);
   assert.doesNotMatch(onboarding, /Skip for now|setStep/);

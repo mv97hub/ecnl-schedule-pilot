@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Keyboard, ScrollView, Text, TextInput, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 
-import { Chip, Crest, GoldButton, Hit, OutlineButton } from "@/components/ui";
+import { Chip, Crest, Hit, OutlineButton } from "@/components/ui";
 import { useAccount } from "@/store/account";
 import { CLUB_SEARCH_LIMIT, fetchClub, fetchClubChoices, fetchTeams, requestErrorText } from "@/lib/api";
 import { favoriteSlotLabel, tableLeagueLabel } from "@/lib/leagues";
@@ -39,13 +39,7 @@ function useDebounced(value: string): string {
   return settled;
 }
 
-export function FavoritesEditor({
-  onDone,
-  doneLabel = "Done",
-}: {
-  onDone?: () => void;
-  doneLabel?: string;
-}) {
+export function FavoritesEditor() {
   const syncNote = useAccount((state) => state.favoritesSyncNote);
   const clubId = useFavorites((state) => state.favoriteClubId);
   const teamIds = useFavorites((state) => state.favoriteTeamIds);
@@ -76,7 +70,6 @@ export function FavoritesEditor({
 
   return (
     <View style={{ gap: 16 }}>
-      {onDone ? <GoldButton label={doneLabel} onPress={press(onDone)} /> : null}
       {syncNote ? <Text style={{ color: colors.ink, lineHeight: 20 }}>{syncNote}</Text> : null}
 
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
