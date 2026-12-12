@@ -34,10 +34,13 @@ test("favorites chooser puts Done after the club list and team picks", () => {
   assert.doesNotMatch(editor, /GoldButton|onDone|doneLabel/);
   assert.doesNotMatch(editor, /Search the league|Team name|setGender|setLeague/);
   const editorUse = onboarding.indexOf("<FavoritesEditor");
-  const legal = onboarding.indexOf("<LegalLinks");
   const done = onboarding.indexOf('GoldButton label="Done"');
-  assert.ok(editorUse > 0 && editorUse < legal && legal < done);
+  const disclaimer = onboarding.indexOf("{APP_DESCRIPTION}");
+  const legal = onboarding.indexOf("<LegalLinks");
+  assert.ok(editorUse > 0 && editorUse < done && done < disclaimer && disclaimer < legal);
   assert.match(onboarding, /Pick a favorite club and up to 4 teams\./);
+  const theme = readFileSync(new URL("../theme.ts", import.meta.url), "utf8");
+  assert.match(theme, /schedule companion for ECNL and MLS Next families\. It is not affiliated with, endorsed by, or sponsored by ECNL or MLS Next\./);
   assert.doesNotMatch(onboarding, /Slot 1 is the default/);
   assert.doesNotMatch(onboarding, /Skip for now|setStep/);
   assert.doesNotMatch(profile, /Team calendar/);
