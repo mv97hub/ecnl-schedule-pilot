@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from app.field_gaps import unpinned_mls_complexes
 from app.locations import make_venue_key
 from app.models import ScheduleGame, ScheduleTeam, VenueFieldPoint
-from app.places import PlacesUnavailable, SoccerComplexHit, lookup_soccer_complex, soccer_complex_query, states_match
+from app.places import PlacesUnavailable, SoccerComplexHit, lookup_soccer_complex, names_match, soccer_complex_query, states_match
 from app import places
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "dry_run_mls_complex_pins.py"
@@ -176,6 +176,246 @@ class SoccerQueryTests(unittest.TestCase):
 
         with patch("app.places._geocode_rows", side_effect=fake), patch("app.places._get", side_effect=AssertionError("geocode")):
             self.assertIsNone(lookup_soccer_complex("Probe Open Park", "Tampa", "FL"))
+
+
+def _place(
+    name: str,
+    city: str,
+    state: str,
+    hit_name: str,
+    address: str,
+    hit_state: str,
+    kind: str,
+) -> dict:
+    return {
+        "name": name,
+        "city": city,
+        "state": state,
+        "top_hit_name": hit_name,
+        "formatted_address": address,
+        "hit_state": hit_state,
+        "geocode_kind": kind,
+    }
+
+
+class PlaceNameTests(unittest.TestCase):
+    def test_a_street_trail_town_or_other_city_is_not_the_complex(self) -> None:
+        self.assertTrue(names_match("Florham Park", "Florham Park Drive"))
+        self.assertTrue(names_match("Woodland High School", "Woodland High School"))
+        self.assertTrue(names_match("Somers Point", "Somers Point"))
+        cases = [
+            (
+                "voigt trail",
+                _place(
+                    "Voigt Soccer Park SunAnt",
+                    "Brookfield",
+                    "WI",
+                    "Soccer Park Trail",
+                    "Soccer Park Trail, Union Grove, WI 53182, United States",
+                    "WI",
+                    "venue",
+                ),
+                "street or trail",
+            ),
+            (
+                "wsfs town",
+                _place(
+                    "WSFS Bank SportsPlex",
+                    "Somers Point",
+                    "NJ",
+                    "Somers Point",
+                    "Somers Point, NJ 08244, United States",
+                    "NJ",
+                    "city",
+                ),
+                "town or city center",
+            ),
+            (
+                "somers point itself",
+                _place(
+                    "Somers Point",
+                    "Somers Point",
+                    "NJ",
+                    "Somers Point",
+                    "Somers Point, NJ 08244, United States",
+                    "NJ",
+                    "venue",
+                ),
+                "town or city center",
+            ),
+            (
+                "eastpointe circle",
+                _place(
+                    "Zion's Bank Indoor East",
+                    "North Salt Lake",
+                    "UT",
+                    "Eastpointe Circle",
+                    "Eastpointe Circle, North Salt Lake, UT 84054, United States",
+                    "UT",
+                    "venue",
+                ),
+                "street or trail",
+            ),
+            (
+                "west 2600 west",
+                _place(
+                    "Zion's Bank Indoor West",
+                    "Herriman",
+                    "UT",
+                    "West 2600 West",
+                    "West 2600 West, Herriman, UT 84096, United States",
+                    "UT",
+                    "venue",
+                ),
+                "street or trail",
+            ),
+            (
+                "north salt lake center",
+                _place(
+                    "Zion's Bank Indoor West",
+                    "North Salt Lake",
+                    "UT",
+                    "North Salt Lake City Center",
+                    "North Salt Lake City Center, North Salt Lake, UT 84054, United States",
+                    "UT",
+                    "venue",
+                ),
+                "town or city center",
+            ),
+            (
+                "woodland pregnall",
+                _place(
+                    "Woodland High School",
+                    "Charleston",
+                    "SC",
+                    "Woodland High School",
+                    "Woodland High School, Pregnall, SC 29445, United States",
+                    "SC",
+                    "venue",
+                ),
+                "different city",
+            ),
+            (
+                "episcopal trail",
+                _place(
+                    "Episcopal",
+                    "Alexandria",
+                    "VA",
+                    "Lancaster County Trail",
+                    "Lancaster County Trail, Lancaster, VA 22503, United States",
+                    "VA",
+                    "venue",
+                ),
+                "street or trail",
+            ),
+            (
+                "falzone lane",
+                _place(
+                    "Falzone",
+                    "Manitowoc",
+                    "WI",
+                    "Field Lane",
+                    "Field Lane, Chilton, WI 53014, United States",
+                    "WI",
+                    "venue",
+                ),
+                "street or trail",
+            ),
+            (
+                "florham drive",
+                _place(
+                    "Florham Park",
+                    "Austin",
+                    "TX",
+                    "Florham Park Drive",
+                    "Florham Park Drive, Austin, TX 78731, United States",
+                    "TX",
+                    "venue",
+                ),
+                "street or trail",
+            ),
+            (
+                "brookfield complex",
+                _place(
+                    "Brookfield Soccer Complex",
+                    "Brookfield",
+                    "WI",
+                    "Brookfield Soccer Complex",
+                    "Brookfield Soccer Complex, 1000 Soccer Park Dr, Brookfield, WI 53045, United States",
+                    "WI",
+                    "venue",
+                ),
+                None,
+            ),
+            (
+                "florham the field",
+                _place(
+                    "Florham Park",
+                    "Austin",
+                    "TX",
+                    "Florham Park",
+                    "Florham Park, Austin, TX 78731, United States",
+                    "TX",
+                    "venue",
+                ),
+                None,
+            ),
+            (
+                "woodland charleston",
+                _place(
+                    "Woodland High School",
+                    "Charleston",
+                    "SC",
+                    "Woodland High School",
+                    "Woodland High School, Charleston, SC 29407, United States",
+                    "SC",
+                    "venue",
+                ),
+                None,
+            ),
+            (
+                "wsfs the plex",
+                _place(
+                    "WSFS Bank SportsPlex",
+                    "Somers Point",
+                    "NJ",
+                    "WSFS Bank SportsPlex",
+                    "WSFS Bank SportsPlex, Somers Point, NJ 08244, United States",
+                    "NJ",
+                    "venue",
+                ),
+                None,
+            ),
+            (
+                "zion west the field",
+                _place(
+                    "Zion's Bank Indoor West",
+                    "Herriman",
+                    "UT",
+                    "Zion's Bank Indoor West",
+                    "Zion's Bank Indoor West, Herriman, UT 84096, United States",
+                    "UT",
+                    "venue",
+                ),
+                None,
+            ),
+            (
+                "voigt the park",
+                _place(
+                    "Voigt Soccer Park",
+                    "Brookfield",
+                    "WI",
+                    "Voigt Soccer Park",
+                    "Voigt Soccer Park, Brookfield, WI 53045, United States",
+                    "WI",
+                    "venue",
+                ),
+                None,
+            ),
+        ]
+        for label, row, expected in cases:
+            with self.subTest(label):
+                self.assertEqual(script._place_skip_reason(row), expected)
 
 
 class DryRunTests(unittest.TestCase):
@@ -1090,6 +1330,299 @@ class DryRunTests(unittest.TestCase):
             self.assertEqual(ecnl.state, "FL")
             self.assertEqual(ecnl.field_name, "Keep Me")
             self.assertEqual(ecnl.home_score, 6)
+
+    def test_dry_run_skips_a_street_and_a_different_city(self) -> None:
+        self._add_mls_complex("Florham Park", "Austin", "TX")
+        self._add_mls_complex("Woodland High School", "Charleston", "SC")
+
+        def fake(name: str, city: str, state: str) -> SoccerComplexHit:
+            if name == "Florham Park":
+                return SoccerComplexHit(
+                    name="Florham Park Drive",
+                    formatted_address="Florham Park Drive, Austin, TX 78731, United States",
+                    latitude=30.35,
+                    longitude=-97.75,
+                    place_id=None,
+                    kind="venue",
+                    state="TX",
+                    city="Austin",
+                )
+            if name == "Woodland High School":
+                return SoccerComplexHit(
+                    name="Woodland High School",
+                    formatted_address="Woodland High School, Pregnall, SC 29445, United States",
+                    latitude=33.15,
+                    longitude=-80.18,
+                    place_id=None,
+                    kind="venue",
+                    state="SC",
+                    city="Pregnall",
+                )
+            return _hit(name + " Soccer")
+
+        with (
+            patch.object(script, "lookup_soccer_complex", side_effect=fake),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+        ):
+            with Session(self.engine) as session:
+                before = self._games(session)
+                self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 0)
+        payload = json.loads(self.snapshot.read_text())
+        by_name = {row["name"]: row for row in payload["complexes"]}
+        florham = by_name["Florham Park"]
+        self.assertTrue(florham["skipped"])
+        self.assertEqual(florham["skip_reason"], "street or trail")
+        self.assertEqual(florham["top_hit_name"], "Florham Park Drive")
+        self.assertEqual(florham["hit_state"], "TX")
+        self.assertIsNone(florham["latitude"])
+        self.assertIsNone(florham["longitude"])
+        self.assertTrue(names_match("Florham Park", florham["top_hit_name"]))
+        woodland = by_name["Woodland High School"]
+        self.assertTrue(woodland["skipped"])
+        self.assertEqual(woodland["skip_reason"], "different city")
+        self.assertEqual(woodland["top_hit_name"], "Woodland High School")
+        self.assertEqual(woodland["hit_state"], "SC")
+        self.assertIsNone(woodland["latitude"])
+        self.assertTrue(names_match(woodland["name"], woodland["top_hit_name"]))
+        probe = by_name["Probe Open Park"]
+        self.assertFalse(probe["skipped"])
+        self.assertEqual(probe["latitude"], 27.9506)
+        self.assertEqual(payload["counts"], {"candidates": 3, "hits": 1, "skipped": 2, "misses": 0})
+        with (
+            patch.object(script, "lookup_soccer_complex", side_effect=AssertionError("geocode")),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+        ):
+            with Session(self.engine) as session:
+                self.assertEqual(script.apply_snapshot(session, self.snapshot), 0)
+        with Session(self.engine) as session:
+            self.assertEqual(self._games(session), before)
+            pin = session.get(VenueFieldPoint, make_venue_key("Probe Open Park", "Tampa", "FL"))
+            assert pin is not None
+            self.assertEqual(pin.pin_rule, "manual")
+            self.assertEqual(pin.latitude, 27.9506)
+            self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Florham Park", "Austin", "TX")))
+            self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Woodland High School", "Charleston", "SC")))
+            ecnl = session.scalars(select(ScheduleGame).where(ScheduleGame.venue_name == "Probe ECNL Only Park")).one()
+            self.assertEqual(ecnl.city, "Tampa")
+            self.assertEqual(ecnl.state, "FL")
+            self.assertEqual(ecnl.field_name, "Keep Me")
+            self.assertEqual(ecnl.home_score, 6)
+            self.assertEqual(ecnl.venue_name, "Probe ECNL Only Park")
+
+    def test_apply_drops_in_state_places_that_are_not_the_field(self) -> None:
+        kept = [
+            (
+                "Brookfield Soccer Complex",
+                "Brookfield",
+                "WI",
+                "Brookfield Soccer Complex",
+                "Brookfield Soccer Complex, 1000 Soccer Park Dr, Brookfield, WI 53045, United States",
+                "WI",
+                "venue",
+                43.060567,
+                -88.106479,
+            ),
+            (
+                "Probe Open Park",
+                "Tampa",
+                "FL",
+                "Probe Open Park",
+                "Probe Open Park, Tampa, FL 33601, United States",
+                "FL",
+                "venue",
+                27.9506,
+                -82.4572,
+            ),
+        ]
+        dropped = [
+            (
+                "Voigt Soccer Park SunAnt",
+                "Brookfield",
+                "WI",
+                "Soccer Park Trail",
+                "Soccer Park Trail, Union Grove, WI 53182, United States",
+                "WI",
+                "venue",
+                42.66,
+                -88.05,
+            ),
+            (
+                "WSFS Bank SportsPlex",
+                "Somers Point",
+                "NJ",
+                "Somers Point",
+                "Somers Point, NJ 08244, United States",
+                "NJ",
+                "city",
+                39.3176,
+                -74.5946,
+            ),
+            (
+                "Zion's Bank Indoor East",
+                "North Salt Lake",
+                "UT",
+                "Eastpointe Circle",
+                "Eastpointe Circle, North Salt Lake, UT 84054, United States",
+                "UT",
+                "venue",
+                40.848,
+                -111.907,
+            ),
+            (
+                "Zion's Bank Indoor West",
+                "Herriman",
+                "UT",
+                "West 2600 West",
+                "West 2600 West, Herriman, UT 84096, United States",
+                "UT",
+                "venue",
+                40.514,
+                -112.033,
+            ),
+            (
+                "Zion's Bank Indoor West",
+                "North Salt Lake",
+                "UT",
+                "North Salt Lake City Center",
+                "North Salt Lake City Center, North Salt Lake, UT 84054, United States",
+                "UT",
+                "venue",
+                40.843,
+                -111.907,
+            ),
+            (
+                "Woodland High School",
+                "Charleston",
+                "SC",
+                "Woodland High School",
+                "Woodland High School, Pregnall, SC 29445, United States",
+                "SC",
+                "venue",
+                33.15,
+                -80.18,
+            ),
+            (
+                "Episcopal",
+                "Alexandria",
+                "VA",
+                "Lancaster County Trail",
+                "Lancaster County Trail, Lancaster, VA 22503, United States",
+                "VA",
+                "venue",
+                37.77,
+                -76.47,
+            ),
+            (
+                "Falzone",
+                "Manitowoc",
+                "WI",
+                "Field Lane",
+                "Field Lane, Chilton, WI 53014, United States",
+                "WI",
+                "venue",
+                44.03,
+                -88.16,
+            ),
+            (
+                "Florham Park",
+                "Austin",
+                "TX",
+                "Florham Park Drive",
+                "Florham Park Drive, Austin, TX 78731, United States",
+                "TX",
+                "venue",
+                30.35,
+                -97.75,
+            ),
+            (
+                "Coastal Park",
+                "Tampa",
+                "FL",
+                "Coastal Park",
+                "Coastal Park, Tampa, FL 33601, United States",
+                "GA",
+                "venue",
+                33.75,
+                -84.39,
+            ),
+        ]
+        for name, city, state, *_rest in (*kept, *dropped):
+            if (name, city, state) == ("Probe Open Park", "Tampa", "FL"):
+                continue
+            self._add_mls_complex(name, city, state)
+        self._add_mls_complex("Quiet Park", "Tampa", "FL")
+        with Session(self.engine) as session:
+            before = self._games(session)
+            keys = {(row.name, row.city, row.state): row.venue_key for row in unpinned_mls_complexes(session)}
+        rows = []
+        for name, city, state, hit_name, address, hit_state, kind, latitude, longitude in (*kept, *dropped):
+            rows.append(
+                {
+                    "venue_key": keys[(name, city, state)],
+                    "name": name,
+                    "city": city,
+                    "state": state,
+                    "game_count": 2 if name == "Probe Open Park" else 1,
+                    "top_hit_name": hit_name,
+                    "formatted_address": address,
+                    "hit_state": hit_state,
+                    "geocode_kind": kind,
+                    "latitude": latitude,
+                    "longitude": longitude,
+                    "skipped": False,
+                }
+            )
+        quiet_key = keys[("Quiet Park", "Tampa", "FL")]
+        rows.append(
+            {
+                "venue_key": quiet_key,
+                "name": "Quiet Park",
+                "city": "Tampa",
+                "state": "FL",
+                "game_count": 1,
+                "top_hit_name": "",
+                "formatted_address": "",
+                "hit_state": "",
+                "geocode_kind": None,
+                "latitude": None,
+                "longitude": None,
+                "skipped": False,
+            }
+        )
+        coastal = next(row for row in rows if row["name"] == "Coastal Park")
+        self.assertIsNone(script._place_skip_reason(coastal))
+        self.assertFalse(states_match(coastal["state"], coastal["hit_state"]))
+        florham = next(row for row in rows if row["name"] == "Florham Park")
+        self.assertEqual(script._place_skip_reason(florham), "street or trail")
+        self.assertTrue(names_match(florham["name"], florham["top_hit_name"]))
+        self.snapshot.write_text(json.dumps({"complete": True, "complexes": rows}), encoding="utf-8")
+        with (
+            patch.object(script, "lookup_soccer_complex", side_effect=AssertionError("geocode")),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+        ):
+            with Session(self.engine) as session:
+                self.assertEqual(script.apply_snapshot(session, self.snapshot), 0)
+        with Session(self.engine) as session:
+            self.assertEqual(self._games(session), before)
+            for name, city, state, _hit_name, _address, _hit_state, _kind, latitude, longitude in kept:
+                pin = session.get(VenueFieldPoint, keys[(name, city, state)])
+                assert pin is not None
+                self.assertEqual(pin.pin_rule, "manual")
+                self.assertEqual(pin.geocode_kind, "manual")
+                self.assertEqual(pin.status, "found")
+                self.assertEqual(pin.latitude, latitude)
+                self.assertEqual(pin.longitude, longitude)
+                self.assertEqual(pin.venue_name, name)
+            for name, city, state, *_rest in dropped:
+                self.assertIsNone(session.get(VenueFieldPoint, keys[(name, city, state)]))
+            self.assertIsNone(session.get(VenueFieldPoint, quiet_key))
+            ecnl = session.scalars(select(ScheduleGame).where(ScheduleGame.venue_name == "Probe ECNL Only Park")).one()
+            self.assertEqual(ecnl.city, "Tampa")
+            self.assertEqual(ecnl.state, "FL")
+            self.assertEqual(ecnl.field_name, "Keep Me")
+            self.assertEqual(ecnl.home_score, 6)
+            self.assertEqual(ecnl.away_score, 1)
+            self.assertEqual(ecnl.venue_name, "Probe ECNL Only Park")
 
 
 if __name__ == "__main__":
