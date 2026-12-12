@@ -41,6 +41,7 @@ PIN_RULE_MAPS_FAILED = "maps-failed"
 PIN_RULE_MAPS_RESULT = "maps-result"
 PIN_RULE_MANUAL = "manual"
 _CITY_POINTS: dict[tuple[str, str], tuple[float, float] | None] = {}
+_STATE_POINTS: dict[str, tuple[float, float] | None] = {}
 PLACE_LIMIT = 30
 PLACE_WINDOW_SECONDS = 10 * 60
 
@@ -451,6 +452,7 @@ _STATE_NAMES = {
     "wisconsin": "WI",
     "wyoming": "WY",
 }
+_STATE_BY_CODE = {code: name for name, code in _STATE_NAMES.items()}
 
 
 def _category_text(row: dict) -> str:
@@ -498,20 +500,44 @@ def names_match(field_name: str, result_name: str) -> bool:
     return all(any(token == other or token in other or other in token for other in result_tokens) for token in field_tokens)
 
 
+def state_code(value: str | None) -> str | None:
+    """Two-letter US state code. A full name or a US-XX code counts. Case does not."""
+
+    raw = " ".join((value or "").replace("\xa0", " ").split())
+    if not raw:
+        return None
+    upper = raw.upper()
+    if len(upper) == 2 and upper.isalpha():
+        return upper
+    if upper.startswith("US-") and len(upper) == 5 and upper[3:].isalpha():
+        return upper[3:]
+    return _STATE_NAMES.get(raw.casefold())
+
+
+def states_match(wanted: str | None, found: str | None) -> bool:
+    """True when both values name the same state."""
+
+    left = state_code(wanted)
+    right = state_code(found)
+    return left is not None and left == right
+
+
 def result_state(row: dict) -> str | None:
     for key in ("state_code", "state"):
-        raw = _text(row.get(key))
-        if not raw:
-            continue
-        upper = raw.upper()
-        if len(upper) == 2 and upper.isalpha():
-            return upper
-        if upper.startswith("US-") and len(upper) == 5 and upper[3:].isalpha():
-            return upper[3:]
-        named = _STATE_NAMES.get(raw.casefold())
-        if named:
-            return named
+        found = state_code(_text(row.get(key)))
+        if found:
+            return found
     return None
+
+
+def _result_state_label(row: dict) -> str:
+    """State text Geoapify returned. A code stays as sent. A missing state is blank."""
+
+    for key in ("state_code", "state"):
+        raw = _text(row.get(key))
+        if raw:
+            return raw
+    return ""
 
 
 def is_centroid(row: dict) -> bool:
@@ -682,6 +708,32 @@ def geocode_city_point(city: str, state: str) -> tuple[float, float] | None:
     return point
 
 
+def geocode_state_point(state: str) -> tuple[float, float] | None:
+    """Reference point for one state. Not a field pin."""
+
+    code = state_code(state)
+    if code is None:
+        return None
+    with _LOCK:
+        if code in _STATE_POINTS:
+            return _STATE_POINTS[code]
+    point: tuple[float, float] | None = None
+    for row in _geocode_rows(_STATE_BY_CODE.get(code, code), "5"):
+        if not isinstance(row, dict) or result_state(row) != code:
+            continue
+        if (_text(row.get("result_type")) or "").casefold() != "state":
+            continue
+        latitude = _number(row.get("lat"))
+        longitude = _number(row.get("lon"))
+        if latitude is None or longitude is None or not _valid(latitude, longitude):
+            continue
+        point = (latitude, longitude)
+        break
+    with _LOCK:
+        _STATE_POINTS[code] = point
+    return point
+
+
 def lookup_field_pin(name: str, city: str, state: str) -> FieldLookup:
     """One Geoapify pass for a field. A failed check leaves the pin unset."""
 
@@ -715,17 +767,25 @@ class SoccerComplexHit:
     longitude: float
     place_id: str | None
     kind: str
+    state: str = ""
 
 
 def lookup_soccer_complex(name: str, city: str, state: str) -> SoccerComplexHit | None:
     """Top Geoapify geocode hit for one complex. None when that first row has no point.
 
-    The query is the complex name, city, state, and the word soccer. The first
-    result is the one Geoapify ranked first. A later row is not used. This does
-    not apply the park, state, or distance checks used for an automatic field pin.
+    The text stays the complex name, city, state, and the word soccer. The
+    request also sends a proximity bias at that city, the location parameter
+    this client already supports. The first result is the one Geoapify ranked
+    first. A later row is not used. `state` is the provider's state and may
+    be a different state, a full name, or blank. This does not apply the park
+    or distance checks used for an automatic field pin.
     """
 
-    rows = _geocode_rows(soccer_complex_query(name, city, state), "1")
+    point = None
+    code = state_code(state)
+    if " ".join((city or "").split()) and code:
+        point = geocode_city_point(city, code)
+    rows = _geocode_rows(soccer_complex_query(name, city, state), "1", point)
     if not rows or not isinstance(rows[0], dict):
         return None
     row = rows[0]
@@ -735,6 +795,59 @@ def lookup_soccer_complex(name: str, city: str, state: str) -> SoccerComplexHit 
     return SoccerComplexHit(
         name=_text(row.get("name")),
         formatted_address=hit.formatted_address,
+        latitude=hit.latitude,
+        longitude=hit.longitude,
+        place_id=hit.place_id,
+        kind=hit.kind,
+        state=_result_state_label(row),
+    )
+
+
+def soccer_home_team_query(name: str, home_team: str) -> str:
+    """Text sent to Geoapify: cleaned complex name, home team, and the word soccer."""
+
+    parts = (
+        " ".join((name or "").split()),
+        " ".join((home_team or "").split()),
+        "soccer",
+    )
+    return ", ".join(part for part in parts if part)
+
+
+@dataclass(frozen=True)
+class SoccerHomeTeamHit:
+    name: str
+    formatted_address: str
+    city: str
+    state: str
+    latitude: float
+    longitude: float
+    place_id: str | None
+    kind: str
+
+
+def lookup_soccer_home_team(name: str, home_team: str, state: str = "") -> SoccerHomeTeamHit | None:
+    """Top hit for a complex that has no city. None when that first row has no point.
+
+    The text is the complex name, the home team, and the word soccer. It does
+    not include a city. When `state` names a state, the request is biased to
+    that state. The first result is the one Geoapify ranked first. `state` on
+    the hit is the provider's state and may not match.
+    """
+
+    point = geocode_state_point(state) if state_code(state) else None
+    rows = _geocode_rows(soccer_home_team_query(name, home_team), "1", point)
+    if not rows or not isinstance(rows[0], dict):
+        return None
+    row = rows[0]
+    hit = _geocode_hit(row)
+    if hit is None:
+        return None
+    return SoccerHomeTeamHit(
+        name=_text(row.get("name")),
+        formatted_address=hit.formatted_address,
+        city=_text(row.get("city")),
+        state=_result_state_label(row),
         latitude=hit.latitude,
         longitude=hit.longitude,
         place_id=hit.place_id,

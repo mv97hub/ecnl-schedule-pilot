@@ -4,7 +4,7 @@
 Do not run this from the schedule cron. The dry-run reads the database and
 calls Geoapify with GEOAPIFY_API_KEY. It does not write pins, and it does not
 change a game city, venue name, field name, or score. The key is not printed
-and is not written into the snapshot.
+and is not written into the snapshot. Pins already stored are left as they are.
 
 From the api directory:
 
@@ -12,18 +12,22 @@ From the api directory:
 
 Each selected complex is one MLS place: field numbers are stripped, TBD is
 skipped, and any venue_field_point row is skipped. A miss row is a pin row.
-A manual pin is a pin row. The Geoapify query is the complex name, city,
-state, and the word soccer. The first result is the top hit.
+A manual pin is a pin row. The text query is the complex name, city, state,
+and the word soccer. The request is biased to that city. The first result is
+the top hit. It is kept only when its state matches the complex state. A full
+state name and a two-letter code match. A hit with no state, or a different
+state, is printed as skipped and is not a saveable pin.
 
 The snapshot is scripts/snapshots/mls-unpinned-complex-soccer.json. Review it
 before saving anything.
 
     python scripts/dry_run_mls_complex_pins.py --apply
 
---apply reads that snapshot and saves each hit the same way an admin manual
-pin is saved: pin_rule manual, so a later lookup does not replace it. It does
-not call Geoapify again. It does not change games, scores, or ECNL rows. A
-complex that gained a pin row after the dry-run is left alone.
+--apply reads that snapshot and saves each kept hit the same way an admin
+manual pin is saved: pin_rule manual, so a later lookup does not replace it.
+It does not call Geoapify again. It does not write a skipped hit. It does not
+change games, scores, or ECNL rows. A complex that gained a pin row after the
+dry-run is left alone.
 """
 
 from __future__ import annotations
@@ -44,7 +48,14 @@ from sqlalchemy.orm import Session
 from app.database import SessionLocal
 from app.field_gaps import GapComplex, unpinned_mls_complexes
 from app.models import ScheduleGame, VenueFieldPoint
-from app.places import PIN_RULE_MANUAL, PlacesUnavailable, SoccerComplexHit, lookup_soccer_complex, soccer_complex_query
+from app.places import (
+    PIN_RULE_MANUAL,
+    PlacesUnavailable,
+    SoccerComplexHit,
+    lookup_soccer_complex,
+    soccer_complex_query,
+    states_match,
+)
 
 SNAPSHOT = Path(__file__).resolve().parent / "snapshots" / "mls-unpinned-complex-soccer.json"
 _SECRET_MARKERS = ("apikey", "api_key", "authorization", "password", "geoapify_api_key", "database_url", "bearer")
@@ -77,7 +88,12 @@ def _blank(value: str) -> str:
     return " ".join((value or "").replace("\t", " ").replace("\n", " ").split())
 
 
+def _saveable(complex_state: str, hit: SoccerComplexHit | None) -> bool:
+    return hit is not None and states_match(complex_state, hit.state)
+
+
 def _record(complex_row: GapComplex, hit: SoccerComplexHit | None) -> dict:
+    save = _saveable(complex_row.state, hit)
     return {
         "venue_key": complex_row.venue_key,
         "name": complex_row.name,
@@ -87,10 +103,27 @@ def _record(complex_row: GapComplex, hit: SoccerComplexHit | None) -> dict:
         "query": soccer_complex_query(complex_row.name, complex_row.city, complex_row.state),
         "top_hit_name": "" if hit is None else hit.name,
         "formatted_address": "" if hit is None else hit.formatted_address,
-        "latitude": None if hit is None else hit.latitude,
-        "longitude": None if hit is None else hit.longitude,
+        "hit_state": "" if hit is None else hit.state,
+        "latitude": None if not save or hit is None else hit.latitude,
+        "longitude": None if not save or hit is None else hit.longitude,
         "geocode_kind": None if hit is None else hit.kind,
+        "skipped": hit is not None and not save,
     }
+
+
+def _skipped_line(row: dict) -> str:
+    return "\t".join(
+        (
+            "skipped",
+            _blank(row["name"]),
+            _blank(row["city"]),
+            _blank(row["state"]),
+            str(row["game_count"]),
+            _blank(row["top_hit_name"]),
+            _blank(row["formatted_address"]),
+            _blank(row["hit_state"]),
+        )
+    )
 
 
 def _line(row: dict) -> str:
@@ -111,7 +144,8 @@ def _line(row: dict) -> str:
 
 
 def _payload(rows: list[dict]) -> dict:
-    hits = sum(1 for row in rows if row["latitude"] is not None and row["longitude"] is not None)
+    hits = sum(1 for row in rows if row["latitude"] is not None and row["longitude"] is not None and not row["skipped"])
+    skipped = sum(1 for row in rows if row["skipped"])
     return {
         "captured_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "complete": True,
@@ -119,9 +153,10 @@ def _payload(rows: list[dict]) -> dict:
         "provider": "geoapify",
         "note": (
             "Dry run. No pins were written. Games, scores, and ECNL rows were not changed. "
-            "--apply saves a hit as a manual pin and does not call Geoapify again."
+            "A skipped hit is a different state, or no state, and is not a saveable pin. "
+            "--apply saves a kept hit as a manual pin and does not call Geoapify again."
         ),
-        "counts": {"candidates": len(rows), "hits": hits, "misses": len(rows) - hits},
+        "counts": {"candidates": len(rows), "hits": hits, "skipped": skipped, "misses": len(rows) - hits - skipped},
         "complexes": rows,
     }
 
@@ -181,10 +216,11 @@ def dry_run(session: Session, *, sleep: float, snapshot_path: Path) -> int:
             return 1
         row = _record(complex_row, hit)
         rows.append(row)
-        print(_line(row), flush=True)
+        print(_skipped_line(row) if row["skipped"] else _line(row), flush=True)
     write_snapshot(snapshot_path, rows)
-    hits = sum(1 for row in rows if row["latitude"] is not None)
-    print(f"candidates={len(rows)} hits={hits} misses={len(rows) - hits}", flush=True)
+    hits = sum(1 for row in rows if row["latitude"] is not None and not row["skipped"])
+    skipped = sum(1 for row in rows if row["skipped"])
+    print(f"candidates={len(rows)} hits={hits} skipped={skipped} misses={len(rows) - hits - skipped}", flush=True)
     print("Dry run. No pins written.", flush=True)
     print(f"Wrote {snapshot_path.resolve()}", flush=True)
     return 0
@@ -217,6 +253,7 @@ def apply_snapshot(session: Session, snapshot_path: Path) -> int:
     skipped_pinned = 0
     skipped_absent = 0
     skipped_no_point = 0
+    skipped_state = 0
     now = datetime.now(UTC)
     for item in complexes:
         if not isinstance(item, dict):
@@ -225,6 +262,11 @@ def apply_snapshot(session: Session, snapshot_path: Path) -> int:
         key = str(item.get("venue_key") or "")
         latitude = _coordinate(item.get("latitude"), -90, 90)
         longitude = _coordinate(item.get("longitude"), -180, 180)
+        if item.get("skipped") is True or (
+            latitude is not None and longitude is not None and not states_match(str(item.get("state") or ""), str(item.get("hit_state") or ""))
+        ):
+            skipped_state += 1
+            continue
         if not key or latitude is None or longitude is None:
             skipped_no_point += 1
             continue
@@ -263,7 +305,7 @@ def apply_snapshot(session: Session, snapshot_path: Path) -> int:
         raise SystemExit("Game rows changed. Nothing was saved.")
     session.commit()
     print(
-        f"saved={saved} skipped_pinned={skipped_pinned} skipped_absent={skipped_absent} skipped_no_point={skipped_no_point}",
+        f"saved={saved} skipped_pinned={skipped_pinned} skipped_absent={skipped_absent} skipped_no_point={skipped_no_point} skipped_state={skipped_state}",
         flush=True,
     )
     if saved:
@@ -278,7 +320,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--apply",
         action="store_true",
-        help="Save the dry-run snapshot as manual pins. Does not call Geoapify.",
+        help="Save kept snapshot hits as manual pins. Skipped hits are not written. Does not call Geoapify.",
     )
     parser.add_argument("--sleep", type=float, default=0.2)
     args = parser.parse_args(argv)

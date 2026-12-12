@@ -56,6 +56,16 @@ class BlankCityLocation(BaseModel):
     state: str
 
 
+@dataclass(frozen=True)
+class BlankCityGroup:
+    """One blank-city MLS complex. `game_ids` are the MLS rows still in the group."""
+
+    name: str
+    game_count: int
+    state: str
+    game_ids: tuple[int, ...]
+
+
 class GamePage(BaseModel):
     total: int
     page: int
@@ -233,6 +243,27 @@ def _index_blank(rows) -> dict[str, _Location]:
 def _location_rows(groups: dict[str, _Location]) -> list[BlankCityLocation]:
     rows = [
         BlankCityLocation(name=group.name, game_count=group.game_count, state=group.state)
+        for group in groups.values()
+    ]
+    rows.sort(key=lambda row: (row.name.casefold(), row.name))
+    return rows
+
+
+def blank_city_groups(session: Session) -> list[BlankCityGroup]:
+    """Every blank-city MLS complex, in the same order as the admin list.
+
+    Field numbers fold through `location_name`. TBD is left out. A shared
+    state is kept. Mixed states come back blank. Nothing is written.
+    """
+
+    groups = _index_blank(_mls_rows(session))
+    rows = [
+        BlankCityGroup(
+            name=group.name,
+            game_count=group.game_count,
+            state=group.state,
+            game_ids=tuple(group.game_ids),
+        )
         for group in groups.values()
     ]
     rows.sort(key=lambda row: (row.name.casefold(), row.name))

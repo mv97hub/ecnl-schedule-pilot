@@ -3,6 +3,7 @@
 api/.venv/
 api/reports/
 api/scripts/snapshots/mls-unpinned-complex-soccer.json
+api/scripts/snapshots/mls-blank-city-home-team.json
 __pycache__/
 *.pyc
 .DS_Store
