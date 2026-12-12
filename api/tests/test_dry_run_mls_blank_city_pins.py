@@ -22,10 +22,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
+from collections import Counter
+
 from app import places
 from app.locations import make_venue_key
 from app.models import ScheduleGame, ScheduleTeam, VenueFieldPoint
-from app.places import PlacesUnavailable, SoccerHomeTeamHit, lookup_soccer_home_team, soccer_home_team_query
+from app.places import PlacesUnavailable, SoccerComplexHit, soccer_complex_query
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "dry_run_mls_blank_city_pins.py"
 FAKE_KEY = "unit-test-geoapify-key-not-a-secret"
@@ -46,115 +48,37 @@ def _hit(
     name: str = "Probe Open Soccer Complex",
     city: str = "Tampa",
     state: str = "FL",
-) -> SoccerHomeTeamHit:
-    return SoccerHomeTeamHit(
+) -> SoccerComplexHit:
+    return SoccerComplexHit(
         name=name,
         formatted_address="100 Kickoff Way, Tampa, FL 33601, United States",
-        city=city,
-        state=state,
         latitude=27.9506,
         longitude=-82.4572,
         place_id="a1b2c3d4e5f67890",
         kind="venue",
+        state=state,
+        city=city,
     )
 
 
-class HomeTeamQueryTests(unittest.TestCase):
-    def setUp(self) -> None:
-        places._CITY_POINTS.clear()
-        places._STATE_POINTS.clear()
+class InferHomeTests(unittest.TestCase):
+    def test_the_city_played_most_often_wins_and_a_tie_sorts_first(self) -> None:
+        home = script._infer_home(Counter({("Tampa", "FL"): 3, ("Tampa", "GA"): 1, ("Ocala", "FL"): 2}))
+        self.assertEqual(home, ("Tampa", "FL", ""))
+        tied = script._infer_home(Counter({("Zebulon", "NC"): 2, ("Apex", "NC"): 2}))
+        self.assertEqual(tied, ("Apex", "NC", ""))
+        state_tie = script._infer_home(Counter({("Tampa", "GA"): 1, ("Tampa", "FL"): 1}))
+        self.assertEqual(state_tie, ("Tampa", "FL", ""))
 
-    def test_text_is_the_complex_home_team_and_soccer_biased_to_the_state(self) -> None:
-        seen: list[tuple[str, str, object]] = []
-
-        def fake(text: str, limit: str, bias=None):
-            seen.append((text, limit, bias))
-            if text == "florida":
-                return [
-                    {
-                        "state_code": "FL",
-                        "state": "Florida",
-                        "result_type": "state",
-                        "lat": 27.8,
-                        "lon": -81.7,
-                        "formatted": "Florida, United States",
-                    }
-                ]
-            return [
-                {
-                    "name": "Wrong State Park",
-                    "lat": 33.7,
-                    "lon": -84.4,
-                    "formatted": "1 Other Road, Atlanta, GA, United States",
-                    "state": "Georgia",
-                    "city": "Atlanta",
-                    "result_type": "amenity",
-                },
-                {
-                    "name": "Later Florida Park",
-                    "lat": 27.95,
-                    "lon": -82.45,
-                    "formatted": "100 Kickoff Way, Tampa, FL 33601, United States",
-                    "state_code": "FL",
-                    "city": "Tampa",
-                    "result_type": "amenity",
-                },
-            ]
-
-        with patch("app.places._geocode_rows", side_effect=fake), patch("app.places._get", side_effect=AssertionError("geocode")):
-            hit = lookup_soccer_home_team("Probe Open Park", "Probe Dry Home", "FL")
-        self.assertEqual(seen[0][0], "florida")
-        self.assertEqual(seen[1][0], "Probe Open Park, Probe Dry Home, soccer")
-        self.assertEqual(seen[1][0], soccer_home_team_query("Probe Open Park", "Probe Dry Home"))
-        self.assertNotIn("Tampa", seen[1][0])
-        self.assertNotIn("FL", seen[1][0])
-        self.assertEqual(seen[1][1], "1")
-        self.assertEqual(seen[1][2], (27.8, -81.7))
-        assert hit is not None
-        self.assertEqual(hit.name, "Wrong State Park")
-        self.assertEqual(hit.state, "Georgia")
-        self.assertEqual(hit.city, "Atlanta")
-
-    def test_a_blank_state_is_not_biased_and_the_city_is_not_parsed_from_the_address(self) -> None:
-        seen: list[tuple[str, str, object]] = []
-
-        def fake(text: str, limit: str, bias=None):
-            seen.append((text, limit, bias))
-            return [
-                {
-                    "name": "Probe Open Soccer Complex",
-                    "lat": 27.9506,
-                    "lon": -82.4572,
-                    "formatted": "100 Kickoff Way, Tampa, FL 33601, United States",
-                    "state_code": "FL",
-                    "result_type": "amenity",
-                }
-            ]
-
-        with patch("app.places._geocode_rows", side_effect=fake), patch("app.places._get", side_effect=AssertionError("geocode")):
-            hit = lookup_soccer_home_team("Probe Open Park", "Probe Dry Home", "")
-        self.assertEqual(seen, [("Probe Open Park, Probe Dry Home, soccer", "1", None)])
-        assert hit is not None
-        self.assertEqual(hit.city, "")
-        self.assertEqual(hit.state, "FL")
-        self.assertEqual(hit.formatted_address, "100 Kickoff Way, Tampa, FL 33601, United States")
-
-    def test_an_unusable_top_row_is_a_miss(self) -> None:
-        def fake(text: str, limit: str, bias=None):
-            return [
-                {"name": "Nope", "formatted": "100 Kickoff Way, Tampa, FL, United States", "city": "Tampa"},
-                {
-                    "name": "Later Park",
-                    "lat": 27.95,
-                    "lon": -82.45,
-                    "formatted": "Later Park, Tampa, FL, United States",
-                    "city": "Tampa",
-                    "state_code": "FL",
-                },
-            ]
-
-        with patch("app.places._geocode_rows", side_effect=fake), patch("app.places._get", side_effect=AssertionError("geocode")):
-            self.assertIsNone(lookup_soccer_home_team("Probe Open Park", "Probe Dry Home", ""))
+    def test_a_missing_city_or_a_city_with_no_state_is_skipped(self) -> None:
+        missing = script._infer_home(None)
+        self.assertEqual(missing[0], "")
+        self.assertEqual(missing[1], "")
+        self.assertIn("filled-city", missing[2])
+        blank_state = script._infer_home(Counter({("Tampa", ""): 4}))
+        self.assertEqual(blank_state[0], "Tampa")
+        self.assertEqual(blank_state[1], "")
+        self.assertIn("no state", blank_state[2])
 
 
 class DryRunTests(unittest.TestCase):
@@ -174,6 +98,8 @@ class DryRunTests(unittest.TestCase):
             away = self._team(session, "Probe Dry Away")
             ecnl_home = self._team(session, "Probe Dry ECNL Home", tier="ECNL", source="athleteone")
             ecnl_away = self._team(session, "Probe Dry ECNL Away", tier="ECNL", source="athleteone")
+            lonely = self._team(session, "Probe Lonely")
+            host = self._team(session, "Probe Visitor Host")
             session.flush()
             field_one = self._game(home, away, "Probe Open Park - Field 1", "mls-assist", "   ", "fl", kick, 2, 1)
             field_one.field_name = "Keep Me"
@@ -200,6 +126,14 @@ class DryRunTests(unittest.TestCase):
                     self._game(other, away, "Probe Mix Park", "mls-assist", "", "GA", kick, 2, 0),
                     self._game(other, away, "Probe Mix Park", "mls-assist", "", "FL", kick, 0, 2),
                     self._game(ecnl_home, ecnl_away, "Probe ECNL Only Park", "athleteone", "", "", kick, 6, 1),
+                    self._game(home, away, "Probe City Park South", "mls-assist", "Tampa", "FL", kick, 1, 0),
+                    self._game(home, away, "Probe Seldom Park", "mls-assist", "Ocala", "FL", kick, 0, 1),
+                    self._game(alpha, away, "Probe Alpha Home", "mls-assist", "Orlando", "FL", kick, 1, 0),
+                    self._game(zeta, away, "Probe Zeta Home", "mls-assist", "Miami", "FL", kick, 2, 0),
+                    self._game(lonely, away, "Probe Lonely Park", "mls-assist", "", "", kick, 1, 1),
+                    self._game(host, home, "Probe Awaytown Park", "mls-assist", "Dallas", "TX", kick, 1, 0),
+                    self._game(home, away, "Probe Decoy Park", "athleteone", "Decoy", "NY", kick, 8, 8),
+                    self._game(home, away, "Probe Dry Spacing", "mls-assist", "   ", "FL", kick, 0, 0),
                 ]
             )
             session.commit()
@@ -283,12 +217,13 @@ class DryRunTests(unittest.TestCase):
     def test_selection_uses_the_blank_city_group_and_the_home_team(self) -> None:
         calls: list[tuple[str, str, str]] = []
 
-        def fake(name: str, home_team: str, state: str):
-            calls.append((name, home_team, state))
+        def fake(name: str, city: str, state: str):
+            calls.append((name, city, state))
+            self.assertNotIn("Probe", city)
             return None
 
         with (
-            patch.object(script, "lookup_soccer_home_team", side_effect=fake),
+            patch.object(script, "lookup_soccer_complex", side_effect=fake),
             patch("app.places._get", side_effect=AssertionError("geocode")),
             patch("sys.stdout") as stdout,
         ):
@@ -300,43 +235,67 @@ class DryRunTests(unittest.TestCase):
         self.assertEqual(
             calls,
             [
-                ("Probe Academy Field", "Probe Other Home", ""),
-                ("Probe Mix Park", "Probe Other Home", ""),
-                ("Probe Open Park", "Probe Dry Home", "FL"),
-                ("Probe Station", "Probe Other Home", ""),
-                ("Probe Station - 12", "Probe Other Home", ""),
-                ("Probe Tie Park", "Probe Alpha", ""),
+                ("Probe Dry Spacing", "Tampa", "FL"),
+                ("Probe Open Park", "Tampa", "FL"),
+                ("Probe Tie Park", "Orlando", "FL"),
             ],
         )
         printed = "".join(lines)
-        self.assertIn("Probe Open Park\tProbe Dry Home\t2\t", printed)
-        self.assertIn("Probe Tie Park\tProbe Alpha\t2\t", printed)
+        self.assertIn(
+            "name\thome_team\tinferred_city\tinferred_state\tgames\ttop_hit\taddress\thit_city\thit_state\tlatitude\tlongitude",
+            printed,
+        )
+        self.assertIn("Probe Open Park\tProbe Dry Home\tTampa\tFL\t2\t", printed)
+        self.assertIn("Probe Tie Park\tProbe Alpha\tOrlando\tFL\t2\t", printed)
+        self.assertIn(
+            "skipped\tProbe Lonely Park\tProbe Lonely\t\t\t1\t\t\t\t\tno filled-city MLS home game for this team",
+            printed,
+        )
+        self.assertIn("skipped\tProbe Academy Field\tProbe Other Home\t", printed)
         self.assertNotIn("Probe Zeta", printed)
         self.assertNotIn("Probe City Park", printed)
         self.assertNotIn("Probe ECNL Only Park", printed)
+        self.assertNotIn("Decoy", printed)
+        self.assertNotIn("Dallas", printed)
+        self.assertNotIn("Ocala", printed)
+        self.assertNotIn("Miami", printed)
         self.assertNotIn("\tTBD\t", printed)
         self.assertNotIn(FAKE_KEY, printed)
         payload = json.loads(self.snapshot.read_text())
         self.assertEqual(payload["provider"], "geoapify")
-        self.assertEqual(payload["counts"]["candidates"], 6)
-        self.assertEqual(payload["counts"]["misses"], 6)
+        self.assertEqual(payload["counts"]["candidates"], 8)
+        self.assertEqual(payload["counts"]["misses"], 3)
+        self.assertEqual(payload["counts"]["skipped"], 5)
         self.assertNotIn(FAKE_KEY, self.snapshot.read_text())
         open_row = next(row for row in payload["complexes"] if row["name"] == "Probe Open Park")
-        self.assertEqual(open_row["query"], "Probe Open Park, Probe Dry Home, soccer")
-        self.assertTrue(open_row["state_check"])
+        self.assertEqual(open_row["query"], soccer_complex_query("Probe Open Park", "Tampa", "FL"))
+        self.assertNotIn("Probe Dry Home", open_row["query"])
+        self.assertEqual(open_row["inferred_city"], "Tampa")
+        self.assertEqual(open_row["inferred_state"], "FL")
         self.assertEqual(open_row["complex_state"], "FL")
+        self.assertFalse(open_row["skipped"])
         tie_row = next(row for row in payload["complexes"] if row["name"] == "Probe Tie Park")
-        self.assertFalse(tie_row["state_check"])
+        self.assertEqual(tie_row["query"], "Probe Tie Park, Orlando, FL, soccer")
+        self.assertEqual(tie_row["inferred_city"], "Orlando")
+        self.assertEqual(tie_row["inferred_state"], "FL")
         self.assertEqual(tie_row["complex_state"], "")
+        self.assertNotIn("Probe Alpha", tie_row["query"])
+        lonely = next(row for row in payload["complexes"] if row["name"] == "Probe Lonely Park")
+        self.assertTrue(lonely["skipped"])
+        self.assertEqual(lonely["query"], "")
+        self.assertIsNone(lonely["latitude"])
+        self.assertIn("filled-city", lonely["skip_reason"])
+        for row in payload["complexes"]:
+            self.assertNotIn(row["home_team"], row["query"])
 
     def test_a_shared_state_skips_a_different_state_and_apply_does_not_write_it(self) -> None:
-        def fake(name: str, home_team: str, state: str):
+        def fake(name: str, city: str, state: str):
             if name == "Probe Open Park":
                 return _hit(state="GA", city="Atlanta")
             return None
 
         with (
-            patch.object(script, "lookup_soccer_home_team", side_effect=fake),
+            patch.object(script, "lookup_soccer_complex", side_effect=fake),
             patch("app.places._get", side_effect=AssertionError("geocode")),
             patch("sys.stdout") as stdout,
         ):
@@ -346,12 +305,21 @@ class DryRunTests(unittest.TestCase):
                 before = self._stored(session, "Probe Open Park - Field 1", "mls-assist")
                 self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 0)
         printed = "".join(lines)
-        self.assertIn("skipped", printed)
-        self.assertIn("GA", printed)
+        self.assertIn(
+            "skipped\tProbe Open Park\tProbe Dry Home\tTampa\tFL\t2\tProbe Open Soccer Complex\t"
+            "100 Kickoff Way, Tampa, FL 33601, United States\tAtlanta\tGA",
+            printed,
+        )
+        self.assertNotIn("27.950600", printed)
         row = next(item for item in json.loads(self.snapshot.read_text())["complexes"] if item["name"] == "Probe Open Park")
         self.assertTrue(row["skipped"])
         self.assertEqual(row["hit_state"], "GA")
+        self.assertEqual(row["hit_city"], "Atlanta")
+        self.assertEqual(row["inferred_state"], "FL")
         self.assertIsNone(row["latitude"])
+        self.assertIsNone(row["longitude"])
+        self.assertNotIn("Probe Dry Home", row["query"])
+        self.assertNotIn("27.9506", self.snapshot.read_text())
         with patch("app.places._get", side_effect=AssertionError("geocode")):
             with Session(self.engine) as session:
                 self.assertEqual(script.apply_snapshot(session, self.snapshot), 0)
@@ -360,13 +328,13 @@ class DryRunTests(unittest.TestCase):
                 self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Probe Open Park", "", "FL")))
 
     def test_a_hit_with_no_state_is_skipped_when_the_complex_has_one(self) -> None:
-        def fake(name: str, home_team: str, state: str):
+        def fake(name: str, city: str, state: str):
             if name == "Probe Open Park":
                 return _hit(state="")
             return None
 
         with (
-            patch.object(script, "lookup_soccer_home_team", side_effect=fake),
+            patch.object(script, "lookup_soccer_complex", side_effect=fake),
             patch("app.places._get", side_effect=AssertionError("geocode")),
             patch("sys.stdout") as stdout,
         ):
@@ -381,15 +349,15 @@ class DryRunTests(unittest.TestCase):
         self.assertIsNone(row["latitude"])
 
     def test_apply_saves_a_manual_pin_and_writes_city_and_state_on_the_mls_group(self) -> None:
-        def fake(name: str, home_team: str, state: str):
+        def fake(name: str, city: str, state: str):
             if name == "Probe Open Park":
                 return _hit()
             return None
 
-        with patch.object(script, "lookup_soccer_home_team", side_effect=fake), patch("app.places._get", side_effect=AssertionError("geocode")):
+        with patch.object(script, "lookup_soccer_complex", side_effect=fake), patch("app.places._get", side_effect=AssertionError("geocode")):
             with Session(self.engine) as session:
                 self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 0)
-        with patch.object(script, "lookup_soccer_home_team", side_effect=AssertionError("geocode")), patch(
+        with patch.object(script, "lookup_soccer_complex", side_effect=AssertionError("geocode")), patch(
             "app.places._get", side_effect=AssertionError("geocode")
         ):
             with Session(self.engine) as session:
@@ -417,15 +385,18 @@ class DryRunTests(unittest.TestCase):
                 self.assertEqual(self._stored(session, "Probe ECNL Only Park", "athleteone")[0][0], "Probe ECNL Only Park")
                 self.assertEqual(self._stored(session, "Probe ECNL Only Park", "athleteone")[0][2:6], ("", "", 6, 1))
                 self.assertEqual(self._stored(session, "Probe Tie Park", "mls-assist")[0][2:4], ("", ""))
+                self.assertEqual(self._stored(session, "Probe Decoy Park", "athleteone")[0][2:6], ("Decoy", "NY", 8, 8))
+                self.assertEqual(self._stored(session, "Probe Seldom Park", "mls-assist")[0][2:4], ("Ocala", "FL"))
+                self.assertEqual(self._stored(session, "Probe Awaytown Park", "mls-assist")[0][2:4], ("Dallas", "TX"))
                 self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Probe Tie Park", "Tampa", "FL")))
 
     def test_a_hit_with_no_city_saves_the_pin_and_leaves_games_alone(self) -> None:
-        def fake(name: str, home_team: str, state: str):
+        def fake(name: str, city: str, state: str):
             if name == "Probe Open Park":
                 return _hit(city="")
             return None
 
-        with patch.object(script, "lookup_soccer_home_team", side_effect=fake), patch("app.places._get", side_effect=AssertionError("geocode")):
+        with patch.object(script, "lookup_soccer_complex", side_effect=fake), patch("app.places._get", side_effect=AssertionError("geocode")):
             with Session(self.engine) as session:
                 self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 0)
         with patch("app.places._get", side_effect=AssertionError("geocode")):
@@ -440,12 +411,12 @@ class DryRunTests(unittest.TestCase):
                 self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Probe Open Park", "Tampa", "FL")))
 
     def test_a_full_state_name_matches_and_a_non_code_leaves_the_game_state_blank(self) -> None:
-        def fake(name: str, home_team: str, state: str):
+        def fake(name: str, city: str, state: str):
             if name == "Probe Open Park":
                 return _hit(state="Florida")
             return None
 
-        with patch.object(script, "lookup_soccer_home_team", side_effect=fake), patch("app.places._get", side_effect=AssertionError("geocode")):
+        with patch.object(script, "lookup_soccer_complex", side_effect=fake), patch("app.places._get", side_effect=AssertionError("geocode")):
             with Session(self.engine) as session:
                 self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 0)
         row = next(item for item in json.loads(self.snapshot.read_text())["complexes"] if item["name"] == "Probe Open Park")
@@ -462,14 +433,15 @@ class DryRunTests(unittest.TestCase):
                 self.assertEqual(self._stored(session, "Probe Open Park - Field 1", "mls-assist")[0][2:4], ("Tampa", ""))
                 self.assertEqual(self._stored(session, "Probe Open Park - Field 2", "mls-assist")[0][2:4], ("Tampa", ""))
 
-    def test_no_shared_state_keeps_the_hit_and_writes_its_city(self) -> None:
-        def fake(name: str, home_team: str, state: str):
+    def test_inferred_home_keeps_a_matching_hit_when_the_blank_games_have_no_state(self) -> None:
+        def fake(name: str, city: str, state: str):
             if name == "Probe Tie Park":
-                self.assertEqual(state, "")
+                self.assertEqual((city, state), ("Orlando", "FL"))
+                self.assertNotIn("Probe Alpha", name)
                 return _hit(name="Tie Park Soccer", city="Orlando", state="FL")
             return None
 
-        with patch.object(script, "lookup_soccer_home_team", side_effect=fake), patch("app.places._get", side_effect=AssertionError("geocode")):
+        with patch.object(script, "lookup_soccer_complex", side_effect=fake), patch("app.places._get", side_effect=AssertionError("geocode")):
             with Session(self.engine) as session:
                 self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 0)
         with patch("app.places._get", side_effect=AssertionError("geocode")):
@@ -481,14 +453,157 @@ class DryRunTests(unittest.TestCase):
                 stored = self._stored(session, "Probe Tie Park", "mls-assist")
                 self.assertEqual([row[2:4] for row in stored], [("Orlando", "FL"), ("Orlando", "FL")])
                 self.assertEqual(self._stored(session, "Probe Open Park - Field 1", "mls-assist")[0][2], "   ")
+                self.assertEqual(self._stored(session, "Probe Zeta Home", "mls-assist")[0][2:4], ("Miami", "FL"))
+                self.assertEqual(self._stored(session, "Probe Alpha Home", "mls-assist")[0][2:4], ("Orlando", "FL"))
+
+    def test_a_different_hit_state_is_skipped_when_the_blank_games_have_no_state(self) -> None:
+        def fake(name: str, city: str, state: str):
+            if name == "Probe Tie Park":
+                self.assertEqual((city, state), ("Orlando", "FL"))
+                return _hit(name="New York Street", city="New York", state="NY")
+            return None
+
+        with (
+            patch.object(script, "lookup_soccer_complex", side_effect=fake),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+            patch("sys.stdout") as stdout,
+        ):
+            lines: list[str] = []
+            stdout.write.side_effect = lambda text: lines.append(text)
+            with Session(self.engine) as session:
+                self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 0)
+        self.assertIn("\tNew York\tNY", "".join(lines))
+        self.assertIn("skipped\tProbe Tie Park\t", "".join(lines))
+        row = next(item for item in json.loads(self.snapshot.read_text())["complexes"] if item["name"] == "Probe Tie Park")
+        self.assertTrue(row["skipped"])
+        self.assertEqual(row["hit_state"], "NY")
+        self.assertEqual(row["inferred_city"], "Orlando")
+        self.assertEqual(row["inferred_state"], "FL")
+        self.assertIsNone(row["latitude"])
+        with patch("app.places._get", side_effect=AssertionError("geocode")):
+            with Session(self.engine) as session:
+                self.assertEqual(script.apply_snapshot(session, self.snapshot), 0)
+                self.assertEqual(self._stored(session, "Probe Tie Park", "mls-assist")[0][2:4], ("", ""))
+                self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Probe Tie Park", "New York", "NY")))
+
+    def test_home_city_ignores_blank_cities_away_games_and_ecnl(self) -> None:
+        with Session(self.engine) as session:
+            found = script._home_places(session)
+        dry = found["Probe Dry Home"]
+        self.assertEqual(dry[("Tampa", "FL")], 2)
+        self.assertEqual(dry[("Ocala", "FL")], 1)
+        self.assertNotIn(("Dallas", "TX"), dry)
+        self.assertNotIn(("Decoy", "NY"), dry)
+        self.assertTrue(all(city.strip() for city, _state in dry))
+        self.assertNotIn("Probe Lonely", found)
+        self.assertNotIn("Probe Other Home", found)
+        self.assertEqual(script._infer_home(dry), ("Tampa", "FL", ""))
+        self.assertEqual(found["Probe Alpha"], Counter({("Orlando", "FL"): 1}))
+        self.assertEqual(found["Probe Visitor Host"], Counter({("Dallas", "TX"): 1}))
+
+    def test_geoapify_text_is_the_complex_city_state_and_soccer(self) -> None:
+        places._CITY_POINTS.clear()
+        seen: list[tuple[str, str, object]] = []
+
+        def fake(text: str, limit: str, bias=None):
+            seen.append((text, limit, bias))
+            self.assertNotIn("Probe Dry Home", text)
+            self.assertNotIn("Probe Alpha", text)
+            self.assertNotIn("Probe Other Home", text)
+            if text in {"Tampa, FL", "Orlando, FL"}:
+                city, state = text.split(", ")
+                latitude = 27.95 if city == "Tampa" else 28.54
+                longitude = -82.46 if city == "Tampa" else -81.38
+                return [
+                    {
+                        "city": city,
+                        "state_code": state,
+                        "result_type": "city",
+                        "lat": latitude,
+                        "lon": longitude,
+                        "formatted": f"{text}, United States",
+                    }
+                ]
+            self.assertTrue(text.endswith(", soccer"))
+            if text == "Probe Open Park, Tampa, FL, soccer":
+                return [
+                    {
+                        "name": "Probe Open Soccer Complex",
+                        "lat": 27.9506,
+                        "lon": -82.4572,
+                        "formatted": "100 Kickoff Way, Tampa, FL 33601, United States",
+                        "state_code": "FL",
+                        "city": "Tampa",
+                        "result_type": "amenity",
+                    }
+                ]
+            if text == "Probe Tie Park, Orlando, FL, soccer":
+                return [
+                    {
+                        "name": "Tie Park Soccer",
+                        "lat": 28.54,
+                        "lon": -81.38,
+                        "formatted": "1 Kick Way, Orlando, FL 32801, United States",
+                        "state_code": "FL",
+                        "result_type": "amenity",
+                    }
+                ]
+            return []
+
+        with (
+            patch("app.places._geocode_rows", side_effect=fake),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+            patch("sys.stdout") as stdout,
+        ):
+            lines: list[str] = []
+            stdout.write.side_effect = lambda text: lines.append(text)
+            with Session(self.engine) as session:
+                self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 0)
+        self.assertEqual(
+            [item[0] for item in seen],
+            [
+                "Tampa, FL",
+                "Probe Dry Spacing, Tampa, FL, soccer",
+                "Probe Open Park, Tampa, FL, soccer",
+                "Orlando, FL",
+                "Probe Tie Park, Orlando, FL, soccer",
+            ],
+        )
+        self.assertEqual(seen[1][1], "1")
+        self.assertEqual(seen[1][2], (27.95, -82.46))
+        self.assertEqual(seen[2][2], (27.95, -82.46))
+        self.assertEqual(seen[4][2], (28.54, -81.38))
+        printed = "".join(lines)
+        self.assertIn(
+            "Probe Open Park\tProbe Dry Home\tTampa\tFL\t2\tProbe Open Soccer Complex\t"
+            "100 Kickoff Way, Tampa, FL 33601, United States\tTampa\tFL\t27.950600\t-82.457200",
+            printed,
+        )
+        self.assertIn(
+            "Probe Tie Park\tProbe Alpha\tOrlando\tFL\t2\tTie Park Soccer\t"
+            "1 Kick Way, Orlando, FL 32801, United States\t\tFL\t28.540000\t-81.380000",
+            printed,
+        )
+        payload = json.loads(self.snapshot.read_text())
+        open_row = next(row for row in payload["complexes"] if row["name"] == "Probe Open Park")
+        self.assertEqual(open_row["hit_city"], "Tampa")
+        self.assertEqual(open_row["hit_state"], "FL")
+        self.assertEqual(open_row["latitude"], 27.9506)
+        self.assertFalse(open_row["skipped"])
+        tie_row = next(row for row in payload["complexes"] if row["name"] == "Probe Tie Park")
+        self.assertEqual(tie_row["hit_city"], "")
+        self.assertEqual(tie_row["city"], "")
+        self.assertEqual(tie_row["hit_state"], "FL")
+        self.assertEqual(tie_row["formatted_address"], "1 Kick Way, Orlando, FL 32801, United States")
+        self.assertEqual(tie_row["latitude"], 28.54)
 
     def test_apply_skips_a_pin_added_after_the_dry_run(self) -> None:
-        def fake(name: str, home_team: str, state: str):
+        def fake(name: str, city: str, state: str):
             if name == "Probe Open Park":
                 return _hit()
             return None
 
-        with patch.object(script, "lookup_soccer_home_team", side_effect=fake), patch("app.places._get", side_effect=AssertionError("geocode")):
+        with patch.object(script, "lookup_soccer_complex", side_effect=fake), patch("app.places._get", side_effect=AssertionError("geocode")):
             with Session(self.engine) as session:
                 self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 0)
         with Session(self.engine) as session:
@@ -523,14 +638,29 @@ class DryRunTests(unittest.TestCase):
                     "name": "Probe Open Park",
                     "venue_key": make_venue_key("Probe Open Park", "", "FL"),
                     "complex_state": "FL",
-                    "state_check": True,
+                    "inferred_city": "Tampa",
+                    "inferred_state": "FL",
                     "city": "Atlanta",
                     "state": "GA",
+                    "hit_city": "Atlanta",
                     "hit_state": "GA",
                     "latitude": 33.7,
                     "longitude": -84.4,
                     "skipped": True,
-                }
+                },
+                {
+                    "name": "Probe Tie Park",
+                    "venue_key": make_venue_key("Probe Tie Park", "", ""),
+                    "inferred_city": "Orlando",
+                    "inferred_state": "FL",
+                    "city": "New York",
+                    "state": "NY",
+                    "hit_city": "New York",
+                    "hit_state": "NY",
+                    "latitude": 40.7,
+                    "longitude": -74.0,
+                    "skipped": False,
+                },
             ],
         }
         self.snapshot.write_text(json.dumps(payload), encoding="utf-8")
@@ -538,13 +668,15 @@ class DryRunTests(unittest.TestCase):
             with Session(self.engine) as session:
                 self.assertEqual(script.apply_snapshot(session, self.snapshot), 0)
                 self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Probe Open Park", "Atlanta", "GA")))
+                self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Probe Tie Park", "New York", "NY")))
                 self.assertEqual(self._stored(session, "Probe Open Park - Field 1", "mls-assist")[0][2:4], ("   ", "fl"))
+                self.assertEqual(self._stored(session, "Probe Tie Park", "mls-assist")[0][2:4], ("", ""))
 
     def test_lookup_failure_writes_no_snapshot_and_no_pin(self) -> None:
-        def explode(name: str, home_team: str, state: str):
+        def explode(name: str, city: str, state: str):
             raise PlacesUnavailable()
 
-        with patch.object(script, "lookup_soccer_home_team", side_effect=explode), patch("app.places._get", side_effect=AssertionError("geocode")):
+        with patch.object(script, "lookup_soccer_complex", side_effect=explode), patch("app.places._get", side_effect=AssertionError("geocode")):
             with Session(self.engine) as session:
                 code = script.dry_run(session, sleep=0, snapshot_path=self.snapshot)
         self.assertEqual(code, 1)
