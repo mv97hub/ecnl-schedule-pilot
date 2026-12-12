@@ -106,7 +106,7 @@ test("only the Fields tab groups places, and the row still opens a field", () =>
   assert.doesNotMatch(between(places, 'section === "maps"', 'section === "fields"'), /groupPlaceFields/);
   assert.match(between(places, 'section === "tips"', 'section === "ratings"'), /locations\.data\.fields\.map/);
   const appJson = readFileSync(new URL("../../app.json", import.meta.url), "utf8");
-  assert.match(appJson, /"version": "1\.1\.5"/);
+  assert.match(appJson, /"version": "1\.1\.7"/);
 });
 
 function between(source: string, start: string, end: string): string {
