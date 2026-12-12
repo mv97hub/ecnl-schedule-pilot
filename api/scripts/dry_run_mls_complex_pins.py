@@ -16,7 +16,13 @@ A manual pin is a pin row. The text query is the complex name, city, state,
 and the word soccer. The request is biased to that city. The first result is
 the top hit. It is kept only when its state matches the complex state. A full
 state name and a two-letter code match. A hit with no state, or a different
-state, is printed as skipped and is not a saveable pin.
+state, is printed as skipped and is not a saveable pin. That state check is
+unchanged.
+
+A hit in the right state is still skipped when the geocoded place is not that
+complex. The place name has to be the complex or field, and the address has to
+name this city. A street, a trail, a town center, or a city center is not a
+field. That hit is not a saveable pin. A miss stays a miss.
 
 The snapshot is scripts/snapshots/mls-unpinned-complex-soccer.json. Review it
 before saving anything. A failed lookup is retried three times, waiting 1
@@ -32,8 +38,11 @@ Delete the partial snapshot to start over.
 --apply reads a finished snapshot and saves each kept hit the same way an
 admin manual pin is saved: pin_rule manual, so a later lookup does not replace
 it. It does not call Geoapify again. It does not write a skipped hit, including
-a lookup that was recorded as skipped. It does not change games, scores, or
-ECNL rows. A complex that gained a pin row after the dry-run is left alone. A
+a lookup that was recorded as skipped. It also leaves a hit unpinned when the
+place is a street, a trail, a town center, a city center, another town, or a
+different place, even when that row was stored with coordinates. Misses and
+out-of-state hits stay unpinned. It does not change games, scores, or ECNL
+rows. A complex that gained a pin row after the dry-run is left alone. A
 partial snapshot is not applied.
 """
 
@@ -60,7 +69,9 @@ from app.places import (
     PlacesUnavailable,
     SoccerComplexHit,
     lookup_soccer_complex,
+    names_match,
     soccer_complex_query,
+    state_code,
     states_match,
 )
 
@@ -71,9 +82,56 @@ _SECRET_MARKERS = ("apikey", "api_key", "authorization", "password", "geoapify_a
 _COMPLETE_NOTE = (
     "Dry run. No pins were written. Games, scores, and ECNL rows were not changed. "
     "A skipped hit is a different state, or no state, and is not a saveable pin. "
+    "A hit whose place is a street, trail, town center, or city center, or whose "
+    "place name is not this complex in this city, is not a saveable pin. "
     "A skipped lookup was unavailable after retries and is not a saveable pin. "
     "--apply saves a kept hit as a manual pin and does not call Geoapify again."
 )
+# A trailing word that means the geocoded place is a road or a trail, not a field.
+_ROAD_SUFFIXES = frozenset(
+    {
+        "street",
+        "st",
+        "road",
+        "rd",
+        "drive",
+        "dr",
+        "lane",
+        "ln",
+        "trail",
+        "trails",
+        "trl",
+        "circle",
+        "cir",
+        "court",
+        "ct",
+        "avenue",
+        "ave",
+        "boulevard",
+        "blvd",
+        "way",
+        "highway",
+        "hwy",
+        "parkway",
+        "pkwy",
+        "terrace",
+        "ter",
+        "loop",
+        "path",
+        "pike",
+        "alley",
+        "aly",
+        "crossing",
+        "row",
+        "trace",
+        "pass",
+        "route",
+        "rte",
+        "place",
+        "pl",
+    }
+)
+_CARDINALS = frozenset({"n", "s", "e", "w", "north", "south", "east", "west", "ne", "nw", "se", "sw"})
 
 
 def _game_rows(session: Session) -> list[tuple]:
@@ -103,13 +161,82 @@ def _blank(value: str) -> str:
     return " ".join((value or "").replace("\t", " ").replace("\n", " ").split())
 
 
-def _saveable(complex_state: str, hit: SoccerComplexHit | None) -> bool:
-    return hit is not None and states_match(complex_state, hit.state)
+def _fold(value: str) -> str:
+    cleaned = "".join(ch if ch.isalnum() else " " for ch in (value or "").casefold())
+    return " ".join(cleaned.split())
+
+
+def _is_street_or_trail(place_name: str) -> bool:
+    """True when the geocoded place is a road or a trail."""
+
+    tokens = _fold(place_name).split()
+    if not tokens:
+        return False
+    if tokens[-1] in _ROAD_SUFFIXES:
+        return True
+    if tokens[-1].isdigit() and any(token in _ROAD_SUFFIXES for token in tokens[:-1]):
+        return True
+    return any(token.isdigit() for token in tokens) and tokens[-1] in _CARDINALS
+
+
+def _is_town_or_city_center(place_name: str, city: str, kind: str) -> bool:
+    """True when the geocoded place is the town or the city, not a field."""
+
+    if kind.casefold() == "city":
+        return True
+    folded = _fold(place_name)
+    if not folded:
+        return False
+    city_folded = _fold(city)
+    if city_folded and folded == city_folded:
+        return True
+    return any(phrase in folded for phrase in ("town center", "city center", "town centre", "city centre"))
+
+
+def _address_has_city(city: str, formatted_address: str) -> bool:
+    """True when a comma-separated address part names this city."""
+
+    city_norm = _fold(city)
+    if not city_norm:
+        return False
+    for part in (formatted_address or "").split(","):
+        text = _fold(part)
+        if text == city_norm:
+            return True
+        if not text.startswith(city_norm + " "):
+            continue
+        rest = text[len(city_norm) + 1 :]
+        first = rest.split()[0] if rest else ""
+        if first.isdigit() or state_code(first) is not None:
+            return True
+    return False
+
+
+def _place_skip_reason(item: dict) -> str | None:
+    """Why this geocoded place is not the complex. None when it is the field.
+
+    The place name has to be this complex, and the address has to name its
+    city. A street, a trail, a town center, or a city center is not a field.
+    """
+
+    place = str(item.get("top_hit_name") or "")
+    city = str(item.get("city") or "")
+    kind = item.get("geocode_kind")
+    kind_text = kind if isinstance(kind, str) else ""
+    if _is_street_or_trail(place):
+        return "street or trail"
+    if _is_town_or_city_center(place, city, kind_text):
+        return "town or city center"
+    if not names_match(str(item.get("name") or ""), place):
+        return "different place"
+    if not _address_has_city(city, str(item.get("formatted_address") or "")):
+        return "different city"
+    return None
 
 
 def _record(complex_row: GapComplex, hit: SoccerComplexHit | None) -> dict:
-    save = _saveable(complex_row.state, hit)
-    return {
+    state_ok = hit is not None and states_match(complex_row.state, hit.state)
+    row = {
         "venue_key": complex_row.venue_key,
         "name": complex_row.name,
         "city": complex_row.city,
@@ -119,11 +246,20 @@ def _record(complex_row: GapComplex, hit: SoccerComplexHit | None) -> dict:
         "top_hit_name": "" if hit is None else hit.name,
         "formatted_address": "" if hit is None else hit.formatted_address,
         "hit_state": "" if hit is None else hit.state,
-        "latitude": None if not save or hit is None else hit.latitude,
-        "longitude": None if not save or hit is None else hit.longitude,
+        "latitude": None if hit is None else hit.latitude,
+        "longitude": None if hit is None else hit.longitude,
         "geocode_kind": None if hit is None else hit.kind,
-        "skipped": hit is not None and not save,
+        "skipped": False,
     }
+    reason = _place_skip_reason(row) if state_ok else None
+    save = state_ok and reason is None
+    if not save:
+        row["latitude"] = None
+        row["longitude"] = None
+    row["skipped"] = hit is not None and not save
+    if reason:
+        row["skip_reason"] = reason
+    return row
 
 
 def _unavailable_record(complex_row: GapComplex) -> dict:
@@ -392,6 +528,7 @@ def apply_snapshot(session: Session, snapshot_path: Path) -> int:
     skipped_absent = 0
     skipped_no_point = 0
     skipped_state = 0
+    skipped_place = 0
     now = datetime.now(UTC)
     for item in complexes:
         if not isinstance(item, dict):
@@ -407,6 +544,14 @@ def apply_snapshot(session: Session, snapshot_path: Path) -> int:
             continue
         if not key or latitude is None or longitude is None:
             skipped_no_point += 1
+            continue
+        reason = _place_skip_reason(item)
+        if reason is not None:
+            skipped_place += 1
+            print(
+                f"skip\t{_blank(str(item.get('name') or ''))}\t{_blank(str(item.get('city') or ''))}\t{_blank(str(item.get('state') or ''))}\t{reason}",
+                flush=True,
+            )
             continue
         live = current.get(key)
         if live is None:
@@ -443,7 +588,7 @@ def apply_snapshot(session: Session, snapshot_path: Path) -> int:
         raise SystemExit("Game rows changed. Nothing was saved.")
     session.commit()
     print(
-        f"saved={saved} skipped_pinned={skipped_pinned} skipped_absent={skipped_absent} skipped_no_point={skipped_no_point} skipped_state={skipped_state}",
+        f"saved={saved} skipped_pinned={skipped_pinned} skipped_absent={skipped_absent} skipped_no_point={skipped_no_point} skipped_state={skipped_state} skipped_place={skipped_place}",
         flush=True,
     )
     if saved:
@@ -458,7 +603,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--apply",
         action="store_true",
-        help="Save kept snapshot hits as manual pins. Skipped hits are not written. Does not call Geoapify.",
+        help=(
+            "Save kept snapshot hits as manual pins. A street, trail, town center, "
+            "or city center is not written. Skipped hits are not written. Does not call Geoapify."
+        ),
     )
     parser.add_argument("--sleep", type=float, default=0.2)
     args = parser.parse_args(argv)
