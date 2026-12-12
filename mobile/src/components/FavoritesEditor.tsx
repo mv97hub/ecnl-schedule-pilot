@@ -102,9 +102,7 @@ export function FavoritesEditor() {
               <Text style={{ color: "rgba(255,255,255,0.75)" }}>{club.data.summary}</Text>
             </View>
           </View>
-        ) : (
-          <Text style={{ color: colors.white, fontSize: 16 }}>No club yet. A club is optional.</Text>
-        )}
+        ) : null}
         <View style={{ flexDirection: "row", gap: 8 }}>
           <View style={{ flex: 1 }}>
             <OutlineButton label="Clear club" onPress={() => setClub(null)} />
