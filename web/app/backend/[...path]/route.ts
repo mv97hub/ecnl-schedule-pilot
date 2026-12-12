@@ -4,6 +4,69 @@ import { upstreamAuthorization } from "@/lib/proxyAuth";
 import { SESSION_COOKIE } from "@/lib/siteAuth";
 
 const REQUEST_HEADERS = ["accept", "content-type", "x-profile-key", "x-forwarded-for"];
+const TEAM_LIST_TTL_MS = 60_000;
+
+type TeamListEntry = { status: number; contentType: string | null; body: Uint8Array };
+
+const teamLists = new Map<string, { at: number; pending: Promise<TeamListEntry> }>();
+
+/** Full `GET /teams` catalogs only. `?ids=` stays uncached because those keys vary per page. */
+function teamCatalogKey(path: string[], search: string): string | null {
+  if (path.length !== 1 || path[0] !== "teams") return null;
+  const params = new URLSearchParams(search);
+  if (params.has("ids")) return null;
+  params.sort();
+  return params.toString();
+}
+
+function teamListResponse(entry: TeamListEntry): Response {
+  const responseHeaders = new Headers();
+  if (entry.contentType) responseHeaders.set("content-type", entry.contentType);
+  responseHeaders.set("cache-control", "private, no-store");
+  return new Response(entry.body.slice(), { status: entry.status, headers: responseHeaders });
+}
+
+async function loadTeamList(target: URL, headers: Headers): Promise<{ store: boolean; entry: TeamListEntry }> {
+  const upstream = await fetch(target, {
+    method: "GET",
+    headers,
+    redirect: "manual",
+    cache: "no-store",
+    signal: AbortSignal.timeout(30_000),
+  });
+  return {
+    store: upstream.ok,
+    entry: {
+      status: upstream.status,
+      contentType: upstream.headers.get("content-type"),
+      body: new Uint8Array(await upstream.arrayBuffer()),
+    },
+  };
+}
+
+function sharedTeamList(key: string, target: URL, headers: Headers): Promise<TeamListEntry> {
+  const now = Date.now();
+  const hit = teamLists.get(key);
+  if (hit && now - hit.at < TEAM_LIST_TTL_MS) return hit.pending;
+  const slot: { pending: Promise<TeamListEntry> | null } = { pending: null };
+  const pending = loadTeamList(target, headers)
+    .then((result) => {
+      if (!result.store && teamLists.get(key)?.pending === slot.pending) teamLists.delete(key);
+      return result.entry;
+    })
+    .catch((error: unknown) => {
+      if (teamLists.get(key)?.pending === slot.pending) teamLists.delete(key);
+      throw error;
+    });
+  slot.pending = pending;
+  teamLists.delete(key);
+  teamLists.set(key, { at: now, pending });
+  if (teamLists.size > 8) {
+    const oldest = teamLists.keys().next().value;
+    if (oldest !== undefined && oldest !== key) teamLists.delete(oldest);
+  }
+  return pending;
+}
 
 /**
  * Same origin the website uses. Read after `connection()` so a Render
@@ -48,6 +111,15 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   if (authorization) headers.set("authorization", authorization);
 
   const method = request.method.toUpperCase();
+  const catalogKey = method === "GET" ? teamCatalogKey(path, request.nextUrl.search) : null;
+  if (catalogKey !== null) {
+    try {
+      return teamListResponse(await sharedTeamList(catalogKey, target, headers));
+    } catch {
+      return Response.json({ detail: "API unavailable" }, { status: 502 });
+    }
+  }
+
   const hasBody = method !== "GET" && method !== "HEAD";
   let upstream: Response;
   try {
@@ -57,6 +129,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
       body: hasBody ? await request.arrayBuffer() : undefined,
       redirect: "manual",
       cache: "no-store",
+      signal: request.signal,
     });
   } catch {
     return Response.json({ detail: "API unavailable" }, { status: 502 });
