@@ -75,7 +75,7 @@ test("add a rating sits under the scores and saves through the existing rate API
   assert.doesNotMatch(form, /TextInput|HOTEL|RESTAURANT|SIDELINE_TIP/);
   assert.match(screen, /invalidateQueries\(\{ queryKey: \["locations", "club"\] \}\)/);
   assert.match(screen, /router\.back\(\)/);
-  assert.match(appJson, /"version": "1\.1\.5"/);
+  assert.match(appJson, /"version": "1\.1\.7"/);
   const clubRatings = places.slice(places.indexOf("function ClubRatings"), places.indexOf("function ClubThings"));
   assert.ok(clubRatings.indexOf("No ratings yet") < clubRatings.indexOf("CLUB_SCORES.map"));
   assert.ok(clubRatings.indexOf("CLUB_SCORES.map") < clubRatings.indexOf('label="Add a rating"'));
