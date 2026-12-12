@@ -23,11 +23,11 @@ export default function Onboarding() {
         <Text style={{ color: colors.navy, fontSize: 34, fontWeight: "800" }}>Premier Gameday HQ</Text>
         <Text style={{ color: colors.ink, fontSize: 18, fontWeight: "700" }}>Pick a favorite club and up to 4 teams.</Text>
         <FavoritesEditor />
+        <GoldButton label="Done" onPress={finish} />
         <View>
           <Text style={{ color: colors.secondary, fontSize: 16, lineHeight: 22 }}>{APP_DESCRIPTION}</Text>
           <LegalLinks />
         </View>
-        <GoldButton label="Done" onPress={finish} />
       </ScrollView>
     </SafeAreaView>
   );

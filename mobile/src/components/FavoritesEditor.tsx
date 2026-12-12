@@ -55,6 +55,7 @@ export function FavoritesEditor() {
     return new Map(rows.map((team) => [team.id, team]));
   }, [teamCatalog.data, teamIds]);
   const full = teamIds.length >= MAX_FAVORITE_TEAMS;
+  const clubResultsOpen = !clubId || clubDraft.trim().length > 0;
 
   return (
     <View style={{ gap: 16 }}>
@@ -118,31 +119,42 @@ export function FavoritesEditor() {
           autoCorrect={false}
           style={inputStyle}
         />
-        {clubCatalog.isError ? (
-          <Text style={{ color: colors.gold, fontWeight: "700" }}>{requestErrorText(clubCatalog.error)}</Text>
-        ) : clubQueryText.length > 0 && clubCatalog.isSuccess && clubRows.length === 0 ? (
-          <Text style={{ color: colors.white, fontWeight: "700" }}>No clubs found</Text>
-        ) : (
-          <ScrollView style={{ maxHeight: 8 * 44 + 7 * 10 }} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
-            <View style={{ gap: 10 }}>
-              {clubRows.slice(0, CLUB_SEARCH_LIMIT).map((item) => (
-                <Hit key={String(item.id)} label={`Choose ${item.name}`} onPress={press(() => setClub(String(item.id)))} style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                  <Crest uri={item.logo_url} name={item.name} size={32} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ color: colors.white, fontWeight: "700" }}>{item.name}</Text>
-                    {clubQueryText.length > 0 ? <Text style={{ color: colors.gold }}>{item.league}</Text> : null}
-                  </View>
-                  <Text style={{ color: colors.gold }}>{teamCountLabel(item.team_count)}</Text>
-                </Hit>
-              ))}
-            </View>
-          </ScrollView>
-        )}
+        {clubResultsOpen ? (
+          clubCatalog.isError ? (
+            <Text style={{ color: colors.gold, fontWeight: "700" }}>{requestErrorText(clubCatalog.error)}</Text>
+          ) : clubQueryText.length > 0 && clubCatalog.isSuccess && clubRows.length === 0 ? (
+            <Text style={{ color: colors.white, fontWeight: "700" }}>No clubs found</Text>
+          ) : (
+            <ScrollView style={{ maxHeight: 8 * 44 + 7 * 10 }} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
+              <View style={{ gap: 10 }}>
+                {clubRows.slice(0, CLUB_SEARCH_LIMIT).map((item) => (
+                  <Hit
+                    key={String(item.id)}
+                    label={`Choose ${item.name}`}
+                    onPress={press(() => {
+                      setClub(String(item.id));
+                      setClubDraft("");
+                    })}
+                    style={{ flexDirection: "row", alignItems: "center", gap: 10 }}
+                  >
+                    <Crest uri={item.logo_url} name={item.name} size={32} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ color: colors.white, fontWeight: "700" }}>{item.name}</Text>
+                      {clubQueryText.length > 0 ? <Text style={{ color: colors.gold }}>{item.league}</Text> : null}
+                    </View>
+                    <Text style={{ color: colors.gold }}>{teamCountLabel(item.team_count)}</Text>
+                  </Hit>
+                ))}
+              </View>
+            </ScrollView>
+          )
+        ) : null}
       </View>
 
       {club.data ? (
         <View style={{ gap: 8 }}>
           <Text style={{ color: colors.ink, fontWeight: "800" }}>Teams in this club</Text>
+          <Text style={{ color: colors.secondary }}>Choose your teams to save as favorites.</Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             {club.data.squads.map((squad) => {
               const selected = teamIds.includes(squad.id);
