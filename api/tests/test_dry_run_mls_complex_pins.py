@@ -1,0 +1,419 @@
+"""Dry-run MLS complex lookups. Geoapify and the database writes stay mocked or local."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import sys
+import unittest
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ.setdefault("POSTGRES_USER", "ecnl")
+os.environ.setdefault("POSTGRES_PASSWORD", "ecnl")
+os.environ.setdefault("POSTGRES_HOST", "127.0.0.1")
+os.environ.setdefault("POSTGRES_PORT", "5432")
+os.environ.setdefault("POSTGRES_DB", "ecnl")
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
+
+from app.field_gaps import unpinned_mls_complexes
+from app.locations import make_venue_key
+from app.models import ScheduleGame, ScheduleTeam, VenueFieldPoint
+from app.places import PlacesUnavailable, SoccerComplexHit, lookup_soccer_complex, soccer_complex_query
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "dry_run_mls_complex_pins.py"
+FAKE_KEY = "unit-test-geoapify-key-not-a-secret"
+
+
+def _load_script():
+    spec = importlib.util.spec_from_file_location("dry_run_mls_complex_pins", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+script = _load_script()
+
+
+def _hit(name: str = "Probe Open Soccer Complex") -> SoccerComplexHit:
+    return SoccerComplexHit(
+        name=name,
+        formatted_address="100 Kickoff Way, Tampa, FL 33601, United States",
+        latitude=27.9506,
+        longitude=-82.4572,
+        place_id="a1b2c3d4e5f67890",
+        kind="venue",
+    )
+
+
+class SoccerQueryTests(unittest.TestCase):
+    def test_top_hit_uses_name_city_state_and_soccer(self) -> None:
+        seen: dict[str, str] = {}
+
+        def fake(text: str, limit: str, bias=None):
+            seen["text"] = text
+            seen["limit"] = limit
+            return [
+                {
+                    "name": "Probe Open Soccer Complex",
+                    "lat": 27.9506,
+                    "lon": -82.4572,
+                    "formatted": "100 Kickoff Way, Tampa, FL 33601, United States",
+                    "place_id": "a1b2c3d4e5f67890",
+                    "result_type": "amenity",
+                    "category": "sport.soccer",
+                },
+                {
+                    "name": "Later Row",
+                    "lat": 1.0,
+                    "lon": 2.0,
+                    "formatted": "Later Row, Tampa, FL, United States",
+                    "result_type": "amenity",
+                },
+            ]
+
+        with patch("app.places._geocode_rows", side_effect=fake), patch("app.places._get", side_effect=AssertionError("geocode")):
+            hit = lookup_soccer_complex("Probe Open Park", "Tampa", "FL")
+        self.assertEqual(seen["text"], "Probe Open Park, Tampa, FL, soccer")
+        self.assertEqual(seen["text"], soccer_complex_query("Probe Open Park", "Tampa", "FL"))
+        self.assertEqual(seen["limit"], "1")
+        assert hit is not None
+        self.assertEqual(hit.name, "Probe Open Soccer Complex")
+        self.assertEqual(hit.formatted_address, "100 Kickoff Way, Tampa, FL 33601, United States")
+        self.assertEqual(hit.latitude, 27.9506)
+        self.assertEqual(hit.longitude, -82.4572)
+
+    def test_an_unusable_top_row_is_a_miss(self) -> None:
+        def fake(text: str, limit: str, bias=None):
+            return [
+                {"name": "Nope"},
+                {
+                    "name": "Later Park",
+                    "lat": 27.95,
+                    "lon": -82.45,
+                    "formatted": "Later Park, Tampa, FL, United States",
+                },
+            ]
+
+        with patch("app.places._geocode_rows", side_effect=fake):
+            self.assertIsNone(lookup_soccer_complex("Probe Open Park", "Tampa", "FL"))
+
+
+class DryRunTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.engine = create_engine("sqlite://")
+        ScheduleTeam.__table__.create(self.engine)
+        ScheduleGame.__table__.create(self.engine)
+        VenueFieldPoint.__table__.create(self.engine)
+        self._previous_key = os.environ.get("GEOAPIFY_API_KEY")
+        os.environ["GEOAPIFY_API_KEY"] = FAKE_KEY
+        kick = datetime(2026, 9, 1, 18, tzinfo=UTC)
+        with Session(self.engine) as session:
+            mls_home = ScheduleTeam(
+                name="Probe Dry Home",
+                age_group="U13",
+                tier="MLS-NEXT",
+                conference="Probe Dry",
+                city="Tampa",
+                state="FL",
+                gender="boys",
+                source="mls-assist",
+            )
+            mls_away = ScheduleTeam(
+                name="Probe Dry Away",
+                age_group="U13",
+                tier="MLS-NEXT",
+                conference="Probe Dry",
+                city="Tampa",
+                state="FL",
+                gender="boys",
+                source="mls-assist",
+            )
+            ecnl_home = ScheduleTeam(
+                name="Probe Dry ECNL Home",
+                age_group="U14",
+                tier="ECNL",
+                conference="Probe Dry",
+                city="Tampa",
+                state="FL",
+                gender="boys",
+                source="athleteone",
+            )
+            ecnl_away = ScheduleTeam(
+                name="Probe Dry ECNL Away",
+                age_group="U14",
+                tier="ECNL",
+                conference="Probe Dry",
+                city="Tampa",
+                state="FL",
+                gender="boys",
+                source="athleteone",
+            )
+            session.add_all([mls_home, mls_away, ecnl_home, ecnl_away])
+            session.flush()
+            session.add_all(
+                [
+                    self._game(mls_home, mls_away, "Probe Open Park - Field 1", "mls-assist", "Tampa", "FL", kick, 2, 1),
+                    self._game(mls_home, mls_away, "Probe Open Park - Field 2", "mls-assist", "Tampa", "FL", kick, 3, 0),
+                    self._game(ecnl_home, ecnl_away, "Probe Open Park - Field 1", "athleteone", "Tampa", "FL", kick, 4, 4),
+                    self._game(mls_home, mls_away, "Probe Miss Park", "mls-assist", "Tampa", "FL", kick, 1, 0),
+                    self._game(mls_home, mls_away, "Probe Manual Park", "mls-assist", "Tampa", "FL", kick, 5, 2),
+                    self._game(mls_home, mls_away, "TBD", "mls-assist", "Tampa", "FL", kick, 0, 0),
+                    self._game(mls_home, mls_away, "Probe Blank Park", "mls-assist", "", "", kick, 1, 1),
+                    self._game(ecnl_home, ecnl_away, "Probe ECNL Only Park", "athleteone", "Tampa", "FL", kick, 6, 1),
+                ]
+            )
+            session.add_all(
+                [
+                    VenueFieldPoint(
+                        venue_key=make_venue_key("Probe Miss Park", "Tampa", "FL"),
+                        venue_name="Probe Miss Park",
+                        city="Tampa",
+                        state="FL",
+                        status="miss",
+                        pin_rule="miss",
+                        fetched_at=kick,
+                    ),
+                    VenueFieldPoint(
+                        venue_key=make_venue_key("Probe Manual Park", "Tampa", "FL"),
+                        venue_name="Probe Manual Park",
+                        city="Tampa",
+                        state="FL",
+                        status="found",
+                        latitude=30.1,
+                        longitude=-81.5,
+                        geocode_kind="manual",
+                        pin_rule="manual",
+                        fetched_at=kick,
+                    ),
+                ]
+            )
+            session.commit()
+        self.snapshot = Path(os.environ.get("TMPDIR", "/tmp")) / "mls-unpinned-complex-soccer-test.json"
+        if self.snapshot.exists():
+            self.snapshot.unlink()
+
+    def tearDown(self) -> None:
+        if self._previous_key is None:
+            os.environ.pop("GEOAPIFY_API_KEY", None)
+        else:
+            os.environ["GEOAPIFY_API_KEY"] = self._previous_key
+        if self.snapshot.exists():
+            self.snapshot.unlink()
+        self.engine.dispose()
+
+    def _game(
+        self,
+        home: ScheduleTeam,
+        away: ScheduleTeam,
+        venue: str,
+        source: str,
+        city: str,
+        state: str,
+        kickoff: datetime,
+        home_score: int,
+        away_score: int,
+    ) -> ScheduleGame:
+        return ScheduleGame(
+            home_team_id=home.id,
+            away_team_id=away.id,
+            starts_at=kickoff,
+            venue_name=venue,
+            city=city,
+            state=state,
+            timezone="America/New_York",
+            status="SCHEDULED",
+            home_score=home_score,
+            away_score=away_score,
+            is_conference_game=True,
+            competition_kind="conference",
+            source=source,
+            field_name="Keep Me",
+        )
+
+    def _games(self, session: Session) -> list[tuple]:
+        return script._game_rows(session)
+
+    def test_dry_run_prints_the_top_hit_and_writes_no_pin(self) -> None:
+        calls: list[tuple[str, str, str]] = []
+
+        def fake(name: str, city: str, state: str) -> SoccerComplexHit:
+            calls.append((name, city, state))
+            return _hit(name + " Soccer")
+
+        with Session(self.engine) as session:
+            before = self._games(session)
+            listed = unpinned_mls_complexes(session)
+        self.assertEqual([row.name for row in listed], ["Probe Open Park"])
+        self.assertEqual(listed[0].game_count, 2)
+        self.assertEqual(listed[0].city, "Tampa")
+        self.assertEqual(listed[0].state, "FL")
+
+        with (
+            patch.object(script, "lookup_soccer_complex", side_effect=fake),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+            patch("sys.stdout") as stdout,
+        ):
+            lines: list[str] = []
+            stdout.write.side_effect = lambda text: lines.append(text)
+            with Session(self.engine) as session:
+                code = script.dry_run(session, sleep=0, snapshot_path=self.snapshot)
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, [("Probe Open Park", "Tampa", "FL")])
+        printed = "".join(lines)
+        self.assertIn("Probe Open Park\tTampa\tFL\t2\tProbe Open Park Soccer\t100 Kickoff Way, Tampa, FL 33601, United States\t27.950600\t-82.457200", printed)
+        self.assertIn("Dry run. No pins written.", printed)
+        self.assertNotIn(FAKE_KEY, printed)
+        payload = json.loads(self.snapshot.read_text())
+        self.assertTrue(payload["complete"])
+        self.assertEqual(payload["provider"], "geoapify")
+        self.assertEqual(payload["counts"], {"candidates": 1, "hits": 1, "misses": 0})
+        row = payload["complexes"][0]
+        self.assertEqual(row["query"], "Probe Open Park, Tampa, FL, soccer")
+        self.assertEqual(row["top_hit_name"], "Probe Open Park Soccer")
+        self.assertEqual(row["formatted_address"], "100 Kickoff Way, Tampa, FL 33601, United States")
+        self.assertEqual(row["latitude"], 27.9506)
+        self.assertEqual(row["longitude"], -82.4572)
+        self.assertNotIn(FAKE_KEY, self.snapshot.read_text())
+        with Session(self.engine) as session:
+            self.assertEqual(self._games(session), before)
+            self.assertIsNone(session.get(VenueFieldPoint, listed[0].venue_key))
+            miss = session.get(VenueFieldPoint, make_venue_key("Probe Miss Park", "Tampa", "FL"))
+            manual = session.get(VenueFieldPoint, make_venue_key("Probe Manual Park", "Tampa", "FL"))
+            assert miss is not None and manual is not None
+            self.assertEqual(miss.status, "miss")
+            self.assertIsNone(miss.latitude)
+            self.assertEqual(manual.pin_rule, "manual")
+            self.assertEqual(manual.latitude, 30.1)
+
+    def test_lookup_failure_writes_no_snapshot_and_no_pin(self) -> None:
+        def explode(name: str, city: str, state: str):
+            raise PlacesUnavailable()
+
+        with patch.object(script, "lookup_soccer_complex", side_effect=explode), patch("app.places._get", side_effect=AssertionError("geocode")):
+            with Session(self.engine) as session:
+                code = script.dry_run(session, sleep=0, snapshot_path=self.snapshot)
+        self.assertEqual(code, 1)
+        self.assertFalse(self.snapshot.exists())
+        with Session(self.engine) as session:
+            self.assertEqual(session.scalar(select(VenueFieldPoint.venue_key).where(VenueFieldPoint.venue_name == "Probe Open Park")), None)
+
+    def test_apply_saves_a_manual_pin_and_leaves_games_alone(self) -> None:
+        def fake(name: str, city: str, state: str) -> SoccerComplexHit:
+            return _hit()
+
+        with patch.object(script, "lookup_soccer_complex", side_effect=fake), patch("app.places._get", side_effect=AssertionError("geocode")):
+            with Session(self.engine) as session:
+                before = self._games(session)
+                self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 0)
+        with patch.object(script, "lookup_soccer_complex", side_effect=AssertionError("geocode")), patch(
+            "app.places._get", side_effect=AssertionError("geocode")
+        ):
+            with Session(self.engine) as session:
+                code = script.apply_snapshot(session, self.snapshot)
+        self.assertEqual(code, 0)
+        key = make_venue_key("Probe Open Park", "Tampa", "FL")
+        with Session(self.engine) as session:
+            self.assertEqual(self._games(session), before)
+            pin = session.get(VenueFieldPoint, key)
+            ecnl = session.scalars(select(ScheduleGame).where(ScheduleGame.venue_name == "Probe ECNL Only Park")).one()
+            assert pin is not None
+            self.assertEqual(pin.pin_rule, "manual")
+            self.assertEqual(pin.geocode_kind, "manual")
+            self.assertEqual(pin.status, "found")
+            self.assertIsNone(pin.provider)
+            self.assertIsNone(pin.place_id)
+            self.assertIsNone(pin.formatted_address)
+            self.assertEqual(pin.latitude, 27.9506)
+            self.assertEqual(pin.longitude, -82.4572)
+            self.assertEqual(pin.venue_name, "Probe Open Park")
+            self.assertEqual(ecnl.city, "Tampa")
+            self.assertEqual(ecnl.field_name, "Keep Me")
+            self.assertEqual(ecnl.home_score, 6)
+            self.assertEqual(ecnl.away_score, 1)
+            self.assertEqual(ecnl.venue_name, "Probe ECNL Only Park")
+            manual = session.get(VenueFieldPoint, make_venue_key("Probe Manual Park", "Tampa", "FL"))
+            miss = session.get(VenueFieldPoint, make_venue_key("Probe Miss Park", "Tampa", "FL"))
+            assert manual is not None and miss is not None
+            self.assertEqual(manual.latitude, 30.1)
+            self.assertEqual(miss.status, "miss")
+            self.assertIsNone(miss.latitude)
+
+    def test_apply_skips_a_pin_added_after_the_dry_run(self) -> None:
+        payload = {
+            "complete": True,
+            "complexes": [
+                {
+                    "venue_key": make_venue_key("Probe Open Park", "Tampa", "FL"),
+                    "name": "Probe Open Park",
+                    "city": "Tampa",
+                    "state": "FL",
+                    "game_count": 2,
+                    "latitude": 27.9506,
+                    "longitude": -82.4572,
+                }
+            ],
+        }
+        self.snapshot.write_text(json.dumps(payload), encoding="utf-8")
+        with Session(self.engine) as session:
+            session.add(
+                VenueFieldPoint(
+                    venue_key=make_venue_key("Probe Open Park", "Tampa", "FL"),
+                    venue_name="Probe Open Park",
+                    city="Tampa",
+                    state="FL",
+                    status="miss",
+                    pin_rule="miss",
+                    fetched_at=datetime(2026, 9, 2, tzinfo=UTC),
+                )
+            )
+            session.commit()
+            before = self._games(session)
+        with patch("app.places._get", side_effect=AssertionError("geocode")):
+            with Session(self.engine) as session:
+                code = script.apply_snapshot(session, self.snapshot)
+        self.assertEqual(code, 0)
+        with Session(self.engine) as session:
+            self.assertEqual(self._games(session), before)
+            pin = session.get(VenueFieldPoint, make_venue_key("Probe Open Park", "Tampa", "FL"))
+            assert pin is not None
+            self.assertEqual(pin.status, "miss")
+            self.assertEqual(pin.pin_rule, "miss")
+            self.assertIsNone(pin.latitude)
+
+    def test_a_miss_hit_is_not_stored_as_a_pin(self) -> None:
+        def fake(name: str, city: str, state: str):
+            return None
+
+        with patch.object(script, "lookup_soccer_complex", side_effect=fake), patch("app.places._get", side_effect=AssertionError("geocode")):
+            with Session(self.engine) as session:
+                self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 0)
+        payload = json.loads(self.snapshot.read_text())
+        self.assertIsNone(payload["complexes"][0]["latitude"])
+        self.assertEqual(payload["counts"]["misses"], 1)
+        with patch("app.places._get", side_effect=AssertionError("geocode")):
+            with Session(self.engine) as session:
+                self.assertEqual(script.apply_snapshot(session, self.snapshot), 0)
+        with Session(self.engine) as session:
+            self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Probe Open Park", "Tampa", "FL")))
+
+    def test_incomplete_snapshot_writes_nothing(self) -> None:
+        self.snapshot.write_text(json.dumps({"complete": False, "complexes": []}), encoding="utf-8")
+        with Session(self.engine) as session:
+            before = self._games(session)
+            with self.assertRaises(SystemExit):
+                script.apply_snapshot(session, self.snapshot)
+        with Session(self.engine) as session:
+            self.assertEqual(self._games(session), before)
+            self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Probe Open Park", "Tampa", "FL")))
+
+
+if __name__ == "__main__":
+    unittest.main()

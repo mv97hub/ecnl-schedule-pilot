@@ -135,6 +135,52 @@ def _game_columns():
     )
 
 
+def unpinned_mls_complexes(session: Session) -> list[GapComplex]:
+    """MLS complexes with a city and no venue_field_point row.
+
+    A miss row is a pin row. A manual pin is a pin row. TBD is skipped.
+    ECNL games are not read. Nothing is written.
+    """
+
+    pin_keys = set(session.scalars(select(VenueFieldPoint.venue_key)).all())
+    rows = session.execute(select(*_game_columns()).where(ScheduleGame.source == MLS_SOURCE)).all()
+    return _unpinned_from_rows(rows, pin_keys)
+
+
+def _unpinned_from_rows(rows, pin_keys: set[str]) -> list[GapComplex]:
+    buckets: dict[str, _Bucket] = {}
+    for row in rows:
+        raw = row.venue_name or ""
+        city = _display_city(row.city or "")
+        display = _display_name(raw)
+        if _is_tbd(raw) or display == "TBD" or city == "":
+            continue
+        state = _display_state(row.state or "")
+        key = make_venue_key(display, city, state)
+        bucket = buckets.get(key)
+        if bucket is None:
+            bucket = _Bucket(key)
+            buckets[key] = bucket
+        bucket.names[display] += 1
+        bucket.cities[city] += 1
+        if state:
+            bucket.states[state] += 1
+        bucket.game_count += 1
+    complexes = [
+        GapComplex(
+            venue_key=bucket.key,
+            name=bucket.name,
+            city=bucket.city,
+            state=bucket.state,
+            game_count=bucket.game_count,
+        )
+        for bucket in buckets.values()
+        if bucket.city and bucket.key not in pin_keys
+    ]
+    complexes.sort(key=lambda row: (row.name.casefold(), row.state, row.city.casefold()))
+    return complexes
+
+
 def read_field_gaps(
     session: Session,
     *,
@@ -156,38 +202,13 @@ def read_field_gaps(
     mls_rows = session.execute(select(*_game_columns()).where(ScheduleGame.source == MLS_SOURCE)).all()
 
     blank = []
-    buckets: dict[str, _Bucket] = {}
     for row in mls_rows:
         raw = row.venue_name or ""
         city = _display_city(row.city or "")
         if city == "" and not _is_tbd(raw):
             blank.append(row)
-        display = _display_name(raw)
-        if _is_tbd(raw) or display == "TBD" or city == "":
-            continue
-        state = _display_state(row.state or "")
-        key = make_venue_key(display, city, state)
-        bucket = buckets.get(key)
-        if bucket is None:
-            bucket = _Bucket(key)
-            buckets[key] = bucket
-        bucket.names[display] += 1
-        bucket.cities[city] += 1
-        if state:
-            bucket.states[state] += 1
-        bucket.game_count += 1
 
-    complexes = [
-        GapComplex(
-            venue_key=bucket.key,
-            name=bucket.name,
-            city=bucket.city,
-            state=bucket.state,
-            game_count=bucket.game_count,
-        )
-        for bucket in buckets.values()
-        if bucket.city and bucket.key not in pin_keys
-    ]
+    complexes = _unpinned_from_rows(mls_rows, pin_keys)
     tbd_candidates = session.execute(select(*_game_columns()).where(ScheduleGame.venue_name.ilike("%tbd%"))).all()
     tbd = [row for row in tbd_candidates if _is_tbd(row.venue_name or "")]
 

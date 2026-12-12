@@ -695,6 +695,53 @@ def lookup_field_pin(name: str, city: str, state: str) -> FieldLookup:
     return FieldLookup(hit, "accepted")
 
 
+def soccer_complex_query(name: str, city: str, state: str) -> str:
+    """Text sent to Geoapify: complex name, city, state, and the word soccer."""
+
+    parts = (
+        " ".join((name or "").split()),
+        " ".join((city or "").split()),
+        " ".join((state or "").split()),
+        "soccer",
+    )
+    return ", ".join(part for part in parts if part)
+
+
+@dataclass(frozen=True)
+class SoccerComplexHit:
+    name: str
+    formatted_address: str
+    latitude: float
+    longitude: float
+    place_id: str | None
+    kind: str
+
+
+def lookup_soccer_complex(name: str, city: str, state: str) -> SoccerComplexHit | None:
+    """Top Geoapify geocode hit for one complex. None when that first row has no point.
+
+    The query is the complex name, city, state, and the word soccer. The first
+    result is the one Geoapify ranked first. A later row is not used. This does
+    not apply the park, state, or distance checks used for an automatic field pin.
+    """
+
+    rows = _geocode_rows(soccer_complex_query(name, city, state), "1")
+    if not rows or not isinstance(rows[0], dict):
+        return None
+    row = rows[0]
+    hit = _geocode_hit(row)
+    if hit is None:
+        return None
+    return SoccerComplexHit(
+        name=_text(row.get("name")),
+        formatted_address=hit.formatted_address,
+        latitude=hit.latitude,
+        longitude=hit.longitude,
+        place_id=hit.place_id,
+        kind=hit.kind,
+    )
+
+
 @dataclass(frozen=True)
 class NamedFieldLookup:
     hit: GeocodeHit | None
