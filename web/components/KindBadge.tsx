@@ -28,7 +28,7 @@ export function KindBadge({ kind }: { kind: string | null | undefined }) {
   return (
     <span
       data-kind={word.toLowerCase()}
-      className="inline-flex shrink-0 items-center rounded-full border border-gold/70 bg-gold/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-navy"
+      className="inline-flex shrink-0 items-center rounded-full border border-gold bg-gold px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-navy"
     >
       {word}
     </span>
