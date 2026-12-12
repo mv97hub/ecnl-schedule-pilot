@@ -768,6 +768,7 @@ class SoccerComplexHit:
     place_id: str | None
     kind: str
     state: str = ""
+    city: str = ""
 
 
 def lookup_soccer_complex(name: str, city: str, state: str) -> SoccerComplexHit | None:
@@ -776,9 +777,10 @@ def lookup_soccer_complex(name: str, city: str, state: str) -> SoccerComplexHit 
     The text stays the complex name, city, state, and the word soccer. The
     request also sends a proximity bias at that city, the location parameter
     this client already supports. The first result is the one Geoapify ranked
-    first. A later row is not used. `state` is the provider's state and may
-    be a different state, a full name, or blank. This does not apply the park
-    or distance checks used for an automatic field pin.
+    first. A later row is not used. `city` and `state` are the provider's
+    fields. A city is not parsed out of the formatted address. `state` may be
+    a different state, a full name, or blank. This does not apply the park or
+    distance checks used for an automatic field pin.
     """
 
     point = None
@@ -800,58 +802,7 @@ def lookup_soccer_complex(name: str, city: str, state: str) -> SoccerComplexHit 
         place_id=hit.place_id,
         kind=hit.kind,
         state=_result_state_label(row),
-    )
-
-
-def soccer_home_team_query(name: str, home_team: str) -> str:
-    """Text sent to Geoapify: cleaned complex name, home team, and the word soccer."""
-
-    parts = (
-        " ".join((name or "").split()),
-        " ".join((home_team or "").split()),
-        "soccer",
-    )
-    return ", ".join(part for part in parts if part)
-
-
-@dataclass(frozen=True)
-class SoccerHomeTeamHit:
-    name: str
-    formatted_address: str
-    city: str
-    state: str
-    latitude: float
-    longitude: float
-    place_id: str | None
-    kind: str
-
-
-def lookup_soccer_home_team(name: str, home_team: str, state: str = "") -> SoccerHomeTeamHit | None:
-    """Top hit for a complex that has no city. None when that first row has no point.
-
-    The text is the complex name, the home team, and the word soccer. It does
-    not include a city. When `state` names a state, the request is biased to
-    that state. The first result is the one Geoapify ranked first. `state` on
-    the hit is the provider's state and may not match.
-    """
-
-    point = geocode_state_point(state) if state_code(state) else None
-    rows = _geocode_rows(soccer_home_team_query(name, home_team), "1", point)
-    if not rows or not isinstance(rows[0], dict):
-        return None
-    row = rows[0]
-    hit = _geocode_hit(row)
-    if hit is None:
-        return None
-    return SoccerHomeTeamHit(
-        name=_text(row.get("name")),
-        formatted_address=hit.formatted_address,
         city=_text(row.get("city")),
-        state=_result_state_label(row),
-        latitude=hit.latitude,
-        longitude=hit.longitude,
-        place_id=hit.place_id,
-        kind=hit.kind,
     )
 
 

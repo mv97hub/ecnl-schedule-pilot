@@ -12,14 +12,21 @@ From the api directory:
 The list is the admin blank-city grouping: one row per cleaned complex, MLS
 only, TBD left out. Field numbers fold with the existing split. The home team
 is the one on the most MLS games at that complex. A tie uses the name that
-sorts first. The text query is that complex, that home team, and the word
-soccer. It does not include a city.
+sorts first. The club name is not the place.
 
-When the games share a state, the request is biased to that state and a hit
-is kept only when its state matches. A full state name and a two-letter code
-match. A hit with no state, or a different state, is printed as skipped and
-is not a saveable pin. When the games have no shared state, there is nothing
-to match, so the search stays the name, the home team, and soccer.
+The city and state are that club's home, taken from other MLS games where
+that team is home and the city is filled. The city with the most of those
+games wins. A tie uses the name that sorts first. The state is the one those
+games use most often for that city, with the same tie break. When that team
+has no filled-city MLS home game, or the chosen city has no state, the
+complex is skipped and the reason is printed. ECNL games and games where the
+club is the away team are not used.
+
+The text query is the cleaned complex name, that city, that state, and the
+word soccer. The request is biased to that city in that state. The first
+result is the top hit. It is kept only when its state matches that home
+state. A full state name and a two-letter code match. A hit with no state, or
+a different state, is printed with the hit state and is not a saveable pin.
 
 The snapshot is scripts/snapshots/mls-blank-city-home-team.json. Review it
 before saving anything.
@@ -60,9 +67,9 @@ from app.models import ScheduleGame, ScheduleTeam, VenueFieldPoint
 from app.places import (
     PIN_RULE_MANUAL,
     PlacesUnavailable,
-    SoccerHomeTeamHit,
-    lookup_soccer_home_team,
-    soccer_home_team_query,
+    SoccerComplexHit,
+    lookup_soccer_complex,
+    soccer_complex_query,
     states_match,
 )
 
@@ -71,16 +78,25 @@ _SECRET_MARKERS = ("apikey", "api_key", "authorization", "password", "geoapify_a
 
 
 class _Complex:
-    def __init__(self, name: str, home_team: str, game_count: int, state: str, venue_key: str) -> None:
+    def __init__(
+        self,
+        name: str,
+        home_team: str,
+        game_count: int,
+        state: str,
+        venue_key: str,
+        inferred_city: str,
+        inferred_state: str,
+        skip_reason: str,
+    ) -> None:
         self.name = name
         self.home_team = home_team
         self.game_count = game_count
         self.state = state
         self.venue_key = venue_key
-
-    @property
-    def state_check(self) -> bool:
-        return bool(self.state)
+        self.inferred_city = inferred_city
+        self.inferred_state = inferred_state
+        self.skip_reason = skip_reason
 
 
 def _game_rows(session: Session) -> list[tuple]:
@@ -168,36 +184,81 @@ def _home_team(game_ids: tuple[int, ...], names: dict[int, str]) -> str:
             counts[label] += 1
     if not counts:
         return ""
+    return _top_label(counts)
+
+
+def _top_label(counts: Counter[str]) -> str:
     return sorted(counts.items(), key=lambda item: (-item[1], item[0].casefold(), item[0]))[0][0]
 
 
-def _keep(complex_state: str, check_state: bool, hit: SoccerHomeTeamHit | None) -> bool:
-    if hit is None:
-        return False
-    if check_state and not states_match(complex_state, hit.state):
-        return False
-    return True
+def _home_places(session: Session) -> dict[str, Counter[tuple[str, str]]]:
+    """Filled city and state on MLS games where the club is the home team."""
+
+    rows = session.execute(
+        select(ScheduleTeam.name, ScheduleGame.city, ScheduleGame.state)
+        .join(ScheduleTeam, ScheduleTeam.id == ScheduleGame.home_team_id)
+        .where(ScheduleGame.source == MLS_SOURCE)
+    ).all()
+    places: dict[str, Counter[tuple[str, str]]] = {}
+    for name, city, state in rows:
+        label = _blank(name or "")
+        display_city = _display_city(city or "")
+        if not label or not display_city:
+            continue
+        places.setdefault(label, Counter())[(display_city, _display_state(state or ""))] += 1
+    return places
 
 
-def _record(complex_row: _Complex, hit: SoccerHomeTeamHit | None) -> dict:
-    save = _keep(complex_row.state, complex_row.state_check, hit)
+def _infer_home(places: Counter[tuple[str, str]] | None) -> tuple[str, str, str]:
+    """City played most often as home, that city's usual state, and a skip reason.
+
+    The reason is empty when both a city and a state are known. A blank reason
+    is the only case that is sent to Geoapify.
+    """
+
+    if not places:
+        return "", "", "no filled-city MLS home game for this team"
+    by_city: Counter[str] = Counter()
+    for (city, _state), count in places.items():
+        by_city[city] += count
+    city = _top_label(by_city)
+    by_state: Counter[str] = Counter()
+    for (row_city, state), count in places.items():
+        if row_city == city and state:
+            by_state[state] += count
+    if not by_state:
+        return city, "", "no state on the filled-city MLS home games for this team"
+    return city, _top_label(by_state), ""
+
+
+def _keep(inferred_state: str, hit: SoccerComplexHit | None) -> bool:
+    return hit is not None and bool(inferred_state) and states_match(inferred_state, hit.state)
+
+
+def _record(complex_row: _Complex, hit: SoccerComplexHit | None) -> dict:
+    save = not complex_row.skip_reason and _keep(complex_row.inferred_state, hit)
     return {
         "venue_key": complex_row.venue_key,
         "name": complex_row.name,
         "home_team": complex_row.home_team,
+        "inferred_city": complex_row.inferred_city,
+        "inferred_state": complex_row.inferred_state,
         "game_count": complex_row.game_count,
         "complex_state": complex_row.state,
-        "state_check": complex_row.state_check,
-        "query": soccer_home_team_query(complex_row.name, complex_row.home_team),
+        "query": ""
+        if complex_row.skip_reason
+        else soccer_complex_query(complex_row.name, complex_row.inferred_city, complex_row.inferred_state),
         "top_hit_name": "" if hit is None else hit.name,
         "formatted_address": "" if hit is None else hit.formatted_address,
         "city": _write_city(hit.city) if save and hit is not None else "",
         "state": _write_state(hit.state) if save and hit is not None else "",
+        "hit_city": "" if hit is None else hit.city,
         "hit_state": "" if hit is None else hit.state,
         "latitude": None if not save or hit is None else hit.latitude,
         "longitude": None if not save or hit is None else hit.longitude,
         "geocode_kind": None if hit is None else hit.kind,
-        "skipped": hit is not None and not save,
+        "skipped": bool(complex_row.skip_reason) or (hit is not None and not save),
+        "skip_reason": complex_row.skip_reason,
     }
 
 
@@ -208,11 +269,13 @@ def _line(row: dict) -> str:
         (
             _blank(row["name"]),
             _blank(row["home_team"]),
+            _blank(row["inferred_city"]),
+            _blank(row["inferred_state"]),
             str(row["game_count"]),
             _blank(row["top_hit_name"]),
             _blank(row["formatted_address"]),
-            _blank(row["city"]),
-            _blank(row["state"]),
+            _blank(row["hit_city"]),
+            _blank(row["hit_state"]),
             latitude,
             longitude,
         )
@@ -220,17 +283,22 @@ def _line(row: dict) -> str:
 
 
 def _skipped_line(row: dict) -> str:
-    return "\t".join(
-        (
-            "skipped",
-            _blank(row["name"]),
-            _blank(row["home_team"]),
-            str(row["game_count"]),
-            _blank(row["top_hit_name"]),
-            _blank(row["formatted_address"]),
-            _blank(row["hit_state"]),
-        )
-    )
+    parts = [
+        "skipped",
+        _blank(row["name"]),
+        _blank(row["home_team"]),
+        _blank(row["inferred_city"]),
+        _blank(row["inferred_state"]),
+        str(row["game_count"]),
+        _blank(row["top_hit_name"]),
+        _blank(row["formatted_address"]),
+        _blank(row["hit_city"]),
+        _blank(row["hit_state"]),
+    ]
+    reason = _blank(row.get("skip_reason") or "")
+    if reason:
+        parts.append(reason)
+    return "\t".join(parts)
 
 
 def _counts(rows: list[dict]) -> dict[str, int]:
@@ -246,7 +314,10 @@ def _payload(rows: list[dict]) -> dict:
         "dry_run": True,
         "provider": "geoapify",
         "note": (
-            "Dry run. No pins were written. A skipped hit is not a saveable pin. "
+            "Dry run. No pins were written. The query is the complex, the home team's "
+            "usual city and state, and the word soccer. The club name is not the place. "
+            "A skipped hit is a different state, or no state, and is not a saveable pin. "
+            "A complex with no filled-city MLS home game is skipped and is not a saveable pin. "
             "--apply saves a kept hit as a manual pin and, when that hit has a city, "
             "writes city and state on the MLS games still in that blank-city group. "
             "It does not call Geoapify again."
@@ -289,17 +360,28 @@ def collect_blank(session: Session) -> list[_Complex]:
     _read_only(session)
     groups = blank_city_groups(session)
     names = _home_names(session)
+    places = _home_places(session)
     session.rollback()
-    return [
-        _Complex(
-            name=group.name,
-            home_team=_home_team(group.game_ids, names),
-            game_count=group.game_count,
-            state=group.state,
-            venue_key=make_venue_key(group.name, "", _write_state(group.state)),
+    rows: list[_Complex] = []
+    for group in groups:
+        home = _home_team(group.game_ids, names)
+        if not home:
+            inferred_city, inferred_state, reason = "", "", "no home team on the MLS games at this complex"
+        else:
+            inferred_city, inferred_state, reason = _infer_home(places.get(home))
+        rows.append(
+            _Complex(
+                name=group.name,
+                home_team=home,
+                game_count=group.game_count,
+                state=group.state,
+                venue_key=make_venue_key(group.name, "", _write_state(group.state)),
+                inferred_city=inferred_city,
+                inferred_state=inferred_state,
+                skip_reason=reason,
+            )
         )
-        for group in groups
-    ]
+    return rows
 
 
 def dry_run(session: Session, *, sleep: float, snapshot_path: Path) -> int:
@@ -309,17 +391,23 @@ def dry_run(session: Session, *, sleep: float, snapshot_path: Path) -> int:
     complexes = collect_blank(session)
     session.close()
     print(f"candidates={len(complexes)}", flush=True)
-    print("name\thome_team\tgames\ttop_hit\taddress\tcity\tstate\tlatitude\tlongitude", flush=True)
+    print(
+        "name\thome_team\tinferred_city\tinferred_state\tgames\ttop_hit\taddress\thit_city\thit_state\tlatitude\tlongitude",
+        flush=True,
+    )
     rows: list[dict] = []
-    for index, complex_row in enumerate(complexes):
-        if index:
+    looked_up = False
+    for complex_row in complexes:
+        if complex_row.skip_reason:
+            row = _record(complex_row, None)
+            rows.append(row)
+            print(_skipped_line(row), flush=True)
+            continue
+        if looked_up:
             time.sleep(max(0.0, sleep))
+        looked_up = True
         try:
-            hit = lookup_soccer_home_team(
-                complex_row.name,
-                complex_row.home_team,
-                complex_row.state if complex_row.state_check else "",
-            )
+            hit = lookup_soccer_complex(complex_row.name, complex_row.inferred_city, complex_row.inferred_state)
         except PlacesUnavailable:
             print("Geoapify lookup unavailable. No snapshot was written. No pins were written.", flush=True)
             return 1
@@ -351,10 +439,10 @@ def _state_blocked(item: dict, latitude: float | None, longitude: float | None) 
         return True
     if latitude is None or longitude is None:
         return False
-    complex_state = str(item.get("complex_state") or "")
-    if item.get("state_check") is True or bool(complex_state.strip()):
-        return not states_match(complex_state, str(item.get("hit_state") or ""))
-    return False
+    inferred = str(item.get("inferred_state") or "")
+    if not inferred.strip():
+        return True
+    return not states_match(inferred, str(item.get("hit_state") or ""))
 
 
 def apply_snapshot(session: Session, snapshot_path: Path) -> int:
