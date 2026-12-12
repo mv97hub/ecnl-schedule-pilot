@@ -352,6 +352,149 @@ class TelemetryTests(unittest.TestCase):
         self.assertIsNone(prepare_log_line('{"status":"ok"}'))
         self.assertEqual(prepare_log_line("{not json"), "{not json")
 
+    def test_metric_view_keeps_cgroup_gauges(self) -> None:
+        from opentelemetry.metrics import Observation
+        from opentelemetry.sdk.metrics import MeterProvider
+        from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+
+        from app.telemetry import _CGROUP_GAUGES, _views
+
+        reader = InMemoryMetricReader()
+        provider = MeterProvider(metric_readers=[reader], views=_views(), shutdown_on_exit=False)
+        meter = provider.get_meter("app.telemetry")
+        labels = {
+            "http.route": "/teams/{team_id}",
+            "url.full": "https://example.test/teams?x=1",
+            "team.id": "4",
+        }
+
+        def observe(value: float):
+            def callback(_options):
+                yield Observation(value, labels)
+
+            return callback
+
+        meter.create_observable_gauge("process.cgroup.memory.usage", unit="By", callbacks=[observe(4096)])
+        meter.create_observable_gauge("process.cgroup.memory.limit", unit="By", callbacks=[observe(8192)])
+        meter.create_observable_gauge("process.cgroup.cpu.usage", unit="s", callbacks=[observe(2.5)])
+        meter.create_observable_gauge("system.memory.usage", unit="By", callbacks=[observe(1)])
+        meter.create_observable_gauge("system.cpu.time", unit="s", callbacks=[observe(1)])
+
+        def server(_options):
+            yield Observation(1, labels)
+
+        meter.create_observable_gauge("http.server.request.duration", unit="s", callbacks=[server])
+        try:
+            metrics = _metrics_by_name(reader.get_metrics_data())
+        finally:
+            provider.shutdown()
+
+        for name in _CGROUP_GAUGES:
+            self.assertIn(name, metrics)
+            points = list(metrics[name].data.data_points)
+            self.assertEqual(len(points), 1)
+            self.assertEqual(dict(points[0].attributes or {}), {})
+        self.assertEqual(metrics["process.cgroup.memory.usage"].unit, "By")
+        self.assertEqual(metrics["process.cgroup.memory.limit"].unit, "By")
+        self.assertEqual(metrics["process.cgroup.cpu.usage"].unit, "s")
+        self.assertEqual(list(metrics["process.cgroup.memory.usage"].data.data_points)[0].value, 4096)
+        self.assertEqual(list(metrics["process.cgroup.memory.limit"].data.data_points)[0].value, 8192)
+        self.assertEqual(list(metrics["process.cgroup.cpu.usage"].data.data_points)[0].value, 2.5)
+        self.assertNotIn("system.memory.usage", metrics)
+        self.assertNotIn("system.cpu.time", metrics)
+        server_points = list(metrics["http.server.request.duration"].data.data_points)
+        self.assertEqual(dict(server_points[0].attributes), {"http.route": "/teams/{team_id}"})
+
+    def test_missing_cgroup_file_does_not_crash(self) -> None:
+        from opentelemetry.sdk.metrics import MeterProvider
+        from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+
+        from app.telemetry import _CGROUP_GAUGES, _cgroup_cpu_seconds, _cgroup_memory_limit, _cgroup_memory_usage, _install_cgroup_gauges, _views
+
+        missing = "/tmp/ecnl-no-such-cgroup"
+        reader = InMemoryMetricReader()
+        provider = MeterProvider(metric_readers=[reader], views=_views(), shutdown_on_exit=False)
+        meter = provider.get_meter("app.telemetry")
+        _install_cgroup_gauges(meter)
+        try:
+            with patch("app.telemetry._CGROUP_MEMORY_USAGE", f"{missing}/memory.current"), patch(
+                "app.telemetry._CGROUP_MEMORY_LIMIT", f"{missing}/memory.max"
+            ), patch("app.telemetry._CGROUP_CPU_STAT", f"{missing}/cpu.stat"):
+                self.assertIsNone(_cgroup_memory_usage())
+                self.assertIsNone(_cgroup_memory_limit())
+                self.assertIsNone(_cgroup_cpu_seconds())
+                metrics = _metrics_by_name(reader.get_metrics_data())
+        finally:
+            provider.shutdown()
+        for name in _CGROUP_GAUGES:
+            self.assertNotIn(name, metrics)
+
+    def test_memory_max_word_does_not_emit_limit(self) -> None:
+        from opentelemetry.sdk.metrics import MeterProvider
+        from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+
+        from app.telemetry import _cgroup_cpu_seconds, _cgroup_memory_limit, _cgroup_memory_usage, _install_cgroup_gauges, _views
+
+        reader = InMemoryMetricReader()
+        provider = MeterProvider(metric_readers=[reader], views=_views(), shutdown_on_exit=False)
+        meter = provider.get_meter("app.telemetry")
+        _install_cgroup_gauges(meter)
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                usage = root / "memory.current"
+                limit = root / "memory.max"
+                cpu = root / "cpu.stat"
+                usage.write_text("4096\n", encoding="utf-8")
+                limit.write_text("max", encoding="utf-8")
+                cpu.write_text("usage_usec 2500000\nuser_usec 1\nsystem_usec 1\n", encoding="utf-8")
+                with patch("app.telemetry._CGROUP_MEMORY_USAGE", str(usage)), patch(
+                    "app.telemetry._CGROUP_MEMORY_LIMIT", str(limit)
+                ), patch("app.telemetry._CGROUP_CPU_STAT", str(cpu)):
+                    self.assertEqual(_cgroup_memory_usage(), 4096)
+                    self.assertIsNone(_cgroup_memory_limit())
+                    self.assertEqual(_cgroup_cpu_seconds(), 2.5)
+                    metrics = _metrics_by_name(reader.get_metrics_data())
+                limit.write_text("8192\n", encoding="utf-8")
+                with patch("app.telemetry._CGROUP_MEMORY_USAGE", str(usage)), patch(
+                    "app.telemetry._CGROUP_MEMORY_LIMIT", str(limit)
+                ), patch("app.telemetry._CGROUP_CPU_STAT", str(cpu)):
+                    numbered = _metrics_by_name(reader.get_metrics_data())
+        finally:
+            provider.shutdown()
+
+        self.assertIn("process.cgroup.memory.usage", metrics)
+        self.assertNotIn("process.cgroup.memory.limit", metrics)
+        self.assertIn("process.cgroup.cpu.usage", metrics)
+        self.assertEqual(list(metrics["process.cgroup.memory.usage"].data.data_points)[0].value, 4096)
+        self.assertEqual(list(metrics["process.cgroup.cpu.usage"].data.data_points)[0].value, 2.5)
+        self.assertEqual(dict(list(metrics["process.cgroup.memory.usage"].data.data_points)[0].attributes or {}), {})
+        self.assertEqual(dict(list(metrics["process.cgroup.cpu.usage"].data.data_points)[0].attributes or {}), {})
+        self.assertEqual(list(numbered["process.cgroup.memory.limit"].data.data_points)[0].value, 8192)
+
+    def test_cron_does_not_install_cgroup_gauges(self) -> None:
+        os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] = "http://127.0.0.1:9"
+        os.environ["OTEL_BSP_SCHEDULE_DELAY"] = "60000"
+        os.environ["OTEL_BLRP_SCHEDULE_DELAY"] = "60000"
+        with patch("app.telemetry._exporters", _raising_exporters), patch("app.telemetry._install_cgroup_gauges") as install:
+            configure(cron=True)
+            install.assert_not_called()
+        shutdown()
+        with patch("app.telemetry._exporters", _raising_exporters), patch("app.telemetry._install_cgroup_gauges") as install:
+            configure(cron=False)
+            install.assert_called_once()
+
+
+def _metrics_by_name(data):
+    found = {}
+    if data is None:
+        return found
+    for resource_metrics in data.resource_metrics:
+        for scope_metrics in resource_metrics.scope_metrics:
+            for metric in scope_metrics.metrics:
+                found[metric.name] = metric
+    return found
+
 
 def _tracer_provider():
     from opentelemetry import trace

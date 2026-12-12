@@ -5,6 +5,7 @@ import { RuntimeNodeInstrumentation } from "@opentelemetry/instrumentation-runti
 import { createAllowListAttributesProcessor, PeriodicExportingMetricReader } from "@opentelemetry/sdk-metrics";
 import { registerOTel, type Configuration } from "@vercel/otel";
 
+import { cgroupCpuUsageSeconds } from "./cgroupCpu";
 import { cgroupLimitBytes, cgroupUsageBytes } from "./cgroupMemory";
 import { ACTIVE_TRACEPARENT } from "./traceparent";
 
@@ -117,9 +118,18 @@ function installMemoryGauges(): void {
     const value = cgroupLimitBytes();
     if (value !== undefined) result.observe(value);
   });
+
+  const cpu = meter.createObservableGauge("process.cgroup.cpu.usage", {
+    description: "Cumulative cgroup CPU time from cpu.stat usage_usec",
+    unit: "s",
+  });
+  cpu.addCallback((result) => {
+    const value = cgroupCpuUsageSeconds();
+    if (value !== undefined) result.observe(value);
+  });
 }
 
-/** Starts traces and process memory export. The caller has already checked the endpoint. */
+/** Starts traces and process memory and cgroup CPU export. The caller has already checked the endpoint. */
 export function startNodeTelemetry(): void {
   if (started) return;
   started = true;
