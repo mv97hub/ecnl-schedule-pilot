@@ -1,9 +1,20 @@
+import { context, propagation, SpanStatusCode, trace, type TextMapGetter } from "@opentelemetry/api";
 import { connection, type NextRequest } from "next/server";
 
 import { upstreamAuthorization } from "@/lib/proxyAuth";
+import { forwardedRequestHeaders, proxyUpstream } from "@/lib/proxyTrace";
 import { SESSION_COOKIE } from "@/lib/siteAuth";
+import { upstreamRoute } from "@/lib/upstreamRoute";
 
-const REQUEST_HEADERS = ["accept", "content-type", "x-profile-key", "x-forwarded-for"];
+const TRACE_HEADERS: TextMapGetter<Headers> = {
+  get(headers, key) {
+    const value = headers.get(key);
+    return value === null ? undefined : value;
+  },
+  keys(headers) {
+    return ["traceparent", "tracestate"].filter((key) => headers.has(key));
+  },
+};
 const TEAM_LIST_TTL_MS = 60_000;
 
 type TeamListEntry = { status: number; contentType: string | null; body: Uint8Array };
@@ -92,59 +103,59 @@ function upstreamUrl(origin: string, path: string[], search: string): URL | null
   return url;
 }
 
-async function proxy(request: NextRequest, context: { params: Promise<{ path: string[] }> }): Promise<Response> {
-  const { path } = await context.params;
-  const target = upstreamUrl(await apiOrigin(), path, request.nextUrl.search);
-  if (!target) {
-    return Response.json({ detail: "Invalid path" }, { status: 400 });
-  }
-
-  const headers = new Headers();
-  for (const name of REQUEST_HEADERS) {
-    const value = request.headers.get(name);
-    if (value) headers.set(name, value);
-  }
-  const authorization = upstreamAuthorization(
-    request.cookies.get(SESSION_COOKIE)?.value,
-    request.headers.get("authorization"),
+async function inProxySpan(request: NextRequest, routeName: string, run: () => Promise<Response>): Promise<Response> {
+  const parent = propagation.extract(context.active(), request.headers, TRACE_HEADERS);
+  return context.with(parent, () =>
+    trace.getTracer("premiergamedayhq-web").startActiveSpan("backend", async (span) => {
+      span.setAttribute("upstream.route", routeName);
+      try {
+        const response = await run();
+        span.setAttribute("http.response.status_code", response.status);
+        if (response.status >= 500) span.setStatus({ code: SpanStatusCode.ERROR });
+        return response;
+      } catch (error) {
+        span.setStatus({ code: SpanStatusCode.ERROR });
+        throw error;
+      } finally {
+        span.end();
+      }
+    }),
   );
-  if (authorization) headers.set("authorization", authorization);
+}
 
-  const method = request.method.toUpperCase();
-  const catalogKey = method === "GET" ? teamCatalogKey(path, request.nextUrl.search) : null;
-  if (catalogKey !== null) {
-    try {
-      return teamListResponse(await sharedTeamList(catalogKey, target, headers));
-    } catch {
-      return Response.json({ detail: "API unavailable" }, { status: 502 });
+async function proxy(request: NextRequest, contextParams: { params: Promise<{ path: string[] }> }): Promise<Response> {
+  const { path } = await contextParams.params;
+  return inProxySpan(request, upstreamRoute(path), async () => {
+    const target = upstreamUrl(await apiOrigin(), path, request.nextUrl.search);
+    if (!target) {
+      return Response.json({ detail: "Invalid path" }, { status: 400 });
     }
-  }
 
-  const hasBody = method !== "GET" && method !== "HEAD";
-  let upstream: Response;
-  try {
-    upstream = await fetch(target, {
+    const headers = forwardedRequestHeaders((name) => request.headers.get(name));
+    const authorization = upstreamAuthorization(
+      request.cookies.get(SESSION_COOKIE)?.value,
+      request.headers.get("authorization"),
+    );
+    if (authorization) headers.set("authorization", authorization);
+
+    const method = request.method.toUpperCase();
+    const catalogKey = method === "GET" ? teamCatalogKey(path, request.nextUrl.search) : null;
+    if (catalogKey !== null) {
+      try {
+        return teamListResponse(await sharedTeamList(catalogKey, target, headers));
+      } catch {
+        return Response.json({ detail: "API unavailable" }, { status: 502 });
+      }
+    }
+
+    const hasBody = method !== "GET" && method !== "HEAD";
+    return proxyUpstream({
+      target,
       method,
       headers,
       body: hasBody ? await request.arrayBuffer() : undefined,
-      redirect: "manual",
-      cache: "no-store",
       signal: request.signal,
     });
-  } catch {
-    return Response.json({ detail: "API unavailable" }, { status: 502 });
-  }
-
-  const responseHeaders = new Headers();
-  const contentType = upstream.headers.get("content-type");
-  if (contentType) responseHeaders.set("content-type", contentType);
-  const location = upstream.headers.get("location");
-  if (location) responseHeaders.set("location", location);
-  responseHeaders.set("cache-control", "private, no-store");
-
-  return new Response(upstream.body, {
-    status: upstream.status,
-    headers: responseHeaders,
   });
 }
 

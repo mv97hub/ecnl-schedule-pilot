@@ -1,4 +1,5 @@
 import type { LeagueGender } from "@/lib/leagues";
+import { traceHeaders } from "@/lib/traceparent";
 import type { AccountFavorites, ClubDetail, ClubListItem, ClubLocations, HeadToHeadReport, LocationCard, LocationDetail, LocationTip, MobileDashboard, PredictedStandings, ScheduleFilter, ScheduleResponse, StandingRow, StandingsMode, Team, WeekendMap } from "@/lib/types";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
@@ -9,6 +10,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_URL}${path}`, {
     cache: "no-store",
     ...init,
+    headers: traceHeaders(init?.headers, "api"),
     signal: init?.signal ?? AbortSignal.timeout(30_000),
   });
   if (!response.ok) {
@@ -130,7 +132,11 @@ export function fetchStandings(
 }
 
 async function siteRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/backend${path}`, { cache: "no-store", ...init });
+  const response = await fetch(`/backend${path}`, {
+    cache: "no-store",
+    ...init,
+    headers: traceHeaders(init?.headers, "site"),
+  });
   if (!response.ok) {
     const payload = (await response.json().catch(() => ({}))) as { detail?: unknown };
     const detail = typeof payload.detail === "string" ? payload.detail : response.statusText;

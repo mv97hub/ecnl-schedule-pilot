@@ -3,6 +3,7 @@ import { Platform } from "react-native";
 
 import { clubsQuery, predictedQuery, standingsQuery, teamsQuery, type LeagueGender } from "@/lib/leagues";
 import { phoneClient } from "@/lib/phoneClient";
+import { traceparent } from "@/lib/traceparent";
 import type {
   AccountCalendar,
   AccountHomeAddress,
@@ -85,7 +86,10 @@ async function errorDetail(response: Response): Promise<string> {
 }
 
 async function request<T>(path: string, options?: RequestOptions): Promise<T> {
-  const headers: Record<string, string> = { accept: "application/json" };
+  const headers: Record<string, string> = {
+    accept: "application/json",
+    traceparent: await traceparent(),
+  };
   if (options?.body !== undefined) headers["content-type"] = "application/json";
   if (options?.token) headers.authorization = `Bearer ${options.token}`;
   let response: Response;
