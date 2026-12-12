@@ -42,3 +42,14 @@ test("favorites chooser puts Done after the club list and team picks", () => {
   assert.doesNotMatch(onboarding, /Skip for now|setStep/);
   assert.doesNotMatch(profile, /Team calendar/);
 });
+
+test("choosing a club clears the search and the team list says how to save", () => {
+  const editor = readFileSync(new URL("../components/FavoritesEditor.tsx", import.meta.url), "utf8");
+  assert.match(editor, /setClub\(String\(item\.id\)\);\s*setClubDraft\(""\)/);
+  assert.match(editor, /const clubResultsOpen = !clubId \|\| clubDraft\.trim\(\)\.length > 0/);
+  assert.match(editor, /label="Clear club"/);
+  const heading = editor.indexOf("Teams in this club");
+  const instruction = editor.indexOf("Choose your teams to save as favorites.");
+  const save = editor.indexOf("selected ? removeTeam(squad.id) : addTeam(squad.id)");
+  assert.ok(heading > 0 && heading < instruction && instruction < save);
+});
