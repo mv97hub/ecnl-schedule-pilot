@@ -22,6 +22,7 @@ import httpx
 
 PROVIDER = "geoapify"
 GEOCODE_URL = "https://api.geoapify.com/v1/geocode/search"
+REVERSE_URL = "https://api.geoapify.com/v1/geocode/reverse"
 PLACES_URL = "https://api.geoapify.com/v2/places"
 DETAILS_URL = "https://api.geoapify.com/v2/place-details"
 SEARCH_RADIUS_METERS = 40234  # 25 miles
@@ -791,6 +792,44 @@ def lookup_soccer_complex(name: str, city: str, state: str) -> SoccerComplexHit 
     if not rows or not isinstance(rows[0], dict):
         return None
     row = rows[0]
+    hit = _geocode_hit(row)
+    if hit is None:
+        return None
+    return SoccerComplexHit(
+        name=_text(row.get("name")),
+        formatted_address=hit.formatted_address,
+        latitude=hit.latitude,
+        longitude=hit.longitude,
+        place_id=hit.place_id,
+        kind=hit.kind,
+        state=_result_state_label(row),
+        city=_text(row.get("city")),
+    )
+
+
+def reverse_geocode_place(latitude: float, longitude: float) -> SoccerComplexHit | None:
+    """The place at a saved coordinate. This is not the complex text search.
+
+    One reverse result. A later row is not used. The name, address, kind, and
+    state are the provider's fields. Nothing is written.
+    """
+
+    if not _valid(latitude, longitude):
+        return None
+    payload = _get(
+        REVERSE_URL,
+        {
+            "lat": f"{latitude:.6f}",
+            "lon": f"{longitude:.6f}",
+            "format": "json",
+            "limit": "1",
+            "lang": "en",
+        },
+    )
+    results = payload.get("results")
+    if not isinstance(results, list) or not results or not isinstance(results[0], dict):
+        return None
+    row = results[0]
     hit = _geocode_hit(row)
     if hit is None:
         return None
