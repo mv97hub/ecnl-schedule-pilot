@@ -1624,6 +1624,621 @@ class DryRunTests(unittest.TestCase):
             self.assertEqual(ecnl.away_score, 1)
             self.assertEqual(ecnl.venue_name, "Probe ECNL Only Park")
 
+    def _manual_pin(
+        self,
+        name: str,
+        city: str,
+        state: str,
+        latitude: float,
+        longitude: float,
+        **overrides: object,
+    ) -> VenueFieldPoint:
+        pin = VenueFieldPoint(
+            venue_key=make_venue_key(name, city, state),
+            venue_name=name,
+            city=city,
+            state=state,
+            status="found",
+            latitude=latitude,
+            longitude=longitude,
+            geocode_kind="manual",
+            pin_rule="manual",
+            fetched_at=datetime(2026, 9, 2, tzinfo=UTC),
+        )
+        for field, value in overrides.items():
+            setattr(pin, field, value)
+        return pin
+
+    def _snapshot_row(
+        self,
+        name: str,
+        city: str,
+        state: str,
+        hit_name: str,
+        address: str,
+        hit_state: str,
+        kind: str,
+        latitude: float | None,
+        longitude: float | None,
+        *,
+        skipped: bool = False,
+    ) -> dict:
+        return {
+            "venue_key": make_venue_key(name, city, state),
+            "name": name,
+            "city": city,
+            "state": state,
+            "game_count": 1,
+            "top_hit_name": hit_name,
+            "formatted_address": address,
+            "hit_state": hit_state,
+            "geocode_kind": kind,
+            "latitude": latitude,
+            "longitude": longitude,
+            "skipped": skipped,
+        }
+
+    def test_drop_failed_removes_only_pins_that_fail_the_name_check(self) -> None:
+        remove = [
+            (
+                "Voigt Soccer Park SunAnt",
+                "Brookfield",
+                "WI",
+                "Soccer Park Trail",
+                "Soccer Park Trail, Union Grove, WI 53182, United States",
+                "WI",
+                "venue",
+                42.66,
+                -88.05,
+                "street or trail",
+            ),
+            (
+                "WSFS Bank SportsPlex",
+                "Somers Point",
+                "NJ",
+                "Somers Point",
+                "Somers Point, NJ 08244, United States",
+                "NJ",
+                "city",
+                39.3176,
+                -74.5946,
+                "town or city center",
+            ),
+            (
+                "Zion's Bank Indoor East",
+                "North Salt Lake",
+                "UT",
+                "Eastpointe Circle",
+                "Eastpointe Circle, North Salt Lake, UT 84054, United States",
+                "UT",
+                "venue",
+                40.848,
+                -111.907,
+                "street or trail",
+            ),
+            (
+                "Zion's Bank Indoor West",
+                "Herriman",
+                "UT",
+                "West 2600 West",
+                "West 2600 West, Herriman, UT 84096, United States",
+                "UT",
+                "venue",
+                40.514,
+                -112.033,
+                "street or trail",
+            ),
+            (
+                "Zion's Bank Indoor West",
+                "North Salt Lake",
+                "UT",
+                "North Salt Lake City Center",
+                "North Salt Lake City Center, North Salt Lake, UT 84054, United States",
+                "UT",
+                "venue",
+                40.843,
+                -111.907,
+                "town or city center",
+            ),
+            (
+                "Woodland High School",
+                "Charleston",
+                "SC",
+                "Woodland High School",
+                "Woodland High School, Pregnall, SC 29445, United States",
+                "SC",
+                "venue",
+                33.15,
+                -80.18,
+                "different city",
+            ),
+            (
+                "Episcopal",
+                "Alexandria",
+                "VA",
+                "Lancaster County Trail",
+                "Lancaster County Trail, Lancaster, VA 22503, United States",
+                "VA",
+                "venue",
+                37.77,
+                -76.47,
+                "street or trail",
+            ),
+            (
+                "Florham Park",
+                "Austin",
+                "TX",
+                "Florham Park Drive",
+                "Florham Park Drive, Austin, TX 78731, United States",
+                "TX",
+                "venue",
+                30.35,
+                -97.75,
+                "street or trail",
+            ),
+        ]
+        keep = [
+            (
+                "Brookfield Soccer Complex",
+                "Brookfield",
+                "WI",
+                "Brookfield Soccer Complex",
+                "Brookfield Soccer Complex, 1000 Soccer Park Dr, Brookfield, WI 53045, United States",
+                "WI",
+                "venue",
+                43.060567,
+                -88.106479,
+            ),
+            (
+                "Probe Open Park",
+                "Tampa",
+                "FL",
+                "Probe Open Park",
+                "Probe Open Park, Tampa, FL 33601, United States",
+                "FL",
+                "venue",
+                27.9506,
+                -82.4572,
+            ),
+            (
+                "Voigt Soccer Park",
+                "Brookfield",
+                "WI",
+                "Voigt Soccer Park",
+                "Voigt Soccer Park, Brookfield, WI 53045, United States",
+                "WI",
+                "venue",
+                43.06,
+                -88.12,
+            ),
+        ]
+        rows = [
+            self._snapshot_row(name, city, state, hit_name, address, hit_state, kind, latitude, longitude)
+            for name, city, state, hit_name, address, hit_state, kind, latitude, longitude, _reason in remove
+        ]
+        rows.extend(
+            self._snapshot_row(name, city, state, hit_name, address, hit_state, kind, latitude, longitude)
+            for name, city, state, hit_name, address, hit_state, kind, latitude, longitude in keep
+        )
+        rows.append(
+            self._snapshot_row(
+                "Coastal Park",
+                "Tampa",
+                "FL",
+                "Coastal Park Drive",
+                "Coastal Park Drive, Atlanta, GA 30303, United States",
+                "GA",
+                "venue",
+                33.75,
+                -84.39,
+            )
+        )
+        rows.append(
+            self._snapshot_row(
+                "Hotel Trail",
+                "Tampa",
+                "FL",
+                "Field Lane",
+                "Field Lane, Chilton, WI 53014, United States",
+                "FL",
+                "venue",
+                27.9,
+                -82.4,
+                skipped=True,
+            )
+        )
+        rows.append(
+            self._snapshot_row(
+                "Falzone",
+                "Manitowoc",
+                "WI",
+                "Field Lane",
+                "Field Lane, Chilton, WI 53014, United States",
+                "WI",
+                "venue",
+                44.03,
+                -88.16,
+            )
+        )
+        rows.append(
+            self._snapshot_row(
+                "Admin Meadow",
+                "Tampa",
+                "FL",
+                "Admin Meadow Lane",
+                "Admin Meadow Lane, Tampa, FL 33601, United States",
+                "FL",
+                "venue",
+                27.91,
+                -82.41,
+            )
+        )
+        rows.append(
+            self._snapshot_row(
+                "Gone Complex",
+                "Tampa",
+                "FL",
+                "Gone Complex Lane",
+                "Gone Complex Lane, Tampa, FL 33601, United States",
+                "FL",
+                "venue",
+                27.92,
+                -82.42,
+            )
+        )
+        rows.append(self._snapshot_row("Quiet Park", "Tampa", "FL", "", "", "", "venue", None, None))
+        self.snapshot.write_text(json.dumps({"complete": True, "complexes": rows}), encoding="utf-8")
+        raw_snapshot = self.snapshot.read_bytes()
+        blank = self.snapshot.with_name(script._BLANK_CITY_SNAPSHOT_NAME)
+        blank.write_text("{not json", encoding="utf-8")
+        blank_bytes = blank.read_bytes()
+        kick = datetime(2026, 9, 2, tzinfo=UTC)
+        with Session(self.engine) as session:
+            for name, city, state, _hit_name, _address, _hit_state, _kind, latitude, longitude, _reason in remove:
+                session.add(self._manual_pin(name, city, state, latitude, longitude))
+            for name, city, state, _hit_name, _address, _hit_state, _kind, latitude, longitude in keep:
+                session.add(self._manual_pin(name, city, state, latitude, longitude))
+            session.add(self._manual_pin("Coastal Park", "Tampa", "FL", 33.75, -84.39))
+            session.add(self._manual_pin("Hotel Trail", "Tampa", "FL", 27.9, -82.4))
+            session.add(self._manual_pin("Falzone", "Manitowoc", "WI", 44.1, -88.2))
+            session.add(self._manual_pin("Admin Meadow", "Tampa", "FL", 27.91, -82.41, pin_rule="admin"))
+            session.add(
+                VenueFieldPoint(
+                    venue_key=make_venue_key("Probe ECNL Only Park", "Tampa", "FL"),
+                    venue_name="Probe ECNL Only Park",
+                    city="Tampa",
+                    state="FL",
+                    status="found",
+                    latitude=27.2,
+                    longitude=-82.2,
+                    geocode_kind="manual",
+                    pin_rule="manual",
+                    fetched_at=kick,
+                )
+            )
+            session.commit()
+            before = self._games(session)
+        self.assertIsNone(
+            script._place_skip_reason(
+                self._snapshot_row(
+                    "WSFS Bank SportsPlex",
+                    "Somers Point",
+                    "NJ",
+                    "WSFS Bank SportsPlex",
+                    "WSFS Bank SportsPlex, Somers Point, NJ 08244, United States",
+                    "NJ",
+                    "venue",
+                    39.32,
+                    -74.59,
+                )
+            )
+        )
+        self.assertIsNone(
+            script._place_skip_reason(
+                self._snapshot_row(
+                    "Woodland High School",
+                    "Charleston",
+                    "SC",
+                    "Woodland High School",
+                    "Woodland High School, Charleston, SC 29407, United States",
+                    "SC",
+                    "venue",
+                    32.8,
+                    -79.95,
+                )
+            )
+        )
+        with (
+            patch.object(script, "lookup_soccer_complex", side_effect=AssertionError("geocode")),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+            patch("sys.stdout") as stdout,
+        ):
+            lines: list[str] = []
+            stdout.write.side_effect = lambda text: lines.append(text)
+            with Session(self.engine) as session:
+                self.assertEqual(script.apply_snapshot(session, self.snapshot), 0)
+            lines.clear()
+            with Session(self.engine) as session:
+                self.assertEqual(script.drop_failed_pins(session, self.snapshot, write=False), 0)
+        preview = "".join(lines)
+        self.assertIn("would remove\tVoigt Soccer Park SunAnt\tBrookfield\tWI\tstreet or trail", preview)
+        self.assertNotIn("would remove\tVoigt Soccer Park\tBrookfield\tWI", preview)
+        self.assertIn("would remove\tWSFS Bank SportsPlex\tSomers Point\tNJ\ttown or city center", preview)
+        self.assertIn("would remove\tZion's Bank Indoor East\tNorth Salt Lake\tUT\tstreet or trail", preview)
+        self.assertIn("would remove\tZion's Bank Indoor West\tHerriman\tUT\tstreet or trail", preview)
+        self.assertIn("would remove\tZion's Bank Indoor West\tNorth Salt Lake\tUT\ttown or city center", preview)
+        self.assertIn("would remove\tWoodland High School\tCharleston\tSC\tdifferent city", preview)
+        self.assertNotIn("would remove\tBrookfield Soccer Complex", preview)
+        self.assertNotIn("would remove\tProbe Open Park", preview)
+        self.assertIn("would_remove=8 kept=3 skipped_absent=1 skipped_changed=1 skipped_other=1 skipped_state=2 skipped_no_point=1", preview)
+        self.assertIn("Dry run. No pins removed. Games were not changed.", preview)
+        self.assertIn(script.DROP_COMMAND, preview)
+        self.assertNotIn(FAKE_KEY, preview)
+        with Session(self.engine) as session:
+            self.assertEqual(self._games(session), before)
+            for name, city, state, *_rest in remove:
+                self.assertIsNotNone(session.get(VenueFieldPoint, make_venue_key(name, city, state)))
+        with (
+            patch.object(script, "lookup_soccer_complex", side_effect=AssertionError("geocode")),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+        ):
+            with Session(self.engine) as session:
+                self.assertEqual(script.drop_failed_pins(session, self.snapshot, write=True), 0)
+        self.assertEqual(self.snapshot.read_bytes(), raw_snapshot)
+        self.assertEqual(blank.read_bytes(), blank_bytes)
+        with Session(self.engine) as session:
+            self.assertEqual(self._games(session), before)
+            for name, city, state, *_rest in remove:
+                self.assertIsNone(session.get(VenueFieldPoint, make_venue_key(name, city, state)))
+            for name, city, state, _hit_name, _address, _hit_state, _kind, latitude, longitude in keep:
+                pin = session.get(VenueFieldPoint, make_venue_key(name, city, state))
+                assert pin is not None
+                self.assertEqual(pin.latitude, latitude)
+                self.assertEqual(pin.longitude, longitude)
+                self.assertEqual(pin.pin_rule, "manual")
+            coastal = session.get(VenueFieldPoint, make_venue_key("Coastal Park", "Tampa", "FL"))
+            hotel = session.get(VenueFieldPoint, make_venue_key("Hotel Trail", "Tampa", "FL"))
+            falzone = session.get(VenueFieldPoint, make_venue_key("Falzone", "Manitowoc", "WI"))
+            admin = session.get(VenueFieldPoint, make_venue_key("Admin Meadow", "Tampa", "FL"))
+            manual = session.get(VenueFieldPoint, make_venue_key("Probe Manual Park", "Tampa", "FL"))
+            miss = session.get(VenueFieldPoint, make_venue_key("Probe Miss Park", "Tampa", "FL"))
+            ecnl_pin = session.get(VenueFieldPoint, make_venue_key("Probe ECNL Only Park", "Tampa", "FL"))
+            assert coastal is not None and hotel is not None and falzone is not None
+            assert admin is not None and manual is not None and miss is not None and ecnl_pin is not None
+            self.assertEqual(coastal.latitude, 33.75)
+            self.assertEqual(hotel.latitude, 27.9)
+            self.assertEqual(falzone.latitude, 44.1)
+            self.assertEqual(admin.pin_rule, "admin")
+            self.assertEqual(manual.latitude, 30.1)
+            self.assertEqual(miss.status, "miss")
+            self.assertIsNone(miss.latitude)
+            self.assertEqual(ecnl_pin.latitude, 27.2)
+            ecnl = session.scalars(select(ScheduleGame).where(ScheduleGame.venue_name == "Probe ECNL Only Park")).one()
+            self.assertEqual(ecnl.city, "Tampa")
+            self.assertEqual(ecnl.state, "FL")
+            self.assertEqual(ecnl.field_name, "Keep Me")
+            self.assertEqual(ecnl.home_score, 6)
+            self.assertEqual(ecnl.away_score, 1)
+            self.assertEqual(ecnl.venue_name, "Probe ECNL Only Park")
+        with (
+            patch.object(script, "lookup_soccer_complex", side_effect=AssertionError("geocode")),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+        ):
+            with Session(self.engine) as session:
+                self.assertEqual(script.drop_failed_pins(session, self.snapshot, write=True), 0)
+        with Session(self.engine) as session:
+            self.assertEqual(self._games(session), before)
+            for name, city, state, *_rest in remove:
+                self.assertIsNone(session.get(VenueFieldPoint, make_venue_key(name, city, state)))
+            for name, city, state, *_rest in keep:
+                self.assertIsNotNone(session.get(VenueFieldPoint, make_venue_key(name, city, state)))
+        blank.unlink()
+
+    def test_drop_keeps_a_pin_that_names_the_field(self) -> None:
+        keep = [
+            (
+                "WSFS Bank SportsPlex",
+                "Somers Point",
+                "NJ",
+                "WSFS Bank SportsPlex",
+                "WSFS Bank SportsPlex, Somers Point, NJ 08244, United States",
+                "NJ",
+                "venue",
+                39.32,
+                -74.59,
+            ),
+            (
+                "Zion's Bank Indoor West",
+                "Herriman",
+                "UT",
+                "Zion's Bank Indoor West",
+                "Zion's Bank Indoor West, Herriman, UT 84096, United States",
+                "UT",
+                "venue",
+                40.51,
+                -112.03,
+            ),
+            (
+                "Woodland High School",
+                "Charleston",
+                "SC",
+                "Woodland High School",
+                "Woodland High School, Charleston, SC 29407, United States",
+                "SC",
+                "venue",
+                32.8,
+                -79.95,
+            ),
+            (
+                "Voigt Soccer Park",
+                "Brookfield",
+                "WI",
+                "Voigt Soccer Park",
+                "Voigt Soccer Park, Brookfield, WI 53045, United States",
+                "WI",
+                "venue",
+                43.06,
+                -88.12,
+            ),
+        ]
+        rows = [
+            self._snapshot_row(name, city, state, hit_name, address, hit_state, kind, latitude, longitude)
+            for name, city, state, hit_name, address, hit_state, kind, latitude, longitude in keep
+        ]
+        for row in rows:
+            self.assertIsNone(script._place_skip_reason(row))
+        self.snapshot.write_text(json.dumps({"complete": True, "complexes": rows}), encoding="utf-8")
+        raw_snapshot = self.snapshot.read_bytes()
+        with Session(self.engine) as session:
+            for name, city, state, _hit_name, _address, _hit_state, _kind, latitude, longitude in keep:
+                session.add(self._manual_pin(name, city, state, latitude, longitude))
+            session.commit()
+            before = self._games(session)
+        with (
+            patch.object(script, "lookup_soccer_complex", side_effect=AssertionError("geocode")),
+            patch("app.places._get", side_effect=AssertionError("geocode")),
+            patch("sys.stdout") as stdout,
+        ):
+            lines: list[str] = []
+            stdout.write.side_effect = lambda text: lines.append(text)
+            with Session(self.engine) as session:
+                self.assertEqual(script.drop_failed_pins(session, self.snapshot, write=True), 0)
+        printed = "".join(lines)
+        self.assertIn("removed=0 kept=4", printed)
+        self.assertIn("No pins removed. Games were not changed.", printed)
+        self.assertNotIn("remove\t", printed)
+        self.assertEqual(self.snapshot.read_bytes(), raw_snapshot)
+        with Session(self.engine) as session:
+            self.assertEqual(self._games(session), before)
+            for name, city, state, _hit_name, _address, _hit_state, _kind, latitude, longitude in keep:
+                pin = session.get(VenueFieldPoint, make_venue_key(name, city, state))
+                assert pin is not None
+                self.assertEqual(pin.latitude, latitude)
+                self.assertEqual(pin.longitude, longitude)
+
+    def test_drop_refuses_a_partial_snapshot_and_the_blank_city_file(self) -> None:
+        self.snapshot.write_text(
+            json.dumps(
+                {
+                    "complete": False,
+                    "complexes": [
+                        self._snapshot_row(
+                            "Florham Park",
+                            "Austin",
+                            "TX",
+                            "Florham Park Drive",
+                            "Florham Park Drive, Austin, TX 78731, United States",
+                            "TX",
+                            "venue",
+                            30.35,
+                            -97.75,
+                        )
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        raw_snapshot = self.snapshot.read_bytes()
+        with Session(self.engine) as session:
+            session.add(self._manual_pin("Florham Park", "Austin", "TX", 30.35, -97.75))
+            session.commit()
+        with Session(self.engine) as session:
+            with self.assertRaises(SystemExit) as caught:
+                script.drop_failed_pins(session, self.snapshot, write=True)
+        self.assertIn("Nothing was removed", str(caught.exception))
+        self.assertEqual(self.snapshot.read_bytes(), raw_snapshot)
+        with Session(self.engine) as session:
+            self.assertIsNotNone(session.get(VenueFieldPoint, make_venue_key("Florham Park", "Austin", "TX")))
+        blank = self.snapshot.with_name(script._BLANK_CITY_SNAPSHOT_NAME)
+        blank.write_text("{not json", encoding="utf-8")
+        try:
+            with Session(self.engine) as session:
+                with self.assertRaises(SystemExit) as caught:
+                    script.drop_failed_pins(session, blank, write=True)
+            self.assertIn("blank-city", str(caught.exception))
+            self.assertEqual(blank.read_bytes(), b"{not json")
+            with Session(self.engine) as session:
+                self.assertIsNotNone(session.get(VenueFieldPoint, make_venue_key("Florham Park", "Austin", "TX")))
+        finally:
+            blank.unlink()
+
+    def test_drop_rolls_back_when_a_game_row_changes(self) -> None:
+        row = self._snapshot_row(
+            "Florham Park",
+            "Austin",
+            "TX",
+            "Florham Park Drive",
+            "Florham Park Drive, Austin, TX 78731, United States",
+            "TX",
+            "venue",
+            30.35,
+            -97.75,
+        )
+        self.snapshot.write_text(json.dumps({"complete": True, "complexes": [row]}), encoding="utf-8")
+        with Session(self.engine) as session:
+            session.add(self._manual_pin("Florham Park", "Austin", "TX", 30.35, -97.75))
+            session.commit()
+        calls = {"n": 0}
+        real_rows = script._game_rows
+
+        def changed(session: Session):
+            calls["n"] += 1
+            rows = real_rows(session)
+            if calls["n"] >= 2:
+                return [*rows, ("changed",)]
+            return rows
+
+        with patch.object(script, "_game_rows", side_effect=changed):
+            with Session(self.engine) as session:
+                with self.assertRaises(SystemExit) as caught:
+                    script.drop_failed_pins(session, self.snapshot, write=True)
+        self.assertIn("Nothing was removed", str(caught.exception))
+        with Session(self.engine) as session:
+            pin = session.get(VenueFieldPoint, make_venue_key("Florham Park", "Austin", "TX"))
+            assert pin is not None
+            self.assertEqual(pin.latitude, 30.35)
+            ecnl = session.scalars(select(ScheduleGame).where(ScheduleGame.venue_name == "Probe ECNL Only Park")).one()
+            self.assertEqual(ecnl.home_score, 6)
+            self.assertEqual(ecnl.venue_name, "Probe ECNL Only Park")
+
+    def test_drop_failed_flag_does_not_look_up_or_save(self) -> None:
+        seen: dict[str, object] = {}
+
+        def fake_drop(session: Session, path: Path, *, write: bool) -> int:
+            seen["write"] = write
+            seen["path"] = path
+            seen["session"] = session
+            return 0
+
+        class _Session:
+            def close(self) -> None:
+                seen["closed"] = True
+
+        fake = _Session()
+        with (
+            patch.object(script, "drop_failed_pins", side_effect=fake_drop),
+            patch.object(script, "apply_snapshot", side_effect=AssertionError("save")),
+            patch.object(script, "dry_run", side_effect=AssertionError("lookup")),
+            patch.object(script, "SessionLocal", return_value=fake),
+        ):
+            self.assertEqual(script.main(["--drop-failed"]), 0)
+            self.assertFalse(seen["write"])
+            self.assertEqual(script.main(["--drop-failed", "--apply"]), 0)
+        self.assertTrue(seen["write"])
+        self.assertEqual(seen["path"], script.SNAPSHOT)
+        self.assertIs(seen["session"], fake)
+        self.assertTrue(seen["closed"])
+        self.assertEqual(script.SNAPSHOT.name, "mls-unpinned-complex-soccer.json")
+        self.assertEqual(script._BLANK_CITY_SNAPSHOT_NAME, "mls-blank-city-home-team.json")
+        with (
+            patch.object(script, "apply_snapshot", return_value=0) as save,
+            patch.object(script, "drop_failed_pins", side_effect=AssertionError("drop")),
+            patch.object(script, "dry_run", side_effect=AssertionError("lookup")),
+            patch.object(script, "SessionLocal", return_value=fake),
+        ):
+            self.assertEqual(script.main(["--apply"]), 0)
+        save.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

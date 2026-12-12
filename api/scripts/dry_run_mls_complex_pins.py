@@ -44,6 +44,23 @@ different place, even when that row was stored with coordinates. Misses and
 out-of-state hits stay unpinned. It does not change games, scores, or ECNL
 rows. A complex that gained a pin row after the dry-run is left alone. A
 partial snapshot is not applied.
+
+A snapshot applied before that name check can already hold those pins. The
+commands below read the snapshot already on disk and do not replace it. Do
+not start a new dry-run first. A new dry-run clears coordinates on a place
+the name check skips, and a pin already saved can no longer be matched.
+
+    python scripts/dry_run_mls_complex_pins.py --drop-failed
+    python scripts/dry_run_mls_complex_pins.py --drop-failed --apply
+
+--drop-failed lists each saved manual pin whose place is a street, a trail,
+a town center, a city center, or a place that is not that complex in that
+city. Nothing is deleted. With --apply, those pins are deleted. A pin that
+names the field stays. A pin whose coordinates or rule no longer match the
+snapshot stays. An out-of-state hit stays, including one that also fails the
+name check. That state check is the same one --apply uses. Misses stay.
+Games, scores, and ECNL rows are not changed. The blank-city snapshot is not
+read. Geoapify is not called.
 """
 
 from __future__ import annotations
@@ -77,6 +94,9 @@ from app.places import (
 
 SNAPSHOT = Path(__file__).resolve().parent / "snapshots" / "mls-unpinned-complex-soccer.json"
 RESUME_COMMAND = "python scripts/dry_run_mls_complex_pins.py"
+DROP_COMMAND = "python scripts/dry_run_mls_complex_pins.py --drop-failed --apply"
+_BLANK_CITY_SNAPSHOT_NAME = "mls-blank-city-home-team.json"
+_POINT_TOLERANCE = 1e-6
 _LOOKUP_BACKOFF_SECONDS = (1.0, 2.0, 4.0)
 _SECRET_MARKERS = ("apikey", "api_key", "authorization", "password", "geoapify_api_key", "database_url", "bearer")
 _COMPLETE_NOTE = (
@@ -507,6 +527,120 @@ def _coordinate(value: object, low: float, high: float) -> float | None:
     return number
 
 
+def _manual_identity(pin: VenueFieldPoint, item: dict) -> bool:
+    """True when this row is the manual pin --apply writes, aside from coordinates."""
+
+    return (
+        pin.status == "found"
+        and pin.provider is None
+        and pin.place_id is None
+        and pin.formatted_address is None
+        and pin.geocode_kind == "manual"
+        and pin.pin_rule == PIN_RULE_MANUAL
+        and pin.venue_name == str(item.get("name") or "")[:160]
+        and pin.city == str(item.get("city") or "")[:80]
+        and pin.state == str(item.get("state") or "")[:2]
+    )
+
+
+def _same_point(stored: float | None, snapshot: float) -> bool:
+    return stored is not None and abs(stored - snapshot) <= _POINT_TOLERANCE
+
+
+def _load_drop_snapshot(snapshot_path: Path) -> list:
+    """The finished complex snapshot. Does not read or write the blank-city file."""
+
+    if snapshot_path.name == _BLANK_CITY_SNAPSHOT_NAME:
+        raise SystemExit("The blank-city snapshot is not used. Nothing was removed.")
+    if not snapshot_path.is_file():
+        raise SystemExit(f"No snapshot at {snapshot_path}. Nothing was removed.")
+    payload = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict) or payload.get("complete") is not True:
+        raise SystemExit("Snapshot is incomplete. A partial snapshot is not used. Nothing was removed.")
+    complexes = payload.get("complexes")
+    if not isinstance(complexes, list):
+        raise SystemExit("Snapshot has no complex list. Nothing was removed.")
+    return complexes
+
+
+def drop_failed_pins(session: Session, snapshot_path: Path, *, write: bool) -> int:
+    """Remove manual pins that fail the name check and still match the snapshot.
+
+    Does not call Geoapify. Does not rewrite the snapshot. Does not change
+    games, scores, or ECNL rows. A place that names the field is kept. An
+    out-of-state hit is kept. The state check is states_match, unchanged.
+    """
+
+    complexes = _load_drop_snapshot(snapshot_path)
+    before = _game_rows(session)
+    removed = 0
+    kept = 0
+    skipped_absent = 0
+    skipped_changed = 0
+    skipped_other = 0
+    skipped_state = 0
+    skipped_no_point = 0
+    verb = "remove" if write else "would remove"
+    for item in complexes:
+        if not isinstance(item, dict):
+            skipped_no_point += 1
+            continue
+        key = str(item.get("venue_key") or "")
+        latitude = _coordinate(item.get("latitude"), -90, 90)
+        longitude = _coordinate(item.get("longitude"), -180, 180)
+        if item.get("skipped") is True or (
+            latitude is not None and longitude is not None and not states_match(str(item.get("state") or ""), str(item.get("hit_state") or ""))
+        ):
+            skipped_state += 1
+            continue
+        if not key or latitude is None or longitude is None:
+            skipped_no_point += 1
+            continue
+        reason = _place_skip_reason(item)
+        if reason is None:
+            kept += 1
+            continue
+        pin = session.get(VenueFieldPoint, key)
+        label = f"{_blank(str(item.get('name') or ''))}\t{_blank(str(item.get('city') or ''))}\t{_blank(str(item.get('state') or ''))}\t{reason}"
+        if pin is None:
+            skipped_absent += 1
+            print(f"skip\t{label}\tabsent", flush=True)
+            continue
+        if not _manual_identity(pin, item):
+            skipped_other += 1
+            print(f"skip\t{label}\tnot the manual pin", flush=True)
+            continue
+        if not (_same_point(pin.latitude, latitude) and _same_point(pin.longitude, longitude)):
+            skipped_changed += 1
+            print(f"skip\t{label}\tcoordinates differ", flush=True)
+            continue
+        if write:
+            session.delete(pin)
+        removed += 1
+        print(f"{verb}\t{label}", flush=True)
+    session.flush()
+    if _game_rows(session) != before:
+        session.rollback()
+        raise SystemExit("Game rows changed. Nothing was removed.")
+    if write:
+        session.commit()
+    else:
+        session.rollback()
+    label = "removed" if write else "would_remove"
+    print(
+        f"{label}={removed} kept={kept} skipped_absent={skipped_absent} skipped_changed={skipped_changed} skipped_other={skipped_other} skipped_state={skipped_state} skipped_no_point={skipped_no_point}",
+        flush=True,
+    )
+    if not write:
+        print("Dry run. No pins removed. Games were not changed.", flush=True)
+        print(f"Remove them with: {DROP_COMMAND}", flush=True)
+    elif removed:
+        print("Pins that fail the name check were removed. Games were not changed.", flush=True)
+    else:
+        print("No pins removed. Games were not changed.", flush=True)
+    return 0
+
+
 def apply_snapshot(session: Session, snapshot_path: Path) -> int:
     """Save reviewed hits as manual pins. Does not call Geoapify and does not change games."""
 
@@ -601,17 +735,28 @@ def apply_snapshot(session: Session, snapshot_path: Path) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Dry-run Geoapify lookups for MLS complexes with a city and no pin.")
     parser.add_argument(
+        "--drop-failed",
+        action="store_true",
+        help=(
+            "List manual pins in this snapshot that fail the name check. "
+            "With --apply, remove those pins. Does not call Geoapify. Does not change games."
+        ),
+    )
+    parser.add_argument(
         "--apply",
         action="store_true",
         help=(
-            "Save kept snapshot hits as manual pins. A street, trail, town center, "
-            "or city center is not written. Skipped hits are not written. Does not call Geoapify."
+            "Save kept snapshot hits as manual pins. With --drop-failed, remove pins that fail "
+            "the name check instead. A street, trail, town center, or city center is not written. "
+            "Does not call Geoapify."
         ),
     )
     parser.add_argument("--sleep", type=float, default=0.2)
     args = parser.parse_args(argv)
     session = SessionLocal()
     try:
+        if args.drop_failed:
+            return drop_failed_pins(session, SNAPSHOT, write=args.apply)
         if args.apply:
             return apply_snapshot(session, SNAPSHOT)
         return dry_run(session, sleep=args.sleep, snapshot_path=SNAPSHOT)
