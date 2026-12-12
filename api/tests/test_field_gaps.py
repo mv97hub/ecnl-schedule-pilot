@@ -16,12 +16,23 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.database import engine
+from app.field_gaps import PAGE_SIZE, collect_page
 from app.locations import make_venue_key
 from app.main import app
 from app.models import Base, ScheduleGame, ScheduleTeam, VenueFieldPoint
 from sqlmodel import SQLModel
 
 SECRET = "probe-gap-secret"
+_PAGE_PARAMS = {
+    "blank_city_games": "blank_page",
+    "unpinned_complexes": "complex_page",
+    "tbd_games": "tbd_page",
+}
+
+
+def _probe_group_ended(name: str) -> bool:
+    folded = name.casefold()
+    return bool(folded) and not folded.startswith("probe gap") and folded >= "probe gaq"
 HOME = "Probe Gap Home"
 AWAY = "Probe Gap Away"
 ECNL_HOME = "Probe Gap ECNL Home"
@@ -188,6 +199,80 @@ class FieldGapTests(unittest.TestCase):
             ).all()
         )
 
+    def _gaps(self, client: TestClient, headers: dict[str, str], **pages: int) -> dict:
+        params = {
+            "blank_page": str(pages.get("blank_page", 1)),
+            "complex_page": str(pages.get("complex_page", 1)),
+            "tbd_page": str(pages.get("tbd_page", 1)),
+        }
+        response = client.get("/admin/field-gaps", headers=headers, params=params)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn("no-store", response.headers.get("cache-control", ""))
+        body = response.json()
+        self.assertEqual(body["page_size"], PAGE_SIZE)
+        self.assertLess(len(response.content), 512 * 1024)
+        for key in _PAGE_PARAMS:
+            block = body[key]
+            self.assertIsInstance(block["rows"], list)
+            self.assertLessEqual(len(block["rows"]), PAGE_SIZE)
+            self.assertGreaterEqual(int(block["total"]), len(block["rows"]))
+            self.assertGreaterEqual(int(block["page"]), 1)
+        return body
+
+    def _ordered_games(
+        self,
+        client: TestClient,
+        headers: dict[str, str],
+        key: str,
+        wanted: list[int],
+        absent: set[int],
+    ) -> list[dict]:
+        found: list[dict] = []
+        seen: set[int] = set()
+        wanted_set = set(wanted)
+        page = 1
+        covered = 0
+        param = _PAGE_PARAMS[key]
+        while page <= 500:
+            body = self._gaps(client, headers, **{param: page})
+            block = body[key]
+            self.assertEqual(int(block["page"]), page)
+            for row in block["rows"]:
+                row_id = int(row["id"])
+                self.assertNotIn(row_id, absent)
+                if row_id in wanted_set:
+                    found.append(row)
+                    seen.add(row_id)
+            covered += len(block["rows"])
+            if seen == wanted_set or covered >= int(block["total"]) or not block["rows"]:
+                break
+            page += 1
+        self.assertEqual([int(row["id"]) for row in found], wanted)
+        return found
+
+    def _probe_rows(self, client: TestClient, headers: dict[str, str], key: str) -> list[dict]:
+        found: list[dict] = []
+        page = 1
+        covered = 0
+        param = _PAGE_PARAMS[key]
+        while page <= 500:
+            body = self._gaps(client, headers, **{param: page})
+            block = body[key]
+            self.assertEqual(int(block["page"]), page)
+            stop = False
+            for row in block["rows"]:
+                name = str(row["name"])
+                if name.casefold().startswith("probe gap"):
+                    found.append(row)
+                elif _probe_group_ended(name):
+                    stop = True
+                    break
+            covered += len(block["rows"])
+            if stop or covered >= int(block["total"]) or not block["rows"]:
+                break
+            page += 1
+        return found
+
     def test_lists_follow_the_database(self) -> None:
         kick = datetime(2026, 9, 1, 18, tzinfo=UTC)
         later = datetime(2026, 9, 2, 18, tzinfo=UTC)
@@ -318,43 +403,38 @@ class FieldGapTests(unittest.TestCase):
                 patch("app.places.geocode_city_point", side_effect=AssertionError("city")),
                 patch("app.maps_check.read_maps_result", side_effect=AssertionError("maps")),
             ):
-                first = client.get("/admin/field-gaps", headers=headers)
-            self.assertEqual(first.status_code, 200, first.text)
-            self.assertIn("no-store", first.headers.get("cache-control", ""))
-            body = first.json()
-            blank_ids = [row["id"] for row in body["blank_city_games"]]
-            self.assertEqual([row["id"] for row in body["blank_city_games"] if row["name"].startswith("Probe Gap")], [blank_id, nbsp_id, spaces_id])
-            self.assertNotIn(mls_tbd_id, blank_ids)
-            self.assertNotIn(numbered_id, blank_ids)
-            self.assertNotIn(ecnl_blank_id, blank_ids)
-            blank_row = next(row for row in body["blank_city_games"] if row["id"] == blank_id)
-            self.assertEqual(blank_row["name"], "Probe Gap Blank")
-            self.assertEqual(blank_row["city"], "")
-            self.assertEqual(blank_row["state"], "")
-            self.assertTrue(blank_row["kickoff"].startswith("2026-09-01T18:00:00"))
+                blank_rows = self._ordered_games(
+                    client,
+                    headers,
+                    "blank_city_games",
+                    [blank_id, nbsp_id, spaces_id],
+                    {ecnl_blank_id, mls_tbd_id, numbered_id},
+                )
+                blank_row = next(row for row in blank_rows if row["id"] == blank_id)
+                self.assertEqual(blank_row["name"], "Probe Gap Blank")
+                self.assertEqual(blank_row["city"], "")
+                self.assertEqual(blank_row["state"], "")
+                self.assertTrue(blank_row["kickoff"].startswith("2026-09-01T18:00:00"))
 
-            complexes = {row["name"]: row for row in body["unpinned_complexes"] if row["name"].startswith("Probe Gap")}
-            self.assertEqual(set(complexes), {"Probe Gap Park", "Probe Gap Stadium TBD Annex"})
-            self.assertEqual(complexes["Probe Gap Park"]["city"], "Tampa")
-            self.assertEqual(complexes["Probe Gap Park"]["state"], "FL")
-            self.assertEqual(complexes["Probe Gap Park"]["game_count"], 2)
-            self.assertEqual(complexes["Probe Gap Park"]["venue_key"], make_venue_key("Probe Gap Park", "Tampa", "FL"))
-            self.assertEqual(complexes["Probe Gap Stadium TBD Annex"]["game_count"], 1)
-            self.assertNotIn("Probe Gap Pinned", complexes)
-            self.assertNotIn("Probe Gap Miss", complexes)
+                complexes = {row["name"]: row for row in self._probe_rows(client, headers, "unpinned_complexes")}
+                self.assertEqual(set(complexes), {"Probe Gap Park", "Probe Gap Stadium TBD Annex"})
+                self.assertEqual(complexes["Probe Gap Park"]["city"], "Tampa")
+                self.assertEqual(complexes["Probe Gap Park"]["state"], "FL")
+                self.assertEqual(complexes["Probe Gap Park"]["game_count"], 2)
+                self.assertEqual(complexes["Probe Gap Park"]["venue_key"], make_venue_key("Probe Gap Park", "Tampa", "FL"))
+                self.assertEqual(complexes["Probe Gap Stadium TBD Annex"]["game_count"], 1)
+                self.assertNotIn("Probe Gap Pinned", complexes)
+                self.assertNotIn("Probe Gap Miss", complexes)
 
-            tbd_ids = {row["id"] for row in body["tbd_games"]}
-            self.assertIn(mls_tbd_id, tbd_ids)
-            self.assertIn(numbered_id, tbd_ids)
-            self.assertIn(ecnl_tbd_id, tbd_ids)
-            self.assertNotIn(annex_id, tbd_ids)
-            self.assertNotIn(blank_id, tbd_ids)
-            numbered_row = next(row for row in body["tbd_games"] if row["id"] == numbered_id)
-            self.assertEqual(numbered_row["name"], "TBD - Field 2")
-            self.assertLess(
-                [row["id"] for row in body["tbd_games"]].index(ecnl_tbd_id),
-                [row["id"] for row in body["tbd_games"]].index(mls_tbd_id),
-            )
+                tbd_rows = self._ordered_games(
+                    client,
+                    headers,
+                    "tbd_games",
+                    [ecnl_tbd_id, mls_tbd_id, numbered_id],
+                    {annex_id, blank_id, ecnl_blank_id},
+                )
+                numbered_row = next(row for row in tbd_rows if row["id"] == numbered_id)
+                self.assertEqual(numbered_row["name"], "TBD - Field 2")
 
             with Session(engine) as session:
                 added = self._game(
@@ -373,11 +453,15 @@ class FieldGapTests(unittest.TestCase):
                 patch("app.places.geocode_city_point", side_effect=AssertionError("city")),
                 patch("app.maps_check.read_maps_result", side_effect=AssertionError("maps")),
             ):
-                second = client.get("/admin/field-gaps", headers=headers)
-            self.assertEqual(second.status_code, 200, second.text)
-            second_blank = [row["id"] for row in second.json()["blank_city_games"] if str(row["name"]).startswith("Probe Gap")]
-            self.assertEqual(second_blank, [blank_id, added_id, nbsp_id, spaces_id])
-            self.assertNotIn(added_id, blank_ids)
+                second_blank = self._ordered_games(
+                    client,
+                    headers,
+                    "blank_city_games",
+                    [blank_id, added_id, nbsp_id, spaces_id],
+                    {ecnl_blank_id},
+                )
+            self.assertNotIn(added_id, [row["id"] for row in blank_rows])
+            self.assertEqual([row["id"] for row in second_blank], [blank_id, added_id, nbsp_id, spaces_id])
 
         with Session(engine) as session:
             after_rows = {tuple(row) for row in self._rows(session) if row.id != added_id}
@@ -416,9 +500,8 @@ class FieldGapTests(unittest.TestCase):
                 patch("app.places.geocode_city_point", side_effect=AssertionError("city")),
                 patch("app.maps_check.read_maps_result", side_effect=AssertionError("maps")),
             ):
-                listed = client.get("/admin/field-gaps", headers=headers)
-            self.assertEqual(listed.status_code, 200, listed.text)
-            row = next(item for item in listed.json()["unpinned_complexes"] if item["name"] == "Probe Gap Hand Park")
+                listed = self._probe_rows(client, headers, "unpinned_complexes")
+            row = next(item for item in listed if item["name"] == "Probe Gap Hand Park")
             key = make_venue_key("Probe Gap Hand Park", "Tampa", "FL")
             self.assertEqual(row["venue_key"], key)
             saved = client.post(
@@ -442,9 +525,8 @@ class FieldGapTests(unittest.TestCase):
                 patch("app.places.geocode_city_point", side_effect=AssertionError("city")),
                 patch("app.maps_check.read_maps_result", side_effect=AssertionError("maps")),
             ):
-                again = client.get("/admin/field-gaps", headers=headers)
-            self.assertEqual(again.status_code, 200, again.text)
-            self.assertNotIn("Probe Gap Hand Park", [item["name"] for item in again.json()["unpinned_complexes"]])
+                again = self._probe_rows(client, headers, "unpinned_complexes")
+            self.assertNotIn("Probe Gap Hand Park", [item["name"] for item in again])
 
         with Session(engine) as session:
             kept = session.get(ScheduleGame, game_id)
@@ -457,3 +539,69 @@ class FieldGapTests(unittest.TestCase):
             self.assertEqual(pin.pin_rule, "manual")
             self.assertEqual(pin.latitude, 30.09074022710416)
             self.assertEqual(pin.longitude, -81.56896571349351)
+
+    def test_each_response_is_one_page(self) -> None:
+        kick = datetime(2026, 10, 1, 12, tzinfo=UTC)
+        added = PAGE_SIZE + 10
+        with Session(engine) as session:
+            home, away, _ecnl_home, _ecnl_away = self._teams(session)
+            for index in range(added):
+                moment = kick.replace(minute=index)
+                self._game(session, home, away, f"Probe Gap Bound Blank {index:02d}", source="mls-assist", kickoff=moment)
+                self._game(session, home, away, f"TBD - Field {index}", source="mls-assist", kickoff=moment)
+                self._game(
+                    session,
+                    home,
+                    away,
+                    f"Probe Gap Bound Complex {index:02d} - Field 1",
+                    source="mls-assist",
+                    city="Tampa",
+                    state="FL",
+                    kickoff=moment,
+                )
+            session.commit()
+
+        with TestClient(app) as client:
+            token = _sign_in(client, "probe-gap-page", "myuranv97@gmail.com")
+            headers = {"Authorization": f"Bearer {token}"}
+            with (
+                patch("app.places.geocode_complex", side_effect=AssertionError("geocode")),
+                patch("app.places.geocode_city_point", side_effect=AssertionError("city")),
+                patch("app.maps_check.read_maps_result", side_effect=AssertionError("maps")),
+            ):
+                body = self._gaps(client, headers)
+                second = self._gaps(client, headers, blank_page=2, complex_page=2, tbd_page=2)
+        for key in ("blank_city_games", "unpinned_complexes", "tbd_games"):
+            block = body[key]
+            self.assertGreaterEqual(block["total"], added)
+            self.assertEqual(block["page"], 1)
+            self.assertLessEqual(len(block["rows"]), PAGE_SIZE)
+            self.assertLess(len(block["rows"]), block["total"])
+            self.assertEqual(second[key]["page"], 2)
+            self.assertGreater(len(second[key]["rows"]), 0)
+            self.assertLessEqual(len(second[key]["rows"]), PAGE_SIZE)
+            first_ids = [row.get("id", row.get("venue_key")) for row in block["rows"]]
+            second_ids = [row.get("id", row.get("venue_key")) for row in second[key]["rows"]]
+            self.assertTrue(set(first_ids).isdisjoint(second_ids))
+
+
+class FieldGapPageTests(unittest.TestCase):
+    def test_collect_page_drops_the_rest(self) -> None:
+        page, total = collect_page(range(10_600), 3, PAGE_SIZE)
+        self.assertEqual(total, 10_600)
+        self.assertEqual(page, list(range(100, 150)))
+        self.assertEqual(len(page), PAGE_SIZE)
+
+    def test_the_next_page_is_the_next_window(self) -> None:
+        first, total = collect_page(range(PAGE_SIZE + 10), 1, PAGE_SIZE)
+        second, again = collect_page(range(PAGE_SIZE + 10), 2, PAGE_SIZE)
+        self.assertEqual(total, PAGE_SIZE + 10)
+        self.assertEqual(again, total)
+        self.assertEqual(len(first), PAGE_SIZE)
+        self.assertEqual(second, list(range(PAGE_SIZE, PAGE_SIZE + 10)))
+        self.assertTrue(set(first).isdisjoint(second))
+
+    def test_a_page_past_the_end_is_empty(self) -> None:
+        page, total = collect_page(range(10), 4, PAGE_SIZE)
+        self.assertEqual(total, 10)
+        self.assertEqual(page, [])

@@ -1,5 +1,8 @@
 import { ADMIN_SHELL_STYLE, adminShell } from "@/lib/adminLayout";
 
+export const PAGE_SIZE = 50;
+export const MAX_GAPS_BYTES = 512 * 1024;
+
 export type GapGame = {
   id: number;
   name: string;
@@ -16,10 +19,22 @@ export type GapComplex = {
   game_count: number;
 };
 
+export type GapPage<T> = {
+  total: number;
+  page: number;
+  rows: T[];
+};
+
 export type FieldGaps = {
-  blank_city_games: GapGame[];
-  unpinned_complexes: GapComplex[];
-  tbd_games: GapGame[];
+  blank_city_games: GapPage<GapGame>;
+  unpinned_complexes: GapPage<GapComplex>;
+  tbd_games: GapPage<GapGame>;
+};
+
+export type GapPages = {
+  blank: number;
+  complex: number;
+  tbd: number;
 };
 
 const EXTRA_STYLE = `
@@ -35,6 +50,9 @@ form.manual label { font-size: 13px; font-weight: 700; flex: 1 1 220px; }
 form.manual input { width: 100%; min-width: 220px; border-radius: 12px; border: 1px solid #E4E0D4; padding: 10px 12px; margin-top: 6px; font: inherit; color: #14284B; background: #fff; min-height: 44px; font-variant-numeric: tabular-nums; }
 button.primary { background: #F2B705; color: #14284B; border: 0; padding: 0 16px; }
 .note { color: #51565F; }
+.pager { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 16px 0; }
+.pager a, .pager span.ghost { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 16px; text-decoration: none; border-radius: 12px; color: #14284B; }
+.pager span.ghost[aria-disabled="true"] { opacity: 0.45; }
 `.trim();
 
 function escapeHtml(value: string): string {
@@ -65,6 +83,28 @@ function formatKickoff(iso: string): string {
   }).format(date);
 }
 
+function countText(total: number): string {
+  return total.toLocaleString("en-US");
+}
+
+export function gapPageNumber(value: string | null): number {
+  const parsed = Number(value || "1");
+  if (!Number.isInteger(parsed) || parsed < 1) return 1;
+  if (parsed > 100_000) return 100_000;
+  return parsed;
+}
+
+export function fieldGapsHref(pages: GapPages, notice: string | null = null, hash = ""): string {
+  const params = new URLSearchParams();
+  if (pages.blank > 1) params.set("blank_page", String(pages.blank));
+  if (pages.complex > 1) params.set("complex_page", String(pages.complex));
+  if (pages.tbd > 1) params.set("tbd_page", String(pages.tbd));
+  if (notice === "manual" || notice === "coords" || notice === "error") params.set("notice", notice);
+  const query = params.toString();
+  const path = query ? `/admin/field-gaps?${query}` : "/admin/field-gaps";
+  return hash ? `${path}#${hash}` : path;
+}
+
 function isGapGame(value: unknown): value is GapGame {
   if (!value || typeof value !== "object") return false;
   const row = value as Partial<GapGame>;
@@ -77,25 +117,96 @@ function isGapComplex(value: unknown): value is GapComplex {
   return typeof row.venue_key === "string" && typeof row.name === "string" && typeof row.city === "string" && typeof row.state === "string" && typeof row.game_count === "number";
 }
 
-export function readFieldGaps(payload: unknown): FieldGaps | null {
-  if (!payload || typeof payload !== "object") return null;
-  const body = payload as Partial<Record<keyof FieldGaps, unknown>>;
-  if (!Array.isArray(body.blank_city_games) || !Array.isArray(body.unpinned_complexes) || !Array.isArray(body.tbd_games)) return null;
-  return {
-    blank_city_games: body.blank_city_games.filter(isGapGame),
-    unpinned_complexes: body.unpinned_complexes.filter(isGapComplex),
-    tbd_games: body.tbd_games.filter(isGapGame),
-  };
+function readCount(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) return null;
+  return value;
 }
 
-function gameTable(rows: GapGame[]): string {
-  if (!rows.length) return `<p class="empty">None.</p>`;
+function readPageNumber(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 100_000) return null;
+  return value;
+}
+
+function readList<T>(value: unknown, isRow: (row: unknown) => row is T): GapPage<T> | null {
+  if (!value || typeof value !== "object") return null;
+  const body = value as { total?: unknown; page?: unknown; rows?: unknown };
+  const total = readCount(body.total);
+  const page = readPageNumber(body.page);
+  if (total === null || page === null || !Array.isArray(body.rows)) return null;
+  const limited = body.rows.length > PAGE_SIZE ? body.rows.slice(0, PAGE_SIZE) : body.rows;
+  const rows: T[] = [];
+  for (const row of limited) {
+    if (isRow(row)) rows.push(row);
+  }
+  return { total, page, rows };
+}
+
+export function readFieldGaps(payload: unknown): FieldGaps | null {
+  if (!payload || typeof payload !== "object") return null;
+  const body = payload as { page_size?: unknown; blank_city_games?: unknown; unpinned_complexes?: unknown; tbd_games?: unknown };
+  if (body.page_size !== PAGE_SIZE) return null;
+  const blank = readList(body.blank_city_games, isGapGame);
+  const complexes = readList(body.unpinned_complexes, isGapComplex);
+  const tbd = readList(body.tbd_games, isGapGame);
+  if (!blank || !complexes || !tbd) return null;
+  return { blank_city_games: blank, unpinned_complexes: complexes, tbd_games: tbd };
+}
+
+export function parseFieldGapsBody(bytes: Uint8Array): FieldGaps | null {
+  if (bytes.byteLength > MAX_GAPS_BYTES) return null;
+  let payload: unknown;
+  try {
+    payload = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return null;
+  }
+  return readFieldGaps(payload);
+}
+
+export async function takeLimitedBytes(stream: ReadableStream<Uint8Array>, maxBytes: number): Promise<Uint8Array | null> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value?.byteLength) continue;
+      if (received + value.byteLength > maxBytes) {
+        await reader.cancel();
+        return null;
+      }
+      received += value.byteLength;
+      chunks.push(value);
+    }
+  } catch {
+    await reader.cancel().catch(() => undefined);
+    return null;
+  }
+  const bytes = new Uint8Array(received);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+function pageRows<T>(rows: T[]): T[] {
+  return rows.length > PAGE_SIZE ? rows.slice(0, PAGE_SIZE) : rows;
+}
+
+function gameTable(rows: GapGame[], total: number): string {
+  const page = pageRows(rows);
+  if (!page.length) {
+    return total > 0 ? `<p class="empty">No games on this page.</p>` : `<p class="empty">None.</p>`;
+  }
   return `<div class="table-wrap"><table>
 <thead><tr>
 <th>Name</th><th>City</th><th>State</th><th>Game id</th><th>Kickoff</th>
 </tr></thead>
 <tbody>
-${rows
+${page
   .map(
     (row) => `<tr>
 <td>${textCell(row.name)}</td>
@@ -120,10 +231,15 @@ function canSavePin(row: GapComplex): boolean {
   return Boolean(name && city && state && row.name.trim() && row.city.trim() && row.state.trim());
 }
 
-function manualForm(row: GapComplex): string {
+function hiddenPages(pages: GapPages): string {
+  return `<input type="hidden" name="blank_page" value="${pages.blank}"><input type="hidden" name="complex_page" value="${pages.complex}"><input type="hidden" name="tbd_page" value="${pages.tbd}">`;
+}
+
+function manualForm(row: GapComplex, pages: GapPages): string {
   if (!canSavePin(row)) return "";
   return `<form class="manual" method="post" action="/admin/field-gaps" novalidate>
 <input type="hidden" name="action" value="manual">
+${hiddenPages(pages)}
 <input type="hidden" name="venue_key" value="${escapeHtml(row.venue_key)}">
 <input type="hidden" name="venue_name" value="${escapeHtml(row.name)}">
 <input type="hidden" name="city" value="${escapeHtml(row.city)}">
@@ -133,17 +249,20 @@ function manualForm(row: GapComplex): string {
 </form>`;
 }
 
-function complexTable(rows: GapComplex[]): string {
-  if (!rows.length) return `<p class="empty">None.</p>`;
+function complexTable(rows: GapComplex[], total: number, pages: GapPages): string {
+  const page = pageRows(rows);
+  if (!page.length) {
+    return total > 0 ? `<p class="empty">No complexes on this page.</p>` : `<p class="empty">None.</p>`;
+  }
   return `<div class="table-wrap"><table>
 <thead><tr>
 <th>Name</th><th>City</th><th>State</th><th>Games</th>
 </tr></thead>
 <tbody>
-${rows
+${page
   .map(
     (row) => `<tr>
-<td>${textCell(row.name)}${manualForm(row)}</td>
+<td>${textCell(row.name)}${manualForm(row, pages)}</td>
 <td>${textCell(row.city)}</td>
 <td>${textCell(row.state)}</td>
 <td class="num">${row.game_count}</td>
@@ -154,6 +273,45 @@ ${rows
 </table></div>`;
 }
 
+function pageCount(total: number): number {
+  if (total <= 0) return 1;
+  return Math.ceil(total / PAGE_SIZE);
+}
+
+function showing(page: number, total: number): string {
+  const pages = pageCount(total);
+  const full = countText(total);
+  if (total <= 0) return `Showing 0. Page ${page} of ${pages}`;
+  const start = (page - 1) * PAGE_SIZE + 1;
+  if (start > total) return `Showing 0 of ${full}. Page ${page} of ${pages}`;
+  const end = Math.min(page * PAGE_SIZE, total);
+  return `Showing ${countText(start)}–${countText(end)} of ${full}. Page ${page} of ${pages}`;
+}
+
+function sectionHash(key: keyof GapPages): string {
+  if (key === "blank") return "blank-city";
+  if (key === "complex") return "unpinned";
+  return "tbd";
+}
+
+function pager(label: string, key: keyof GapPages, pages: GapPages, total: number): string {
+  const pagesTotal = pageCount(total);
+  const page = pages[key];
+  const previous =
+    page > 1
+      ? `<a class="ghost" href="${escapeHtml(fieldGapsHref({ ...pages, [key]: page - 1 }, null, sectionHash(key)))}">Previous</a>`
+      : `<span class="ghost" aria-disabled="true">Previous</span>`;
+  const next =
+    page < pagesTotal
+      ? `<a class="ghost" href="${escapeHtml(fieldGapsHref({ ...pages, [key]: page + 1 }, null, sectionHash(key)))}">Next</a>`
+      : `<span class="ghost" aria-disabled="true">Next</span>`;
+  const last =
+    page > pagesTotal
+      ? `<a class="ghost" href="${escapeHtml(fieldGapsHref({ ...pages, [key]: pagesTotal }, null, sectionHash(key)))}">Last page</a>`
+      : "";
+  return `<nav class="pager" aria-label="${label}">${previous}<span>${showing(page, total)}</span>${next}${last}</nav>`;
+}
+
 function gapNotice(kind: string | null): string {
   if (kind === "manual") return `<p class="note">Manual pin saved. A later lookup will not replace it. This is not a verification.</p>`;
   if (kind === "coords") return `<p class="error">Paste latitude, longitude. For example 30.09074022710416, -81.56896571349351.</p>`;
@@ -161,7 +319,7 @@ function gapNotice(kind: string | null): string {
   return "";
 }
 
-export function fieldGapsPage(gaps: FieldGaps, failed: boolean, notice: string | null = null): string {
+export function fieldGapsPage(gaps: FieldGaps, failed: boolean, notice: string | null = null, pages: GapPages = { blank: 1, complex: 1, tbd: 1 }): string {
   const banner = `${failed ? `<p class="error">Could not load field gaps.</p>` : ""}${gapNotice(notice)}`;
   const body = adminShell(
     "field-gaps",
@@ -169,22 +327,25 @@ export function fieldGapsPage(gaps: FieldGaps, failed: boolean, notice: string |
 <h1>Field gaps</h1>
 <form method="post" action="/api/auth/logout"><button class="ghost" type="submit">Sign out</button></form>
 </div>
-<p class="lede">Each list is read from the database when this page opens.</p>
+<p class="lede">Each list is read from the database when this page opens. One page is ${PAGE_SIZE} rows. The heading count is the full list.</p>
 ${banner}
-<section aria-labelledby="blank-city-heading">
-<h2 id="blank-city-heading">MLS games with a blank city (${gaps.blank_city_games.length})</h2>
+<section id="blank-city" aria-labelledby="blank-city-heading">
+<h2 id="blank-city-heading">MLS games with a blank city (${countText(gaps.blank_city_games.total)})</h2>
 <p class="lede">City is blank. TBD games are in the last list.</p>
-${gameTable(gaps.blank_city_games)}
+${gameTable(gaps.blank_city_games.rows, gaps.blank_city_games.total)}
+${pager("Blank city pages", "blank", pages, gaps.blank_city_games.total)}
 </section>
-<section aria-labelledby="unpinned-heading">
-<h2 id="unpinned-heading">MLS complexes with a city and no pin (${gaps.unpinned_complexes.length})</h2>
+<section id="unpinned" aria-labelledby="unpinned-heading">
+<h2 id="unpinned-heading">MLS complexes with a city and no pin (${countText(gaps.unpinned_complexes.total)})</h2>
 <p class="lede">City is filled in. No pin row is stored for that complex. Paste latitude, longitude to save a manual pin. A later lookup will not replace it.</p>
-${complexTable(gaps.unpinned_complexes)}
+${complexTable(gaps.unpinned_complexes.rows, gaps.unpinned_complexes.total, pages)}
+${pager("Unpinned complex pages", "complex", pages, gaps.unpinned_complexes.total)}
 </section>
-<section aria-labelledby="tbd-heading">
-<h2 id="tbd-heading">TBD games (${gaps.tbd_games.length})</h2>
+<section id="tbd" aria-labelledby="tbd-heading">
+<h2 id="tbd-heading">TBD games (${countText(gaps.tbd_games.total)})</h2>
 <p class="lede">Every game whose venue is TBD.</p>
-${gameTable(gaps.tbd_games)}
+${gameTable(gaps.tbd_games.rows, gaps.tbd_games.total)}
+${pager("TBD pages", "tbd", pages, gaps.tbd_games.total)}
 </section>`,
   );
   return `<!DOCTYPE html>
