@@ -675,7 +675,7 @@ export function MapExplorerDirectory() {
               <FieldMap pins={visiblePins} focusId={selected && visibleFields.some((field) => field.venue_key === selected) ? selected : undefined} className="h-[32rem]" />
               <MapLegend />
               <p className="mt-2 text-xs text-stone-400">
-                {pinsReady ? "Map tiles © OpenStreetMap contributors. Saved pins are not verified locations." : "Field list is ready. Saved pins are loading onto the map."}
+                {pinsReady ? "Map tiles © OpenStreetMap contributors." : "Field list is ready. Saved pins are loading onto the map."}
               </p>
             </div>
           </div>

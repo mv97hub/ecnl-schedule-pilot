@@ -6,7 +6,7 @@ const SUPPORT_EMAIL = "premiergamedayhq@gmail.com";
 
 export const metadata: Metadata = {
   title: "Terms of Use | Premier Gameday HQ",
-  description: "Terms of Use for Premier Gameday HQ. Last updated November 29, 2026.",
+  description: "Terms of Use for Premier Gameday HQ. Last updated December 12, 2026.",
 };
 
 function SupportEmail() {
@@ -19,7 +19,7 @@ function SupportEmail() {
 
 export default function TermsPage() {
   return (
-    <LegalArticle title="Terms of Use — Premier Gameday HQ" lede="Last Updated: November 29, 2026">
+    <LegalArticle title="Terms of Use — Premier Gameday HQ" lede="Last Updated: December 12, 2026">
       <p>
         Welcome to Premier Gameday HQ (&quot;we,&quot; &quot;us,&quot; or &quot;our&quot;). By accessing or using our website, mobile application, or any related services (collectively, the &quot;Service&quot;), you agree to be bound by these Terms of Use (&quot;Terms&quot;). If you do not agree to these Terms, please do not use the Service.
       </p>
@@ -110,6 +110,9 @@ export default function TermsPage() {
         <ul className="list-disc space-y-2 pl-5">
           <li>
             Informational Purposes Only: Match schedules, kickoff times, field numbers, weather forecasts, drive times, and predicted end-of-season standings are provided for convenience and informational purposes only. Always verify official kickoff times and field assignments directly with your club, coach, or league. Predictions are mathematical estimates and not guarantees of future outcomes.
+          </li>
+          <li>
+            Map pins: Pins are stored field locations. They are not confirmed on the ground.
           </li>
           <li>
             Third-Party Links &amp; Affiliate Disclosure: The Service may contain links to third-party websites, including hotels, restaurants, mapping services, and ticketing platforms. Some travel or hotel links may be affiliate links, meaning Premier Gameday HQ may earn a small commission if you make a booking at no extra cost to you. We are not responsible for the content, availability, pricing, or practices of third-party websites.

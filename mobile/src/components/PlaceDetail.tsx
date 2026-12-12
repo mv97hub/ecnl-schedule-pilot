@@ -519,7 +519,7 @@ export function PlaceDetail({
             <MapLegend icon="cutlery" label="Restaurants" />
             <MapLegend icon="map-marker" label="Other saved places" />
           </View>
-          <Text style={{ color: colors.secondary, lineHeight: 18 }}>Pins are saved lookups, not verified locations. Map data © OpenStreetMap.</Text>
+          <Text style={{ color: colors.secondary, lineHeight: 18 }}>Map data © OpenStreetMap.</Text>
           <Card style={{ paddingVertical: 12, paddingHorizontal: 16 }}>
             <TipCounts tips={tipCounts(place.recommendations)} spread size={20} countSize={18} />
           </Card>

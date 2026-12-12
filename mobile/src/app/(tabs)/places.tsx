@@ -202,7 +202,7 @@ export default function PlacesScreen() {
               }}
               height={mapHeight}
             />
-            <Text style={{ color: colors.secondary, lineHeight: 20, marginTop: 8 }}>Pins are saved lookups, not verified locations. Map data © OpenStreetMap.</Text>
+            <Text style={{ color: colors.secondary, lineHeight: 20, marginTop: 8 }}>Map data © OpenStreetMap.</Text>
             {locations.data.fields.length === 0 ? <Text style={{ color: colors.secondary, marginTop: 8 }}>No fields are stored for this club yet.</Text> : null}
           </View>
         ) : null}

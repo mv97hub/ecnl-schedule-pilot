@@ -26,6 +26,8 @@ test("places shows one tab at a time and opens on the map", () => {
   assert.doesNotMatch(places, /<TipCounts/);
   const mapBlock = between(places, 'section === "maps"', 'section === "fields"');
   assert.match(mapBlock, /<FieldMap/);
+  assert.match(mapBlock, /Map data © OpenStreetMap\./);
+  assert.doesNotMatch(mapBlock, /saved lookups, not verified locations/);
   assert.doesNotMatch(mapBlock, /Add a Family Tip|Family tips|Club Ratings|<TipCounts|No ratings yet/);
   const fieldsBlock = between(places, 'section === "fields"', 'section === "tips"');
   assert.match(fieldsBlock, /Next game/);
@@ -118,7 +120,8 @@ test("the field screen opens on Map and also offers Tips and Ratings", () => {
   assert.match(mapBlock, /<TipCounts[^>]*spread/);
   assert.match(mapBlock, /tipCounts\(place\.recommendations\)/);
   assert.match(mapBlock, /label="Directions"/);
-  assert.match(mapBlock, /Pins are saved lookups, not verified locations\. Map data © OpenStreetMap\./);
+  assert.match(mapBlock, /Map data © OpenStreetMap\./);
+  assert.doesNotMatch(mapBlock, /saved lookups, not verified locations/);
   assert.doesNotMatch(mapBlock, /Add a family tip|Scorecard|Add a rating|label: "Fields"/);
   const tipsBlock = between(detail, 'section === "tips"', 'section === "ratings"');
   assert.match(tipsBlock, /label="Add a family tip"/);
