@@ -47,10 +47,13 @@ test("home address closes from the header Done pill and favorites Done follows t
   const clear = home.indexOf('label="Clear"');
   assert.ok(done > 0 && done < change && change < clear);
   assert.match(favorites, /title: "Favorites"/);
-  assert.doesNotMatch(favorites, /SheetDoneButton|headerRight/);
+  assert.match(favorites, /headerBackVisible: false/);
+  assert.doesNotMatch(favorites, /SheetDoneButton|headerRight|headerLeft|headerBackTitle|\(tabs\)/);
   const editorStart = favorites.indexOf("<FavoritesEditor");
+  const back = favorites.indexOf('label="Back"');
   const favoritesDone = favorites.indexOf('GoldButton label="Done"');
-  assert.ok(editorStart > 0 && favoritesDone > editorStart);
+  assert.ok(editorStart > 0 && editorStart < back && back < favoritesDone);
+  assert.match(favorites, /OutlineButton label="Back" onPress=\{close\}/);
   assert.match(favorites, /GoldButton label="Done" onPress=\{close\}/);
   const clubList = editor.indexOf(">CLUB<");
   const teamPicks = editor.indexOf("Teams in this club");
