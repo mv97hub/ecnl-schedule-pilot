@@ -85,7 +85,7 @@ export function FavoritesEditor({
           {teamIds.length} / {MAX_FAVORITE_TEAMS}
         </Text>
       </View>
-      <Text style={{ color: colors.secondary }}>Slot 1 is the default team on Schedules, Tables, and Matchup.</Text>
+      <Text style={{ color: colors.secondary }}>Select your favorite club and teams to populate your home page.</Text>
       {savedTeams.isError ? <Text style={{ color: colors.loss, fontWeight: "700" }}>{requestErrorText(savedTeams.error)}</Text> : null}
       {teamIds.length === 0 ? <Text style={{ color: colors.secondary }}>No teams yet.</Text> : null}
       {teamIds.map((id, index) => {
@@ -177,8 +177,6 @@ export function FavoritesEditor({
           </View>
         </View>
       ) : null}
-
-      <Text style={{ color: colors.secondary, lineHeight: 20 }}>Stored on this phone. No account needed.</Text>
     </View>
   );
 }

@@ -34,6 +34,8 @@ test("favorites chooser leads with Done, then saved teams, then the club", () =>
   assert.ok(done > 0 && done < teams && teams < club && club < clubTeams);
   assert.doesNotMatch(editor, /Search the league|Team name|setGender|setLeague/);
   assert.match(onboarding, /FavoritesEditor onDone=\{finish\}/);
+  assert.match(onboarding, /Pick a favorite club and up to 4 teams\./);
+  assert.doesNotMatch(onboarding, /Slot 1 is the default/);
   assert.doesNotMatch(onboarding, /Skip for now|setStep/);
   assert.doesNotMatch(profile, /Team calendar/);
 });
