@@ -4,11 +4,38 @@ import type { AccountFavorites, ClubDetail, ClubListItem, ClubLocations, HeadToH
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_URL}${path}`, { cache: "no-store", ...init });
+  // A signal opts out of Next's fetch dedupe. That dedupe tees the body and
+  // keeps the spare clone, so a large JSON response stays in the Node process.
+  const response = await fetch(`${API_URL}${path}`, {
+    cache: "no-store",
+    ...init,
+    signal: init?.signal ?? AbortSignal.timeout(30_000),
+  });
   if (!response.ok) {
     throw new Error(`API ${response.status}: ${response.statusText}`);
   }
   return response.json() as Promise<T>;
+}
+
+const TEAM_CATALOG_TTL_MS = 60_000;
+const teamCatalog = new Map<string, { at: number; promise: Promise<Team[]> }>();
+
+/** One in-flight catalog per query. A remount or a second gender pass reuses it. */
+function cachedTeamCatalog(path: string): Promise<Team[]> {
+  const now = Date.now();
+  const hit = teamCatalog.get(path);
+  if (hit && now - hit.at < TEAM_CATALOG_TTL_MS) return hit.promise;
+  const promise = request<Team[]>(path).catch((error: unknown) => {
+    const current = teamCatalog.get(path);
+    if (current?.promise === promise) teamCatalog.delete(path);
+    throw error;
+  });
+  teamCatalog.set(path, { at: now, promise });
+  if (teamCatalog.size > 16) {
+    const oldest = teamCatalog.keys().next().value;
+    if (oldest !== undefined && oldest !== path) teamCatalog.delete(oldest);
+  }
+  return promise;
 }
 
 export function fetchDataRefresh(): Promise<{ last_successful_finish: string | null }> {
@@ -21,7 +48,7 @@ export function fetchTeams(q?: string, gender: LeagueGender = "boys", league?: "
   params.set("gender", gender);
   if (league === "mls-next") params.set("league", "mls-next");
   const query = params.toString();
-  return request<Team[]>(`/teams${query ? `?${query}` : ""}`);
+  return cachedTeamCatalog(`/teams${query ? `?${query}` : ""}`);
 }
 
 export function fetchTeamsByIds(ids: number[]): Promise<Team[]> {

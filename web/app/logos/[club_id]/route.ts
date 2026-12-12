@@ -11,7 +11,7 @@ async function apiOrigin(): Promise<string> {
   return (configured || "http://127.0.0.1:8000").replace(/\/$/, "");
 }
 
-export async function GET(_request: Request, context: { params: Promise<{ club_id: string }> }): Promise<Response> {
+export async function GET(request: Request, context: { params: Promise<{ club_id: string }> }): Promise<Response> {
   const { club_id } = await context.params;
   if (!/^[1-9]\d*$/.test(club_id)) {
     return new Response(null, { status: 404 });
@@ -19,7 +19,7 @@ export async function GET(_request: Request, context: { params: Promise<{ club_i
 
   let upstream: Response;
   try {
-    upstream = await fetch(`${await apiOrigin()}/logos/${club_id}`, { cache: "no-store" });
+    upstream = await fetch(`${await apiOrigin()}/logos/${club_id}`, { cache: "no-store", signal: request.signal });
   } catch {
     return new Response(null, { status: 502 });
   }
