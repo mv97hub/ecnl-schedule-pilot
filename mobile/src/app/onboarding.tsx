@@ -19,7 +19,7 @@ export default function Onboarding() {
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bone }}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, gap: 16, paddingBottom: 40 }}>
+      <ScrollView keyboardShouldPersistTaps="always" contentContainerStyle={{ padding: 20, gap: 16, paddingBottom: 40 }}>
         <Text style={{ color: colors.navy, fontSize: 34, fontWeight: "800" }}>Premier Gameday HQ</Text>
         <Text style={{ color: colors.ink, fontSize: 18, fontWeight: "700" }}>Pick a favorite club and up to 4 teams.</Text>
         <FavoritesEditor />

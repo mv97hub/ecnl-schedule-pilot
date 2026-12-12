@@ -1,7 +1,7 @@
 import FontAwesome from "@expo/vector-icons/FontAwesome";
 import { useRouter } from "expo-router";
 import { useState, type ReactNode } from "react";
-import { ActivityIndicator, Image, Linking, Pressable, Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
+import { ActivityIndicator, Image, Linking, Pressable, Text, View, type GestureResponderEvent, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { websiteOrigin } from "@/lib/api";
@@ -101,17 +101,28 @@ export function ResultBadge({ result, score }: { result: "W" | "D" | "L"; score?
 export function Hit({
   label,
   onPress,
+  onPressIn,
+  onPressOut,
+  onTouchStart,
+  onTouchMove,
   children,
   style,
   disabled,
   pressed,
+  pressRetentionOffset,
 }: {
   label: string;
   onPress: () => void;
+  onPressIn?: () => void;
+  onPressOut?: () => void;
+  onTouchStart?: (event: GestureResponderEvent) => void;
+  onTouchMove?: (event: GestureResponderEvent) => void;
   children: ReactNode;
   style?: StyleProp<ViewStyle>;
   disabled?: boolean;
   pressed?: boolean;
+  /** Extra distance outside the row that still counts as the same press after a small shift. */
+  pressRetentionOffset?: number;
 }) {
   return (
     <Pressable
@@ -120,6 +131,11 @@ export function Hit({
       accessibilityState={{ disabled: !!disabled, selected: !!pressed }}
       disabled={disabled}
       onPress={onPress}
+      onPressIn={onPressIn}
+      onPressOut={onPressOut}
+      onTouchStart={onTouchStart}
+      onTouchMove={onTouchMove}
+      pressRetentionOffset={pressRetentionOffset}
       style={({ pressed }) => [{ minHeight: 44, justifyContent: "center", opacity: disabled ? 0.4 : pressed ? 0.7 : 1 }, style]}
     >
       {children}
