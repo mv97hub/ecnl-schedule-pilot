@@ -314,7 +314,6 @@ export function SignedInHome({ token }: { token: string | null }) {
               ) : null}
 
               <FieldMap points={points} focusId={focusId} onSelect={showStop} height={Math.max(280, Math.round(height * 0.5))} />
-              <Text style={{ color: colors.secondary, lineHeight: 20 }}>Pins are stored field locations. They are not confirmed on the ground.</Text>
 
               <View
                 style={{ gap: 10 }}
