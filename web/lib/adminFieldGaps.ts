@@ -51,9 +51,13 @@ table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #E4E0D4; vertical-align: top; }
 th { font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; color: #51565F; }
 td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
-form.manual { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-top: 8px; }
-form.manual label { font-size: 13px; font-weight: 700; flex: 1 1 220px; }
-form.manual input { width: 100%; min-width: 220px; border-radius: 12px; border: 1px solid #E4E0D4; padding: 10px 12px; margin-top: 6px; font: inherit; color: #14284B; background: #fff; min-height: 44px; font-variant-numeric: tabular-nums; }
+form.manual, form.pin, form.merge { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-top: 8px; }
+form.merge { margin: 0 0 12px; }
+form.manual label, form.pin label, form.merge label { font-size: 13px; font-weight: 700; flex: 1 1 160px; }
+form.manual input, form.pin input, form.merge input[type="text"] { width: 100%; min-width: 140px; border-radius: 12px; border: 1px solid #E4E0D4; padding: 10px 12px; margin-top: 6px; font: inherit; color: #14284B; background: #fff; min-height: 44px; font-variant-numeric: tabular-nums; }
+form.merge label { flex: 1 1 280px; }
+td.pick { width: 52px; text-align: center; }
+td.pick input { width: 22px; height: 22px; accent-color: #14284B; }
 button.primary { background: #F2B705; color: #14284B; border: 0; padding: 0 16px; }
 input.place { width: 100%; min-width: 8rem; border-radius: 12px; border: 1px solid #E4E0D4; padding: 8px 10px; font: inherit; color: #14284B; background: #fff; min-height: 44px; }
 input.state { min-width: 4.5rem; max-width: 5.5rem; }
@@ -104,7 +108,23 @@ export function gapPageNumber(value: string | null): number {
   return parsed;
 }
 
-const NOTICES = new Set(["manual", "coords", "error", "saved", "empty", "missing", "state", "citylen"]);
+const NOTICES = new Set([
+  "manual",
+  "pin",
+  "pincoords",
+  "coords",
+  "error",
+  "saved",
+  "empty",
+  "missing",
+  "state",
+  "citylen",
+  "merged",
+  "same",
+  "mergename",
+  "mergemissing",
+  "mergeempty",
+]);
 
 export function fieldGapsHref(pages: GapPages, notice: string | null = null, hash = "", updated: number | null = null): string {
   const params = new URLSearchParams();
@@ -112,7 +132,7 @@ export function fieldGapsHref(pages: GapPages, notice: string | null = null, has
   if (pages.complex > 1) params.set("complex_page", String(pages.complex));
   if (pages.tbd > 1) params.set("tbd_page", String(pages.tbd));
   if (notice && NOTICES.has(notice)) params.set("notice", notice);
-  if (notice === "saved" && updated && Number.isInteger(updated) && updated > 0) params.set("updated", String(updated));
+  if ((notice === "saved" || notice === "merged") && updated && Number.isInteger(updated) && updated > 0) params.set("updated", String(updated));
   const query = params.toString();
   const path = query ? `/admin/field-gaps?${query}` : "/admin/field-gaps";
   return hash ? `${path}#${hash}` : path;
@@ -245,6 +265,22 @@ function placeLabel(kind: string, name: string): string {
   return place ? `${kind} for ${place}` : kind;
 }
 
+function pickBox(name: string, value: string, label: string): string {
+  return `<td class="pick"><input form="merge-fields" type="checkbox" name="${name}" value="${escapeHtml(value)}" aria-label="${escapeHtml(label)}"></td>`;
+}
+
+function pinForm(row: BlankCityLocation, pages: GapPages): string {
+  const place = row.name.trim();
+  return `<form class="pin" method="post" action="/admin/field-gaps">
+<input type="hidden" name="action" value="pin">
+${hiddenPages(pages)}
+<input type="hidden" name="location" value="${escapeHtml(row.name)}">
+<label>Longitude<input type="text" name="longitude" inputmode="decimal" autocomplete="off" spellcheck="false" maxlength="40" placeholder="-81.56896571349351" aria-label="${escapeHtml(placeLabel("Longitude", place))}"></label>
+<label>Latitude<input type="text" name="latitude" inputmode="decimal" autocomplete="off" spellcheck="false" maxlength="40" placeholder="30.09074022710416" aria-label="${escapeHtml(placeLabel("Latitude", place))}"></label>
+<button class="primary" type="submit">Save pin</button>
+</form>`;
+}
+
 function locationTable(rows: BlankCityLocation[], total: number, pages: GapPages): string {
   const page = pageRows(rows);
   if (!page.length) {
@@ -252,14 +288,15 @@ function locationTable(rows: BlankCityLocation[], total: number, pages: GapPages
   }
   return `<div class="table-wrap"><table>
 <thead><tr>
-<th>Name</th><th>Games</th><th>City</th><th>State</th><th>Save</th>
+<th>Pick</th><th>Name</th><th>Games</th><th>City</th><th>State</th><th>Save</th>
 </tr></thead>
 <tbody>
 ${page
   .map((row, index) => {
     const formId = `blank-city-${index}`;
     return `<tr>
-<td>${textCell(row.name)}</td>
+${pickBox("pick_location", row.name, `Include ${row.name.trim() || "location"} in one complex`)}
+<td>${textCell(row.name)}${pinForm(row, pages)}</td>
 <td class="num">${row.game_count}</td>
 <td><input form="${formId}" class="place" type="text" name="city" maxlength="80" autocomplete="off" aria-label="${escapeHtml(placeLabel("City", row.name))}"></td>
 <td><input form="${formId}" class="place state" type="text" name="state" maxlength="2" autocomplete="off" spellcheck="false" aria-label="${escapeHtml(placeLabel("State", row.name))}" value="${escapeHtml(row.state)}"></td>
@@ -311,12 +348,13 @@ function complexTable(rows: GapComplex[], total: number, pages: GapPages): strin
   }
   return `<div class="table-wrap"><table>
 <thead><tr>
-<th>Name</th><th>City</th><th>State</th><th>Games</th>
+<th>Pick</th><th>Name</th><th>City</th><th>State</th><th>Games</th>
 </tr></thead>
 <tbody>
 ${page
   .map(
     (row) => `<tr>
+${pickBox("pick_venue_key", row.venue_key, `Include ${row.name.trim() || "complex"} in one complex`)}
 <td>${textCell(row.name)}${manualForm(row, pages)}</td>
 <td>${textCell(row.city)}</td>
 <td>${textCell(row.state)}</td>
@@ -326,6 +364,16 @@ ${page
   .join("")}
 </tbody>
 </table></div>`;
+}
+
+function mergeForm(pages: GapPages): string {
+  return `<form id="merge-fields" class="merge" method="post" action="/admin/field-gaps">
+<input type="hidden" name="action" value="merge">
+${hiddenPages(pages)}
+<label>Corrected complex name<input type="text" name="complex_name" maxlength="160" autocomplete="off" required aria-label="Corrected complex name"></label>
+<button class="primary" type="submit">Combine into one complex</button>
+</form>
+<p class="lede">Check rows on this page in either list. The name you type is the complex, and a field number on a checked name is stored as the pitch. City and state stay as they are.</p>`;
 }
 
 function pageCount(total: number): number {
@@ -378,7 +426,18 @@ function gapNotice(kind: string | null, updated: number | null): string {
   if (kind === "state") return `<p class="error">Enter a two-letter state.</p>`;
   if (kind === "citylen") return `<p class="error">City is too long.</p>`;
   if (kind === "manual") return `<p class="note">Manual pin saved. A later lookup will not replace it. This is not a verification.</p>`;
+  if (kind === "pin") return `<p class="note">Manual pin saved for that blank-city location. City and state were not changed. A later lookup will not replace it. This is not a verification.</p>`;
+  if (kind === "pincoords") return `<p class="error">Enter a latitude between -90 and 90 and a longitude between -180 and 180.</p>`;
   if (kind === "coords") return `<p class="error">Paste latitude, longitude. For example 30.09074022710416, -81.56896571349351.</p>`;
+  if (kind === "merged") {
+    const count = updated && updated > 0 ? updated.toLocaleString("en-US") : "";
+    const games = count ? `${count} MLS ${updated === 1 ? "game" : "games"}` : "the MLS games";
+    return `<p class="note">Combined the checked rows into one complex on ${games}. A field number moved onto the pitch. City and state were not changed.</p>`;
+  }
+  if (kind === "same") return `<p class="note">Those games already use that complex name. City and state were not changed.</p>`;
+  if (kind === "mergename") return `<p class="error">Enter a complex name.</p>`;
+  if (kind === "mergemissing") return `<p class="error">Those checked rows are not on the lists.</p>`;
+  if (kind === "mergeempty") return `<p class="error">Check at least one row.</p>`;
   if (kind === "error") return `<p class="error">That action did not finish.</p>`;
   return "";
 }
@@ -397,11 +456,12 @@ export function fieldGapsPage(
 <h1>Field gaps</h1>
 <form method="post" action="/api/auth/logout"><button class="ghost" type="submit">Sign out</button></form>
 </div>
-<p class="lede">Each list is read from the database when this page opens. One page is ${PAGE_SIZE} rows. The heading count is the full list.</p>
+<p class="lede">Each list is read from the database when this page opens. Place lists are sorted by games, most games first. One page is ${PAGE_SIZE} rows. The heading count is the full list.</p>
 ${banner}
+${mergeForm(pages)}
 <section id="blank-city" aria-labelledby="blank-city-heading">
 <h2 id="blank-city-heading">MLS locations with a blank city (${countText(gaps.blank_city_locations.total)})</h2>
-<p class="lede">One row per complex. A field number on the name is left off, so every kickoff at that complex is one location. Save writes this city and state onto every MLS game there. Both boxes blank changes nothing. TBD games are in the last list.</p>
+<p class="lede">One row per complex. A field number on the name is left off, so every kickoff at that complex is one location. Save writes this city and state onto every MLS game there. Longitude and latitude save a manual pin and leave the city and state on the games as they are. Both boxes blank changes nothing. TBD games are in the last list.</p>
 ${locationTable(gaps.blank_city_locations.rows, gaps.blank_city_locations.total, pages)}
 ${pager("Blank city location pages", "blank", pages, gaps.blank_city_locations.total)}
 </section>
@@ -409,6 +469,7 @@ ${pager("Blank city location pages", "blank", pages, gaps.blank_city_locations.t
 <h2 id="unpinned-heading">MLS complexes with a city and no pin (${countText(gaps.unpinned_complexes.total)})</h2>
 <p class="lede">City is filled in. No pin row is stored for that complex. Paste latitude, longitude to save a manual pin. A later lookup will not replace it.</p>
 ${complexTable(gaps.unpinned_complexes.rows, gaps.unpinned_complexes.total, pages)}
+<p><button class="primary" type="submit" form="merge-fields">Combine into one complex</button></p>
 ${pager("Unpinned complex pages", "complex", pages, gaps.unpinned_complexes.total)}
 </section>
 <section id="tbd" aria-labelledby="tbd-heading">

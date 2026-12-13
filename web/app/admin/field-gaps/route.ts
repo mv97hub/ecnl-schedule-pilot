@@ -44,6 +44,14 @@ function pagesFrom(blank: string | null, complexPage: string | null, tbd: string
   };
 }
 
+function coordinate(value: string, low: number, high: number): string | null {
+  const text = value.replace(/\u00a0/g, " ").replace(/\u202f/g, " ").trim();
+  if (!/^-?\d+(?:\.\d+)?$/.test(text)) return null;
+  const number = Number(text);
+  if (!Number.isFinite(number) || number < low || number > high) return null;
+  return text;
+}
+
 function coordinatePair(value: string): { latitude: string; longitude: string } | null {
   const text = value.replace(/\u00a0/g, " ").replace(/\u202f/g, " ").trim();
   const match = text.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
@@ -155,6 +163,106 @@ async function saveCity(request: NextRequest, form: FormData, pages: GapPages, t
   return redirectTo(fieldGapsHref(pages, "saved", "blank-city", updated), [], request);
 }
 
+function picked(form: FormData, name: string): string[] {
+  return form
+    .getAll(name)
+    .filter((value): value is string => typeof value === "string")
+    .map((value) => value.trim().replace(/\s+/g, " "))
+    .filter(Boolean)
+    .slice(0, 100);
+}
+
+async function savePin(request: NextRequest, form: FormData, pages: GapPages, token: string): Promise<Response> {
+  const here = fieldGapsHref(pages, null, "blank-city");
+  const latitude = coordinate(textValue(form.get("latitude")), -90, 90);
+  const longitude = coordinate(textValue(form.get("longitude")), -180, 180);
+  if (!latitude || !longitude) return redirectTo(fieldGapsHref(pages, "pincoords", "blank-city"), [], request);
+  const location = collapsed(form.get("location"));
+  if (!location) return redirectTo(fieldGapsHref(pages, "missing", "blank-city"), [], request);
+
+  let upstream: Response;
+  try {
+    upstream = await fetch(`${await apiOrigin()}/admin/field-gaps/pin`, {
+      method: "POST",
+      headers: { accept: "application/json", authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ location, latitude, longitude }),
+      cache: "no-store",
+    });
+  } catch {
+    return redirectTo(fieldGapsHref(pages, "error", "blank-city"), [], request);
+  }
+  if (upstream.status === 401) {
+    await cancelBody(upstream);
+    return redirectTo(`/profile?next=${encodeURIComponent(here)}`, [], request);
+  }
+  if (upstream.status === 403) {
+    await cancelBody(upstream);
+    return redirectTo("/", [], request);
+  }
+  if (upstream.status === 404) {
+    await cancelBody(upstream);
+    return redirectTo(fieldGapsHref(pages, "missing", "blank-city"), [], request);
+  }
+  if (!upstream.ok) {
+    await cancelBody(upstream);
+    return redirectTo(fieldGapsHref(pages, "error", "blank-city"), [], request);
+  }
+  await cancelBody(upstream);
+  return redirectTo(fieldGapsHref(pages, "pin", "blank-city"), [], request);
+}
+
+async function saveMerge(request: NextRequest, form: FormData, pages: GapPages, token: string): Promise<Response> {
+  const locations = picked(form, "pick_location");
+  const venueKeys = picked(form, "pick_venue_key");
+  const hash = locations.length ? "blank-city" : "unpinned";
+  const here = fieldGapsHref(pages, null, hash);
+  if (!locations.length && !venueKeys.length) return redirectTo(fieldGapsHref(pages, "mergeempty", hash), [], request);
+  const complexName = collapsed(form.get("complex_name"));
+  if (!complexName || complexName.length > 160 || complexName.toLowerCase() === "tbd") {
+    return redirectTo(fieldGapsHref(pages, "mergename", hash), [], request);
+  }
+
+  let upstream: Response;
+  try {
+    upstream = await fetch(`${await apiOrigin()}/admin/field-gaps/merge`, {
+      method: "POST",
+      headers: { accept: "application/json", authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ locations, venue_keys: venueKeys, complex_name: complexName }),
+      cache: "no-store",
+    });
+  } catch {
+    return redirectTo(fieldGapsHref(pages, "error", hash), [], request);
+  }
+  if (upstream.status === 401) {
+    await cancelBody(upstream);
+    return redirectTo(`/profile?next=${encodeURIComponent(here)}`, [], request);
+  }
+  if (upstream.status === 403) {
+    await cancelBody(upstream);
+    return redirectTo("/", [], request);
+  }
+  if (upstream.status === 400) {
+    await cancelBody(upstream);
+    return redirectTo(fieldGapsHref(pages, "mergename", hash), [], request);
+  }
+  if (!upstream.ok) {
+    await cancelBody(upstream);
+    return redirectTo(fieldGapsHref(pages, "error", hash), [], request);
+  }
+  let updated = 0;
+  let matched = 0;
+  try {
+    const body = (await upstream.json()) as { updated?: unknown; matched?: unknown };
+    if (typeof body.updated === "number" && Number.isInteger(body.updated) && body.updated > 0) updated = body.updated;
+    if (typeof body.matched === "number" && Number.isInteger(body.matched) && body.matched > 0) matched = body.matched;
+  } catch {
+    return redirectTo(fieldGapsHref(pages, "error", hash), [], request);
+  }
+  if (!matched) return redirectTo(fieldGapsHref(pages, "mergemissing", hash), [], request);
+  if (!updated) return redirectTo(fieldGapsHref(pages, "same", hash), [], request);
+  return redirectTo(fieldGapsHref(pages, "merged", hash, updated), [], request);
+}
+
 export async function POST(request: NextRequest): Promise<Response> {
   const form = await request.formData();
   const pages = pagesFrom(textValue(form.get("blank_page")) || null, textValue(form.get("complex_page")) || null, textValue(form.get("tbd_page")) || null);
@@ -163,6 +271,8 @@ export async function POST(request: NextRequest): Promise<Response> {
   if (gate instanceof Response) return gate;
   const action = textValue(form.get("action"));
   if (action === "city") return saveCity(request, form, pages, gate.token);
+  if (action === "pin") return savePin(request, form, pages, gate.token);
+  if (action === "merge") return saveMerge(request, form, pages, gate.token);
   if (action !== "manual") return redirectTo(fieldGapsHref(pages, "error"), [], request);
 
   const pair = coordinatePair(textValue(form.get("point")));
