@@ -94,18 +94,13 @@ function installMemoryGauges(): void {
     description: "Node external memory",
     unit: "By",
   });
-  const arrayBuffers = meter.createObservableGauge("process.runtime.nodejs.memory.array_buffers", {
-    description: "ArrayBuffer and Buffer memory included in external",
-    unit: "By",
-  });
   meter.addBatchObservableCallback((result) => {
     const memory = process.memoryUsage();
     result.observe(rss, memory.rss);
     result.observe(heapUsed, memory.heapUsed);
     result.observe(heapTotal, memory.heapTotal);
     result.observe(external, memory.external);
-    result.observe(arrayBuffers, memory.arrayBuffers);
-  }, [rss, heapUsed, heapTotal, external, arrayBuffers]);
+  }, [rss, heapUsed, heapTotal, external]);
 
   const usage = meter.createObservableGauge("process.cgroup.memory.usage", {
     description: "cgroup memory.current",
