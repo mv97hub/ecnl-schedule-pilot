@@ -9,6 +9,7 @@ api/scripts/snapshots/mls-blank-city-home-team.json
 api/scripts/snapshots/mls-places-complex-pins.json
 api/scripts/snapshots/mls-places-hyphen-pins.json
 api/scripts/snapshots/mls-places-name-only-pins.json
+api/scripts/snapshots/mls-places-soccer-fields-pins.json
 __pycache__/
 *.pyc
 .DS_Store
