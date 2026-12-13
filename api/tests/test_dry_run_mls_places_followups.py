@@ -128,9 +128,17 @@ class SourceGuardTests(unittest.TestCase):
             self.assertNotIn('os.environ["EXPO_PUBLIC_', source)
             self.assertNotIn("list_teams", source)
             self.assertNotIn("routers.teams", source)
+        for path in (HYPHEN_SCRIPT, LIB_SCRIPT, PLACES_SOURCE):
+            source = path.read_text(encoding="utf-8")
             self.assertNotIn("--apply", source)
             self.assertNotIn("session.commit", source)
             self.assertNotIn("ScheduleGame.city", source)
+        name_source = NAME_SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("--apply", name_source)
+        self.assertNotIn("ScheduleGame.city =", name_source)
+        self.assertNotIn("ScheduleGame.state =", name_source)
+        self.assertNotIn("game.city =", name_source)
+        self.assertNotIn("game.state =", name_source)
 
 
 class HyphenNameTests(unittest.TestCase):
@@ -724,15 +732,354 @@ class NameOnlyDryRunTests(_DryRunBase):
         self.assertEqual(blank_game[4], "")
         self.assertEqual(blank_game[2], "Keep Me")
 
-    def test_missing_key_and_apply_do_not_open_the_database(self) -> None:
+    def test_missing_key_does_not_open_the_database(self) -> None:
         os.environ.pop("GOOGLE_MAPS_API_KEY", None)
         with patch.object(name_only, "SessionLocal", side_effect=AssertionError("db")):
             with patch("sys.stdout"):
                 self.assertEqual(name_only.main([]), 1)
-        os.environ["GOOGLE_MAPS_API_KEY"] = FAKE_KEY
-        with patch.object(name_only, "SessionLocal", side_effect=AssertionError("db")), patch("sys.stderr"):
-            with self.assertRaises(SystemExit):
-                name_only.main(["--apply"])
+
+    def test_apply_flag_reads_the_snapshot_and_does_not_call_places(self) -> None:
+        seen: dict[str, object] = {}
+
+        def fake_apply(session: Session, snapshot_path: Path) -> int:
+            seen["session"] = session
+            seen["path"] = snapshot_path
+            return 0
+
+        class _Session:
+            def close(self) -> None:
+                seen["closed"] = True
+
+        fake = _Session()
+        os.environ.pop("GOOGLE_MAPS_API_KEY", None)
+        try:
+            with (
+                patch.object(name_only, "apply_snapshot", side_effect=fake_apply),
+                patch.object(name_only, "dry_run", side_effect=AssertionError("lookup")),
+                patch.object(name_only, "lookup_places_text", side_effect=AssertionError("places")),
+                patch("app.google_places.httpx.post", side_effect=AssertionError("places")),
+                patch.object(name_only, "SessionLocal", return_value=fake),
+            ):
+                self.assertEqual(name_only.main(["--apply"]), 0)
+        finally:
+            os.environ["GOOGLE_MAPS_API_KEY"] = FAKE_KEY
+        self.assertIs(seen["session"], fake)
+        self.assertEqual(seen["path"], name_only.SNAPSHOT)
+        self.assertEqual(name_only.SNAPSHOT.name, "mls-places-name-only-pins.json")
+        self.assertTrue(seen["closed"])
+        with (
+            patch.object(name_only, "dry_run", return_value=0) as dry,
+            patch.object(name_only, "apply_snapshot", side_effect=AssertionError("save")),
+            patch.object(name_only, "SessionLocal", return_value=fake),
+        ):
+            self.assertEqual(name_only.main([]), 0)
+        dry.assert_called_once()
+        self.assertEqual(dry.call_args.kwargs["snapshot_path"], name_only.SNAPSHOT)
+
+    def test_apply_saves_a_pin_only_when_the_place_name_is_the_complex(self) -> None:
+        before_games, before_pins = self._stored()
+        self._write_dry_run_snapshot()
+        payload = json.loads(self.snapshot.read_text(encoding="utf-8"))
+        by_name = {row["name"]: row for row in payload["complexes"]}
+        atlanta = by_name["Atlanta United Training Ground - 5"]
+        kick = datetime(2026, 9, 1, 18, tzinfo=UTC)
+        with Session(self.engine) as session:
+            session.add(
+                VenueFieldPoint(
+                    venue_key=atlanta["venue_key"],
+                    venue_name=atlanta["name"],
+                    city="Tampa",
+                    state="FL",
+                    status="found",
+                    latitude=33.9,
+                    longitude=-84.4,
+                    geocode_kind="manual",
+                    pin_rule="manual",
+                    fetched_at=kick,
+                )
+            )
+            session.commit()
+        with (
+            patch.object(name_only, "lookup_places_text", side_effect=AssertionError("places")),
+            patch("app.google_places.httpx.post", side_effect=AssertionError("places")),
+            patch("sys.stdout"),
+        ):
+            with Session(self.engine) as session:
+                self.assertEqual(name_only.apply_snapshot(session, self.snapshot), 0)
+        games, pins = self._stored()
+        self.assertEqual(games, before_games)
+        self.assertNotEqual(pins, before_pins)
+        orlando = next(row for row in games if row[1] == "Probe Open Park - Field 2")
+        self.assertEqual(orlando[3], "Orlando")
+        self.assertEqual(orlando[4], "FL")
+        blank_game = next(row for row in games if row[1] == "Blank Park - Field 1/Turf")
+        self.assertEqual(blank_game[3], "")
+        self.assertEqual(blank_game[4], "")
+        self.assertEqual(blank_game[2], "Keep Me")
+        with Session(self.engine) as session:
+            opened = session.get(VenueFieldPoint, by_name["Probe Open Park"]["venue_key"])
+            plain = session.get(VenueFieldPoint, by_name["Probe Plain Park"]["venue_key"])
+            atlanta_pin = session.get(VenueFieldPoint, atlanta["venue_key"])
+            jennings = session.get(VenueFieldPoint, by_name["Jennings Park - Field 1/Turf"]["venue_key"])
+            miami = session.get(VenueFieldPoint, by_name["Miami Dade College - Kendall Campus"]["venue_key"])
+            blank_pin = session.get(VenueFieldPoint, by_name["Blank Park - Field 1/Turf"]["venue_key"])
+            somers = session.get(VenueFieldPoint, by_name["Somers Point"]["venue_key"])
+            assert opened is not None and plain is not None and atlanta_pin is not None
+            assert jennings is not None and miami is not None and blank_pin is not None
+            self.assertEqual(opened.city, "Orlando")
+            self.assertEqual(opened.state, "FL")
+            self.assertEqual(opened.status, "found")
+            self.assertEqual(opened.pin_rule, "manual")
+            self.assertEqual(opened.latitude, 27.9506)
+            self.assertEqual(opened.longitude, -82.4572)
+            self.assertIsNone(opened.provider)
+            self.assertIsNone(opened.place_id)
+            self.assertIsNone(opened.formatted_address)
+            self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Probe Open Park", "Tampa", "FL")))
+            self.assertEqual(plain.status, "miss")
+            self.assertIsNone(plain.latitude)
+            self.assertIsNone(plain.longitude)
+            self.assertEqual(plain.pin_rule, "miss")
+            self.assertEqual(plain.city, "Tampa")
+            self.assertEqual(plain.state, "FL")
+            self.assertEqual(atlanta_pin.status, "miss")
+            self.assertIsNone(atlanta_pin.latitude)
+            self.assertEqual(atlanta_pin.pin_rule, "miss")
+            self.assertEqual(atlanta_pin.city, "Tampa")
+            self.assertEqual(atlanta_pin.state, "FL")
+            self.assertEqual(jennings.city, "Tampa")
+            self.assertEqual(jennings.state, "FL")
+            self.assertEqual(jennings.latitude, 27.9506)
+            self.assertEqual(jennings.pin_rule, "manual")
+            self.assertEqual(miami.latitude, 27.9506)
+            self.assertEqual(miami.city, "Tampa")
+            self.assertEqual(blank_pin.city, "")
+            self.assertEqual(blank_pin.state, "")
+            self.assertEqual(blank_pin.latitude, 27.9506)
+            self.assertEqual(blank_pin.pin_rule, "manual")
+            self.assertEqual(blank_pin.status, "found")
+            self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Blank Park - Field 1/Turf", "Austin", "TX")))
+            self.assertIsNone(somers)
+            ecnl = session.scalars(select(ScheduleGame).where(ScheduleGame.venue_name == "ECNL Only - Field 1/Turf")).one()
+            self.assertEqual(ecnl.city, "Tampa")
+            self.assertEqual(ecnl.state, "FL")
+            self.assertEqual(ecnl.field_name, "Keep Me")
+            self.assertEqual(ecnl.home_score, 2)
+            self.assertEqual(ecnl.away_score, 1)
+
+    def test_apply_rejects_a_street_that_was_stored_with_coordinates(self) -> None:
+        plain = self._live("Probe Plain Park")
+        self.snapshot.write_text(
+            json.dumps(
+                {
+                    "complete": True,
+                    "complexes": [
+                        {
+                            "venue_key": plain.venue_key,
+                            "name": plain.name,
+                            "top_hit_name": "Probe Plain Park Drive",
+                            "formatted_address": "Probe Plain Park Drive, Tampa, FL 33601, United States",
+                            "hit_city": "Tampa",
+                            "hit_state": "FL",
+                            "latitude": 27.9506,
+                            "longitude": -82.4572,
+                            "geocode_kind": "venue",
+                            "skipped": False,
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        before_games, _pins = self._stored()
+        with patch("app.google_places.httpx.post", side_effect=AssertionError("places")), patch("sys.stdout"):
+            with Session(self.engine) as session:
+                self.assertEqual(name_only.apply_snapshot(session, self.snapshot), 0)
+        games, _pins = self._stored()
+        self.assertEqual(games, before_games)
+        with Session(self.engine) as session:
+            cleared = session.get(VenueFieldPoint, plain.venue_key)
+            assert cleared is not None
+            self.assertEqual(cleared.status, "miss")
+            self.assertIsNone(cleared.latitude)
+            self.assertIsNone(cleared.longitude)
+            self.assertEqual(cleared.pin_rule, "miss")
+            self.assertEqual(cleared.city, "Tampa")
+            self.assertEqual(cleared.state, "FL")
+
+    def test_apply_leaves_a_pin_when_places_was_unavailable(self) -> None:
+        plain = self._live("Probe Plain Park")
+        self.snapshot.write_text(
+            json.dumps(
+                {
+                    "complete": False,
+                    "complexes": [
+                        {
+                            "venue_key": plain.venue_key,
+                            "name": plain.name,
+                            "skip_reason": "lookup unavailable",
+                            "skipped": True,
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        with patch("app.google_places.httpx.post", side_effect=AssertionError("places")):
+            with Session(self.engine) as session:
+                with self.assertRaises(SystemExit) as caught:
+                    name_only.apply_snapshot(session, self.snapshot)
+        self.assertIn("partial snapshot is not applied", str(caught.exception))
+        with Session(self.engine) as session:
+            manual = session.get(VenueFieldPoint, plain.venue_key)
+            assert manual is not None
+            self.assertEqual(manual.latitude, 30.1)
+            self.assertEqual(manual.pin_rule, "manual")
+        self.snapshot.write_text(
+            json.dumps(
+                {
+                    "complete": True,
+                    "complexes": [
+                        {
+                            "venue_key": plain.venue_key,
+                            "name": plain.name,
+                            "skip_reason": "lookup unavailable",
+                            "skipped": True,
+                            "latitude": None,
+                            "longitude": None,
+                            "top_hit_name": "",
+                            "formatted_address": "",
+                            "hit_city": "",
+                            "hit_state": "",
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        with (
+            patch("app.google_places.httpx.post", side_effect=AssertionError("places")),
+            patch("sys.stdout") as stdout,
+        ):
+            lines: list[str] = []
+            stdout.write.side_effect = lambda text: lines.append(text)
+            with Session(self.engine) as session:
+                self.assertEqual(name_only.apply_snapshot(session, self.snapshot), 0)
+        self.assertIn(f"leave\t{plain.name}\t{plain.city}\t{plain.state}", "".join(lines))
+        with Session(self.engine) as session:
+            manual = session.get(VenueFieldPoint, plain.venue_key)
+            assert manual is not None
+            self.assertEqual(manual.latitude, 30.1)
+            self.assertEqual(manual.longitude, -81.5)
+            self.assertEqual(manual.pin_rule, "manual")
+            self.assertEqual(manual.status, "found")
+
+    def test_apply_rolls_back_when_a_game_row_changes(self) -> None:
+        opened = self._live("Probe Open Park")
+        self.snapshot.write_text(
+            json.dumps(
+                {
+                    "complete": True,
+                    "complexes": [
+                        {
+                            "venue_key": opened.venue_key,
+                            "name": opened.name,
+                            "top_hit_name": "Probe Open Park",
+                            "formatted_address": "Probe Open Park, Tampa, FL 33601, United States",
+                            "hit_city": "Tampa",
+                            "hit_state": "FL",
+                            "latitude": 27.9506,
+                            "longitude": -82.4572,
+                            "geocode_kind": "venue",
+                            "skipped": False,
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        calls = {"n": 0}
+        real_rows = name_only._game_rows
+
+        def changed(session: Session):
+            calls["n"] += 1
+            rows = real_rows(session)
+            if calls["n"] >= 2:
+                return [*rows, ("changed",)]
+            return rows
+
+        before_games, before_pins = self._stored()
+        with patch.object(name_only, "_game_rows", side_effect=changed):
+            with Session(self.engine) as session:
+                with self.assertRaises(SystemExit) as caught:
+                    name_only.apply_snapshot(session, self.snapshot)
+        self.assertIn("Nothing was saved", str(caught.exception))
+        games, pins = self._stored()
+        self.assertEqual(games, before_games)
+        self.assertEqual(pins, before_pins)
+        with Session(self.engine) as session:
+            self.assertIsNone(session.get(VenueFieldPoint, opened.venue_key))
+            orlando = session.scalars(select(ScheduleGame).where(ScheduleGame.venue_name == "Probe Open Park - Field 2")).one()
+            self.assertEqual(orlando.city, "Orlando")
+            self.assertEqual(orlando.state, "FL")
+
+    def _live(self, name: str) -> name_only.ComplexTarget:
+        with Session(self.engine) as session:
+            rows = name_only.load_targets(session)
+        return next(row for row in rows if row.name == name)
+
+    def _write_dry_run_snapshot(self) -> None:
+        def fake(text: str, *, city: str = "", state: str = "") -> SoccerComplexHit | None:
+            if text == "Probe Open Park":
+                return _hit("Probe Open Park", "FL", address="Probe Open Park, Tampa, FL 33601, United States", city="Tampa")
+            if text == "Probe Plain Park":
+                return _hit(
+                    "Probe Plain Park Drive",
+                    "FL",
+                    address="Probe Plain Park Drive, Tampa, FL 33601, United States",
+                    city="Tampa",
+                )
+            if text == "Atlanta United Training Ground - 5":
+                return _hit(
+                    "Atlanta United Training Ground - 5",
+                    "GA",
+                    address="Atlanta United Training Ground - 5, Marietta, GA 30060, United States",
+                    city="Marietta",
+                )
+            if text == "Jennings Park - Field 1/Turf":
+                return _hit("Jennings Park", "FL", address="Jennings Park, Tampa, FL 33601, United States", city="Tampa")
+            if text == "Miami Dade College - Kendall Campus":
+                return _hit(
+                    "Miami Dade College - Kendall Campus",
+                    "FL",
+                    address="Miami Dade College - Kendall Campus, Tampa, FL 33101, United States",
+                    city="Tampa",
+                )
+            if text == "Blank Park - Field 1/Turf":
+                return _hit(
+                    "Blank Park - Field 1/Turf",
+                    "TX",
+                    address="Blank Park - Field 1/Turf, Austin, TX 78701, United States",
+                    city="Austin",
+                )
+            if text == "Somers Point":
+                return _hit(
+                    "Somers Point",
+                    "NJ",
+                    address="Somers Point, NJ 08244, United States",
+                    city="Somers Point",
+                    kind="city",
+                )
+            return None
+
+        with (
+            patch.object(name_only, "lookup_places_text", side_effect=fake),
+            patch("app.google_places.httpx.post", side_effect=AssertionError("places")),
+            patch("sys.stdout"),
+        ):
+            with Session(self.engine) as session:
+                session.commit = _forbid_commit
+                self.assertEqual(name_only.dry_run(session, sleep=0, snapshot_path=self.snapshot), 0)
 
 
 def _forbid_commit() -> None:
