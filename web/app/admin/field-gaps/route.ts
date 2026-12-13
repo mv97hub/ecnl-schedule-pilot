@@ -1,7 +1,6 @@
 import { type NextRequest } from "next/server";
 
 import {
-  blankCityPinPoint,
   coordinatePair,
   fieldGapsHref,
   fieldGapsPage,
@@ -157,7 +156,7 @@ function picked(form: FormData, name: string): string[] {
 
 async function savePin(request: NextRequest, form: FormData, pages: GapPages, token: string): Promise<Response> {
   const here = fieldGapsHref(pages, null, "blank-city");
-  const point = blankCityPinPoint(textValue(form.get("latitude")), textValue(form.get("longitude")));
+  const point = coordinatePair(textValue(form.get("point")));
   if (!point) return redirectTo(fieldGapsHref(pages, "pincoords", "blank-city"), [], request);
   const location = collapsed(form.get("location"));
   if (!location) return redirectTo(fieldGapsHref(pages, "missing", "blank-city"), [], request);

@@ -8,7 +8,7 @@ await register(new URL("./aliasHook.mjs", import.meta.url).href, import.meta.url
 const {
   MAX_GAPS_BYTES,
   PAGE_SIZE,
-  blankCityPinPoint,
+  coordinatePair,
   fieldGapsHref,
   fieldGapsPage,
   gapPageNumber,
@@ -86,11 +86,12 @@ test("one page is 50 rows and the heading keeps the full count", () => {
   assert.match(html, /A later lookup will not replace it/);
   assert.match(html, /sorted by games, most games first/);
   assert.match(html, /name="action" value="pin"/);
-  assert.match(html, /name="longitude"/);
-  assert.match(html, /name="latitude"/);
+  assert.match(html, /<form class="pin" method="post" action="\/admin\/field-gaps">[\s\S]*?name="point"/);
+  assert.match(html, /aria-label="Coordinates for Place 001"/);
   assert.match(html, /placeholder="28\.400011, -81\.206240"/);
-  assert.equal(html.includes('maxlength="40"'), false);
-  assert.match(html, /Paste latitude, longitude into the longitude box or the latitude box/);
+  assert.equal(html.includes('name="longitude"'), false);
+  assert.equal(html.includes('name="latitude"'), false);
+  assert.match(html, /Paste latitude, longitude to save a manual pin/);
   assert.match(html, /Save pin/);
   assert.match(html, /name="pick_location" value="Place 001"/);
   assert.match(html, /name="pick_venue_key" value="probe gap park\|tampa\|FL"/);
@@ -133,36 +134,31 @@ test("a full bare list is not rendered", () => {
   assert.equal(parseFieldGapsBody(new Uint8Array(MAX_GAPS_BYTES + 1)), null);
 });
 
-test("the top pin box reads a Google Maps paste as latitude, then longitude", () => {
-  assert.deepEqual(blankCityPinPoint("", "28.400011, -81.206240"), {
+test("a blank-city pin box reads a Google Maps paste as latitude, then longitude", () => {
+  assert.deepEqual(coordinatePair("28.400011, -81.206240"), {
     latitude: "28.400011",
     longitude: "-81.206240",
   });
-  assert.deepEqual(blankCityPinPoint("", "  28.400011,-81.206240  "), {
+  assert.deepEqual(coordinatePair("  28.400011,-81.206240  "), {
     latitude: "28.400011",
     longitude: "-81.206240",
   });
-  assert.deepEqual(blankCityPinPoint("", "28.400011,\u00a0-81.206240"), {
+  assert.deepEqual(coordinatePair("28.400011,\u00a0-81.206240"), {
     latitude: "28.400011",
     longitude: "-81.206240",
   });
-  assert.deepEqual(blankCityPinPoint("28.400011,\u202f-81.206240", ""), {
+  assert.deepEqual(coordinatePair("28.400011,\u202f-81.206240"), {
     latitude: "28.400011",
     longitude: "-81.206240",
   });
-  assert.deepEqual(blankCityPinPoint("", "30.09074022710416123456789, -81.56896571349351987654321"), {
+  assert.deepEqual(coordinatePair("30.09074022710416123456789, -81.56896571349351987654321"), {
     latitude: "30.09074022710416123456789",
     longitude: "-81.56896571349351987654321",
   });
-  assert.deepEqual(blankCityPinPoint("30.09074022710416", "-81.56896571349351"), {
-    latitude: "30.09074022710416",
-    longitude: "-81.56896571349351",
-  });
-  assert.equal(blankCityPinPoint("10", "28.400011, -81.206240"), null);
-  assert.equal(blankCityPinPoint("", "28.400011 -81.206240"), null);
-  assert.equal(blankCityPinPoint("", "91, -81.206240"), null);
-  assert.equal(blankCityPinPoint("", "28.400011, 181"), null);
-  assert.equal(blankCityPinPoint("", ""), null);
+  assert.equal(coordinatePair("28.400011 -81.206240"), null);
+  assert.equal(coordinatePair("91, -81.206240"), null);
+  assert.equal(coordinatePair("28.400011, 181"), null);
+  assert.equal(coordinatePair(""), null);
 });
 
 test("page numbers stay inside the admin range", () => {
