@@ -4,8 +4,9 @@ The key is read from GOOGLE_MAPS_API_KEY. It is not read from NEXT_PUBLIC_ or
 EXPO_PUBLIC_ variables. The key is sent only as the X-Goog-Api-Key header.
 It is not put in the URL, the body, a log line, or an exception message.
 
-The text query is the complex name, city, state, and the word soccer. The
-request is biased to that city when Places returns that city in that state.
+lookup_mls_complex sends the complex name, city, state, and the word soccer.
+lookup_places_text sends the text it is given. A city and state passed to
+lookup_places_text bias the request and are not appended to that text.
 The first place is the top hit. A later place is not used. The state check
 is states_match. A missing state does not pass.
 """
@@ -272,21 +273,23 @@ def _hit_from_place(place: dict) -> SoccerComplexHit | None:
     )
 
 
-def lookup_mls_complex(name: str, city: str, state: str) -> SoccerComplexHit | None:
-    """Top Places hit for one complex. None when that first place has no point.
+def lookup_places_text(text: str, *, city: str = "", state: str = "") -> SoccerComplexHit | None:
+    """Top Places hit for one text query. None when that first place has no point.
 
-    The text stays the complex name, city, state, and the word soccer. A city
-    bias is sent when Places names that city in that state. The first place is
-    the one Places ranked first. A later place is not used. ``state`` is the
-    administrative area Places returned. It is not read out of the formatted
-    address. A different state, a full name, or a blank state is left as sent.
+    The text is sent as given. City and state are not appended. When both name
+    a city in that state, the request is biased to that city. The first place
+    is the one Places ranked first. A later place is not used. ``state`` on
+    the hit is the administrative area Places returned.
     """
 
+    query = " ".join((text or "").split())
+    if not query:
+        return None
     bias = None
     if " ".join((city or "").split()) and state_code(state):
         bias = _city_bias(city, state)
     body: dict = {
-        "textQuery": soccer_complex_query(name, city, state),
+        "textQuery": query,
         "pageSize": 1,
         "regionCode": "US",
         "languageCode": "en",
@@ -302,6 +305,19 @@ def lookup_mls_complex(name: str, city: str, state: str) -> SoccerComplexHit | N
     if place is None:
         return None
     return _hit_from_place(place)
+
+
+def lookup_mls_complex(name: str, city: str, state: str) -> SoccerComplexHit | None:
+    """Top Places hit for one complex. None when that first place has no point.
+
+    The text stays the complex name, city, state, and the word soccer. A city
+    bias is sent when Places names that city in that state. The first place is
+    the one Places ranked first. A later place is not used. ``state`` is the
+    administrative area Places returned. It is not read out of the formatted
+    address. A different state, a full name, or a blank state is left as sent.
+    """
+
+    return lookup_places_text(soccer_complex_query(name, city, state), city=city, state=state)
 
 
 def _is_street_or_trail(place_name: str) -> bool:
