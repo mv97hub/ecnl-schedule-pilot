@@ -1,6 +1,8 @@
 import { type NextRequest } from "next/server";
 
 import {
+  blankCityPinPoint,
+  coordinatePair,
   fieldGapsHref,
   fieldGapsPage,
   gapPageNumber,
@@ -42,25 +44,6 @@ function pagesFrom(blank: string | null, complexPage: string | null, tbd: string
     complex: gapPageNumber(complexPage),
     tbd: gapPageNumber(tbd),
   };
-}
-
-function coordinate(value: string, low: number, high: number): string | null {
-  const text = value.replace(/\u00a0/g, " ").replace(/\u202f/g, " ").trim();
-  if (!/^-?\d+(?:\.\d+)?$/.test(text)) return null;
-  const number = Number(text);
-  if (!Number.isFinite(number) || number < low || number > high) return null;
-  return text;
-}
-
-function coordinatePair(value: string): { latitude: string; longitude: string } | null {
-  const text = value.replace(/\u00a0/g, " ").replace(/\u202f/g, " ").trim();
-  const match = text.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
-  if (!match) return null;
-  const latitude = Number(match[1]);
-  const longitude = Number(match[2]);
-  if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90) return null;
-  if (!Number.isFinite(longitude) || longitude < -180 || longitude > 180) return null;
-  return { latitude: match[1], longitude: match[2] };
 }
 
 async function cancelBody(upstream: Response): Promise<void> {
@@ -174,9 +157,8 @@ function picked(form: FormData, name: string): string[] {
 
 async function savePin(request: NextRequest, form: FormData, pages: GapPages, token: string): Promise<Response> {
   const here = fieldGapsHref(pages, null, "blank-city");
-  const latitude = coordinate(textValue(form.get("latitude")), -90, 90);
-  const longitude = coordinate(textValue(form.get("longitude")), -180, 180);
-  if (!latitude || !longitude) return redirectTo(fieldGapsHref(pages, "pincoords", "blank-city"), [], request);
+  const point = blankCityPinPoint(textValue(form.get("latitude")), textValue(form.get("longitude")));
+  if (!point) return redirectTo(fieldGapsHref(pages, "pincoords", "blank-city"), [], request);
   const location = collapsed(form.get("location"));
   if (!location) return redirectTo(fieldGapsHref(pages, "missing", "blank-city"), [], request);
 
@@ -185,7 +167,7 @@ async function savePin(request: NextRequest, form: FormData, pages: GapPages, to
     upstream = await fetch(`${await apiOrigin()}/admin/field-gaps/pin`, {
       method: "POST",
       headers: { accept: "application/json", authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ location, latitude, longitude }),
+      body: JSON.stringify({ location, latitude: point.latitude, longitude: point.longitude }),
       cache: "no-store",
     });
   } catch {
