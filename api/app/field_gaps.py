@@ -1,12 +1,15 @@
 """MLS city gaps, unpinned complexes, and TBD games.
 
 Each call reads `game` and `venue_field_point` and returns one page of each
-list plus the full count. The first list is one row per complex, not one row
-per game. Saving a city and state writes only those columns, and only on the
-MLS games in that blank-city group.
+list plus the full count. Place lists are ordered by game count, most games
+first. The first list is one row per complex, not one row per game. Saving a
+city and state writes only those columns, and only on the MLS games in that
+blank-city group. A blank-city pin writes a manual `venue_field_point` and
+does not change games. Combining checked rows writes the complex name and,
+when the old name still holds a pitch, that pitch. City, state, scores, and
+teams stay as they are.
 
-Nothing here inserts pins, changes venue names, field names, or scores, or
-calls Geoapify, Maps, or a schedule refresh.
+Nothing here calls Geoapify, Maps, or a schedule refresh.
 """
 
 from __future__ import annotations
@@ -15,14 +18,18 @@ from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Annotated
 
-from pydantic import BaseModel
+from pydantic import BaseModel, BeforeValidator, Field
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.ingestion.normalizer import split_venue
 from app.locations import _display_city, _display_name, _display_state, _is_tbd, make_venue_key
+from app.maps_check import fit_manual_coordinate
 from app.models import ScheduleGame, VenueFieldPoint
+from app.places import PIN_RULE_MANUAL
+from app.venue_corrections import corrected_complex_name, pitch_for_rename, remember_corrections
 
 MLS_SOURCE = "mls-assist"
 PAGE_SIZE = 50
@@ -99,6 +106,50 @@ class BlankCitySave(BaseModel):
 
 class BlankCitySaveResult(BaseModel):
     updated: int
+
+
+def _stored_latitude(value: object) -> float:
+    return _stored_coordinate(value, -90, 90, "Paste a latitude between -90 and 90.")
+
+
+def _stored_longitude(value: object) -> float:
+    return _stored_coordinate(value, -180, 180, "Paste a longitude between -180 and 180.")
+
+
+def _stored_coordinate(value: object, low: float, high: float, message: str) -> float:
+    if isinstance(value, str):
+        stored = fit_manual_coordinate(value, low, high)
+        if stored is None:
+            raise ValueError(message)
+        return stored
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(message)
+    number = float(value)
+    if number < low or number > high:
+        raise ValueError(message)
+    return number
+
+
+class BlankCityPin(BaseModel):
+    location: str = ""
+    latitude: Annotated[float, BeforeValidator(_stored_latitude)]
+    longitude: Annotated[float, BeforeValidator(_stored_longitude)]
+
+
+class BlankCityPinResult(BaseModel):
+    saved: int
+
+
+class ComplexMerge(BaseModel):
+    locations: list[str] = Field(default_factory=list, max_length=100)
+    venue_keys: list[str] = Field(default_factory=list, max_length=100)
+    complex_name: str = ""
+
+
+class ComplexMergeResult(BaseModel):
+    updated: int
+    matched: int
+    complex_name: str
 
 
 @dataclass
@@ -245,15 +296,16 @@ def _location_rows(groups: dict[str, _Location]) -> list[BlankCityLocation]:
         BlankCityLocation(name=group.name, game_count=group.game_count, state=group.state)
         for group in groups.values()
     ]
-    rows.sort(key=lambda row: (row.name.casefold(), row.name))
+    rows.sort(key=lambda row: (-row.game_count, row.name.casefold(), row.name))
     return rows
 
 
 def blank_city_groups(session: Session) -> list[BlankCityGroup]:
-    """Every blank-city MLS complex, in the same order as the admin list.
+    """Every blank-city MLS complex, by name.
 
     Field numbers fold through `location_name`. TBD is left out. A shared
-    state is kept. Mixed states come back blank. Nothing is written.
+    state is kept. Mixed states come back blank. Nothing is written. The
+    admin page shows this same set with the most games first.
     """
 
     groups = _index_blank(_mls_rows(session))
@@ -334,9 +386,9 @@ def read_field_gaps(
 ) -> FieldGaps:
     """Load one page of each list from the database. Nothing is written.
 
-    The blank-city page holds at most `PAGE_SIZE` locations. Its total is the
-    number of locations, not the number of games. The other two lists are
-    unchanged: one page of complexes, one page of TBD games.
+    The blank-city page and the unpinned-complex page are sorted by game
+    count, most games first. The blank-city total is the number of locations,
+    not the number of games. TBD games stay in kickoff order.
     """
 
     blank_page = _page_index(blank_page)
@@ -350,7 +402,7 @@ def read_field_gaps(
     tbd_candidates = session.execute(select(*_game_columns()).where(ScheduleGame.venue_name.ilike("%tbd%"))).all()
     tbd = [row for row in tbd_candidates if _is_tbd(row.venue_name or "")]
 
-    complexes.sort(key=lambda row: (row.name.casefold(), row.state, row.city.casefold()))
+    complexes.sort(key=lambda row: (-row.game_count, row.name.casefold(), row.name, row.state, row.city.casefold()))
     tbd.sort(key=lambda row: (_moment(row.starts_at), int(row.id)))
 
     blank_page_rows, blank_total = collect_page(locations, blank_page)
@@ -402,3 +454,145 @@ def save_blank_city(session: Session, location: str, city: str, state: str) -> i
     else:
         session.rollback()
     return updated
+
+
+def _pin_states(group: _Location) -> list[str]:
+    """Each state on the blank-city games. A shared blank state is one pin."""
+
+    found: list[str] = []
+    seen: set[str] = set()
+    for state in group.states:
+        cleaned = state if len(state) == 2 and state.isalpha() else ""
+        if cleaned in seen:
+            continue
+        seen.add(cleaned)
+        found.append(cleaned)
+    if not found:
+        return [""]
+    return found
+
+
+def save_blank_city_pin(session: Session, location: str, latitude: float, longitude: float) -> int:
+    """Store a manual pin for one blank-city MLS complex.
+
+    The key is the complex name, a blank city, and each state those games
+    already use, so a schedule lookup finds it. Games are not updated.
+    Returns 0 when that location is not on the blank-city list.
+    """
+
+    label = location_name(location, None)
+    group = _index_blank(_mls_rows(session)).get(label.casefold())
+    if group is None or not group.game_ids or not group.name:
+        return 0
+    now = datetime.now(UTC)
+    saved = 0
+    for state in _pin_states(group):
+        key = make_venue_key(group.name, "", state)
+        row = session.get(VenueFieldPoint, key)
+        if row is None:
+            row = VenueFieldPoint(
+                venue_key=key,
+                venue_name=group.name[:160],
+                city="",
+                state=state[:2],
+                status="found",
+                fetched_at=now,
+            )
+            session.add(row)
+        row.venue_name = group.name[:160]
+        row.city = ""
+        row.state = state[:2]
+        row.status = "found"
+        row.latitude = latitude
+        row.longitude = longitude
+        row.provider = None
+        row.place_id = None
+        row.formatted_address = None
+        row.geocode_kind = "manual"
+        row.pin_rule = PIN_RULE_MANUAL
+        row.fetched_at = now
+        saved += 1
+    session.commit()
+    return saved
+
+
+def _merge_ids(session: Session, locations: list[str], venue_keys: list[str]) -> list[int]:
+    mls = _mls_rows(session)
+    blank = _index_blank(mls)
+    ids: list[int] = []
+    seen: set[int] = set()
+    for location in locations:
+        group = blank.get(location_name(location, None).casefold())
+        if group is None:
+            continue
+        for game_id in group.game_ids:
+            if game_id in seen:
+                continue
+            seen.add(game_id)
+            ids.append(game_id)
+    wanted = {key.strip() for key in venue_keys if key and key.strip()}
+    if not wanted:
+        return ids
+    pin_keys = set(session.scalars(select(VenueFieldPoint.venue_key)).all())
+    unpinned = {row.venue_key for row in _unpinned_from_rows(mls, pin_keys)}
+    wanted &= unpinned
+    if not wanted:
+        return ids
+    for row in mls:
+        raw = row.venue_name or ""
+        city = _display_city(row.city or "")
+        display = _display_name(raw)
+        if _is_tbd(raw) or display == "TBD" or city == "":
+            continue
+        key = make_venue_key(display, city, _display_state(row.state or ""))
+        if key not in wanted:
+            continue
+        game_id = int(row.id)
+        if game_id in seen:
+            continue
+        seen.add(game_id)
+        ids.append(game_id)
+    return ids
+
+
+def merge_listed_complexes(
+    session: Session,
+    locations: list[str],
+    venue_keys: list[str],
+    complex_name: str,
+) -> ComplexMergeResult:
+    """Make the checked rows one complex.
+
+    Only MLS games on the blank-city list or the unpinned-complex list are
+    updated, and only venue_name and field_name. A pitch already stored is
+    left as stored. City, state, scores, surface, and ECNL rows stay as they
+    are. The published names are remembered so a later schedule refresh keeps
+    the complex name.
+    """
+
+    corrected = corrected_complex_name(complex_name)
+    ids = _merge_ids(session, locations, venue_keys)
+    if not ids:
+        return ComplexMergeResult(updated=0, matched=0, complex_name=corrected)
+    games = list(
+        session.scalars(select(ScheduleGame).where(ScheduleGame.id.in_(ids), ScheduleGame.source == MLS_SOURCE)).all()
+    )
+    if not games:
+        return ComplexMergeResult(updated=0, matched=0, complex_name=corrected)
+    updated = 0
+    published: list[str] = []
+    for game in games:
+        published.append(game.venue_name)
+        pitch = pitch_for_rename(game.venue_name, game.field_name)
+        changed = False
+        if game.venue_name != corrected:
+            game.venue_name = corrected
+            changed = True
+        if pitch is not None and game.field_name != pitch:
+            game.field_name = pitch
+            changed = True
+        if changed:
+            updated += 1
+    remember_corrections(session, published, corrected)
+    session.commit()
+    return ComplexMergeResult(updated=updated, matched=len(games), complex_name=corrected)

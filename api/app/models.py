@@ -571,6 +571,20 @@ class VenueFieldPoint(Base):
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utc_now)
 
 
+class VenueNameCorrection(Base):
+    """Published MLS location name that an admin combined into one complex.
+
+    The schedule refresh reads this and writes `complex_name` onto venue_name.
+    It does not store a city, a state, or a score.
+    """
+
+    __tablename__ = "venue_name_correction"
+
+    source: Mapped[str] = mapped_column(String(16), primary_key=True)
+    name_key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    complex_name: Mapped[str] = mapped_column(String(160), nullable=False)
+
+
 class AppUser(Base):
     """One person. The website and a later app share this row. The home address is `user_home_address`."""
 

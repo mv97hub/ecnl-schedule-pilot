@@ -16,8 +16,8 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
 from app.database import engine, ensure_mls_columns
-from app.ingestion.normalizer import stored_mls_place
 from app.models import Club, ConferenceStanding, ScheduleGame, ScheduleTeam
+from app.venue_corrections import apply_name_correction, load_name_corrections
 
 SOURCE = "mls-assist"
 STANDINGS_URL = "https://mls-assist.theintelligenceplatform.com/data/standings/{key}.json"
@@ -386,7 +386,13 @@ def _status(game: dict) -> tuple[str, int | None, int | None]:
     return "SCHEDULED", None, None
 
 
-def _remember_game(session: Session, row: dict, home: ScheduleTeam, away: ScheduleTeam) -> bool:
+def _remember_game(
+    session: Session,
+    row: dict,
+    home: ScheduleTeam,
+    away: ScheduleTeam,
+    corrections: dict[str, str] | None = None,
+) -> bool:
     if home.id is None or away.id is None or home.age_group != away.age_group:
         return False
     if (home.gender or "boys") != (away.gender or "boys"):
@@ -396,7 +402,7 @@ def _remember_game(session: Session, row: dict, home: ScheduleTeam, away: Schedu
     status, home_score, away_score = _status(row)
     starts = datetime.fromisoformat(row["starts_at"].replace("Z", "+00:00"))
     conference = not row.get("attach_only")
-    venue_name, field_name = stored_mls_place(row.get("venue_name"))
+    venue_name, field_name = apply_name_correction(row.get("venue_name"), corrections or {})
     if game is None:
         game = ScheduleGame(
             home_team_id=home.id,
@@ -522,6 +528,7 @@ def upsert_parsed(parsed: dict, *, scores_only: bool = False) -> dict[str, int]:
         _log(f"teams finished tier={tier} written={written['teams']}")
         conference_rows = parsed["conference_games"]
         _log(f"conference games started tier={tier} total={len(conference_rows)}")
+        corrections = load_name_corrections(session)
         conference_written = 0
         for index, row in enumerate(conference_rows, start=1):
             home = by_squad.get(row["home_squad_id"]) if row.get("home_squad_id") is not None else None
@@ -529,7 +536,7 @@ def upsert_parsed(parsed: dict, *, scores_only: bool = False) -> dict[str, int]:
             if home is None or away is None:
                 written["skipped"] += 1
                 print(f"MLS NEXT game skipped match={row['external_id']}", flush=True)
-            elif _remember_game(session, row, home, away):
+            elif _remember_game(session, row, home, away, corrections):
                 conference_written += 1
                 written["games"] += 1
             if index % _PROGRESS == 0:
@@ -553,7 +560,7 @@ def upsert_parsed(parsed: dict, *, scores_only: bool = False) -> dict[str, int]:
                 print(f"MLS NEXT game skipped match={row['external_id']}", flush=True)
             else:
                 row = {**row, "attach_only": True}
-                if _remember_game(session, row, home, away):
+                if _remember_game(session, row, home, away, corrections):
                     flex_written += 1
                     written["games"] += 1
             if index % _PROGRESS == 0:

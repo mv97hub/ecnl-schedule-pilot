@@ -83,6 +83,15 @@ test("one page is 50 rows and the heading keeps the full count", () => {
   assert.match(html, /name="venue_key" value="probe gap park\|tampa\|FL"/);
   assert.match(html, /name="point"/);
   assert.match(html, /A later lookup will not replace it/);
+  assert.match(html, /sorted by games, most games first/);
+  assert.match(html, /name="action" value="pin"/);
+  assert.match(html, /name="longitude"/);
+  assert.match(html, /name="latitude"/);
+  assert.match(html, /Save pin/);
+  assert.match(html, /name="pick_location" value="Place 001"/);
+  assert.match(html, /name="pick_venue_key" value="probe gap park\|tampa\|FL"/);
+  assert.match(html, /name="complex_name"/);
+  assert.match(html, /Combine into one complex/);
 });
 
 test("the next page keeps the other lists on their current page", () => {
