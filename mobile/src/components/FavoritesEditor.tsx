@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Keyboard, ScrollView, Text, TextInput, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 
@@ -52,10 +52,21 @@ export function FavoritesEditor() {
   const full = teamIds.length >= MAX_FAVORITE_TEAMS;
   const clubResultsOpen = !clubId || clubDraft.trim().length > 0;
 
+  function releaseClubSearch() {
+    clubPressHeld.current = false;
+  }
+
+  // A row press blocks search edits so the open list does not move under the finger.
+  // Choosing a club unmounts that row before finger-up, which left the lock on and swallowed later keystrokes.
   function changeClubDraft(value: string) {
-    if (clubPressHeld.current) return;
+    if (clubPressHeld.current && clubResultsOpen) return;
+    releaseClubSearch();
     setClubDraft(value);
   }
+
+  useEffect(() => {
+    if (!clubResultsOpen) releaseClubSearch();
+  }, [clubResultsOpen]);
 
   return (
     <View style={{ gap: 16 }}>
@@ -111,6 +122,7 @@ export function FavoritesEditor() {
         <TextInput
           value={clubDraft}
           onChangeText={changeClubDraft}
+          onFocus={releaseClubSearch}
           placeholder="Search clubs"
           placeholderTextColor={colors.secondary}
           autoCapitalize="none"
