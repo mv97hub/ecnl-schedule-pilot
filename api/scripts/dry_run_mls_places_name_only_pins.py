@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Dry-run Places for MLS complexes using the complex name alone.
 
-Do not run this from the schedule cron. It reads the database and calls the
-Google Places API (New) with GOOGLE_MAPS_API_KEY. The key is read from that
-variable only. It is not printed and it is not written into the snapshot.
-This script does not write pins. It does not change a game city, state,
-venue name, field name, or score.
+Do not run this from the schedule cron. The dry run reads the database and
+calls the Google Places API (New) with GOOGLE_MAPS_API_KEY. The key is read
+from that variable only. It is not printed and it is not written into the
+snapshot. Without --apply, this script does not write pins. It does not
+change a game city, state, venue name, field name, or score.
 
 The full-name search sends the stored city with the complex name. A wrong
 city hides the field, and a blank-city complex is searched in an inferred
@@ -25,18 +25,31 @@ When the complex has a stored state, the Places state has to match. A blank
 stored state is recorded from Places and is not itself a reason to drop the hit.
 
 The snapshot is scripts/snapshots/mls-places-name-only-pins.json. Review it
-before saving anything. This script does not save pins. A failed lookup is
-retried three times, waiting 1 second, then 2, then 4. If Places is still
-unavailable, that complex is recorded and the rows so far are written with
-complete set to false. Run the same command again. That run continues after
-the skipped complex. Delete the partial snapshot to start over.
+before saving anything. A failed lookup is retried three times, waiting 1
+second, then 2, then 4. If Places is still unavailable, that complex is
+recorded and the rows so far are written with complete set to false. Run the
+same command again with no extra flags. That run continues after the skipped
+complex. Delete the partial snapshot to start over.
+
+    python scripts/dry_run_mls_places_name_only_pins.py --apply
+
+--apply reads that finished snapshot. It does not call Places again. It saves
+a pin only when the place name is that complex. A street, a trail, a town
+center, a city center, another place, or a different stored state is not
+saved. When the result does not name that complex, the stored coordinates are
+cleared and the row is kept as a miss. A lookup that was unavailable, and a
+complex with no name, are left unchanged. A partial snapshot is not applied.
+The pin city and state stay the stored ones, including a blank city. Game
+city and state are not written. Games, scores, and ECNL rows are not changed.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -55,16 +68,19 @@ from places_dry_run_lib import (  # noqa: E402
     status_label,
     write_snapshot,
 )
+from sqlalchemy import select  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
 from app.database import SessionLocal  # noqa: E402
 from app.field_gaps import blank_city_groups, mls_city_complexes  # noqa: E402
 from app.google_places import PlacesUnavailable, clear_city_cache, lookup_places_text, maps_api_key, place_skip_reason  # noqa: E402
 from app.locations import make_venue_key  # noqa: E402
-from app.places import SoccerComplexHit, states_match  # noqa: E402
+from app.models import ScheduleGame, VenueFieldPoint  # noqa: E402
+from app.places import PIN_RULE_MANUAL, PIN_RULE_MISS, SoccerComplexHit, states_match  # noqa: E402
 
 SNAPSHOT = Path(__file__).resolve().parent / "snapshots" / "mls-places-name-only-pins.json"
 RESUME_COMMAND = "python scripts/dry_run_mls_places_name_only_pins.py"
+_LEAVE_REASONS = frozenset({"lookup unavailable", "no complex name"})
 _COMPLETE_NOTE = (
     "Dry run. No pins were written. Games, scores, and ECNL rows were not changed. "
     "Game city and state were not written. "
@@ -84,10 +100,11 @@ def _pin_state(value: str) -> str:
     return ""
 
 
-def load_targets(session: Session) -> list[ComplexTarget]:
+def load_targets(session: Session, *, read_only_session: bool = True) -> list[ComplexTarget]:
     """Every MLS complex except TBD. Blank-city groups keep a blank stored city."""
 
-    read_only(session)
+    if read_only_session:
+        read_only(session)
     rows = [
         ComplexTarget(
             venue_key=row.venue_key,
@@ -114,7 +131,8 @@ def load_targets(session: Session) -> list[ComplexTarget]:
             )
         )
         seen.add(key)
-    session.rollback()
+    if read_only_session:
+        session.rollback()
     rows.sort(key=lambda row: (row.name.casefold(), row.state, row.city.casefold(), row.venue_key))
     return rows
 
@@ -291,12 +309,209 @@ def dry_run(session: Session, *, sleep: float, snapshot_path: Path) -> int:
     return 0
 
 
+def _game_rows(session: Session) -> list[tuple]:
+    return list(
+        session.execute(
+            select(
+                ScheduleGame.id,
+                ScheduleGame.venue_name,
+                ScheduleGame.city,
+                ScheduleGame.state,
+                ScheduleGame.field_name,
+                ScheduleGame.home_score,
+                ScheduleGame.away_score,
+                ScheduleGame.source,
+            ).order_by(ScheduleGame.id)
+        ).all()
+    )
+
+
+def _coordinate(value: object, low: float, high: float) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    if number < low or number > high:
+        return None
+    return number
+
+
+def _hit_from_row(item: dict) -> SoccerComplexHit:
+    kind = item.get("geocode_kind")
+    return SoccerComplexHit(
+        name=str(item.get("top_hit_name") or ""),
+        formatted_address=str(item.get("formatted_address") or ""),
+        latitude=0.0,
+        longitude=0.0,
+        place_id=None,
+        kind=kind if isinstance(kind, str) else "",
+        state=str(item.get("hit_state") or ""),
+        city=str(item.get("hit_city") or ""),
+    )
+
+
+def _keepable(live: ComplexTarget, item: dict) -> bool:
+    """True when this result's place name is the live complex.
+
+    A different city does not drop the hit. A stored state has to match.
+    A blank stored state does not. A street, a trail, a town center, or a
+    city center is not saved.
+    """
+
+    if str(item.get("skip_reason") or "") in _LEAVE_REASONS or item.get("skipped") is True:
+        return False
+    if _coordinate(item.get("latitude"), -90, 90) is None or _coordinate(item.get("longitude"), -180, 180) is None:
+        return False
+    hit = _hit_from_row(item)
+    if _state_reason(live.state, hit) is not None:
+        return False
+    return _name_reason(live, hit) is None
+
+
+def _remove_reason(live: ComplexTarget, item: dict) -> str:
+    hit = _hit_from_row(item)
+    state_reason = _state_reason(live.state, hit)
+    if state_reason:
+        return state_reason
+    reason = _name_reason(live, hit)
+    if reason:
+        return reason
+    stored = blank(str(item.get("skip_reason") or ""))
+    if stored and stored != "different city":
+        return stored
+    return "miss"
+
+
+def _write_pin(session: Session, live: ComplexTarget, latitude: float, longitude: float, now: datetime) -> str:
+    pin = session.get(VenueFieldPoint, live.venue_key)
+    action = "replace" if pin is not None else "save"
+    city = live.city[:80]
+    state = _pin_state(live.state)
+    if pin is None:
+        pin = VenueFieldPoint(
+            venue_key=live.venue_key,
+            venue_name=live.name[:160],
+            city=city,
+            state=state,
+            status="found",
+            fetched_at=now,
+        )
+        session.add(pin)
+    pin.venue_name = live.name[:160]
+    pin.city = city
+    pin.state = state
+    pin.status = "found"
+    pin.provider = None
+    pin.place_id = None
+    pin.formatted_address = None
+    pin.latitude = latitude
+    pin.longitude = longitude
+    pin.geocode_kind = "manual"
+    pin.pin_rule = PIN_RULE_MANUAL
+    pin.fetched_at = now
+    return action
+
+
+def apply_snapshot(session: Session, snapshot_path: Path) -> int:
+    """Save a pin only when the place name is that complex. Does not call Places.
+
+    A pin whose result does not name the complex has its coordinates cleared
+    and is kept as a miss. A lookup that was unavailable is left as stored.
+    Game city and state are not written.
+    """
+
+    if not snapshot_path.is_file():
+        raise SystemExit(f"No snapshot at {snapshot_path}. Run the dry-run first. Nothing was written.")
+    payload = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict) or payload.get("complete") is not True:
+        raise SystemExit(
+            "Snapshot is incomplete. A partial snapshot is not applied. Run the dry-run again. Nothing was written."
+        )
+    complexes = payload.get("complexes")
+    if not isinstance(complexes, list):
+        raise SystemExit("Snapshot has no complex list. Nothing was written.")
+
+    before = _game_rows(session)
+    current = {row.venue_key: row for row in load_targets(session, read_only_session=False)}
+    saved = 0
+    replaced = 0
+    removed = 0
+    left = 0
+    skipped_absent = 0
+    now = datetime.now(UTC)
+    for item in complexes:
+        if not isinstance(item, dict):
+            skipped_absent += 1
+            continue
+        key = str(item.get("venue_key") or "")
+        live = current.get(key)
+        if live is None:
+            skipped_absent += 1
+            continue
+        if str(item.get("skip_reason") or "") in _LEAVE_REASONS:
+            left += 1
+            emit(f"leave\t{live.name}\t{live.city}\t{live.state}")
+            continue
+        if _keepable(live, item):
+            latitude = _coordinate(item.get("latitude"), -90, 90)
+            longitude = _coordinate(item.get("longitude"), -180, 180)
+            if latitude is None or longitude is None:
+                skipped_absent += 1
+                continue
+            action = _write_pin(session, live, latitude, longitude, now)
+            if action == "replace":
+                replaced += 1
+            else:
+                saved += 1
+            emit(f"{action}\t{live.name}\t{live.city}\t{live.state}\t{latitude:.6f}\t{longitude:.6f}")
+            continue
+        pin = session.get(VenueFieldPoint, key)
+        if pin is None:
+            continue
+        pin.status = "miss"
+        pin.provider = None
+        pin.place_id = None
+        pin.formatted_address = None
+        pin.latitude = None
+        pin.longitude = None
+        pin.geocode_kind = "miss"
+        pin.pin_rule = PIN_RULE_MISS
+        pin.fetched_at = now
+        removed += 1
+        emit(f"remove\t{live.name}\t{live.city}\t{live.state}\t{_remove_reason(live, item)}")
+    session.flush()
+    if _game_rows(session) != before:
+        session.rollback()
+        raise SystemExit("Game rows changed. Nothing was saved.")
+    session.commit()
+    emit(f"saved={saved} replaced={replaced} removed={removed} left={left} skipped_absent={skipped_absent}")
+    if saved or replaced or removed:
+        emit("Pins updated from the reviewed Places results. Games were not changed.")
+    else:
+        emit("No pins written. Games were not changed.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Dry-run Places using the MLS complex name alone. Does not write pins."
+        description="Dry-run Places using the MLS complex name alone. --apply writes pins from the finished snapshot."
+    )
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help=(
+            "Save a pin when the finished snapshot names that complex. "
+            "Clear a pin when it does not. Leave a lookup that was unavailable. "
+            "Does not call Places. Does not change game city or state."
+        ),
     )
     parser.add_argument("--sleep", type=float, default=0.2)
     args = parser.parse_args(argv)
+    if args.apply:
+        session = SessionLocal()
+        try:
+            return apply_snapshot(session, SNAPSHOT)
+        finally:
+            session.close()
     if not maps_api_key():
         emit("GOOGLE_MAPS_API_KEY is not set. No lookup was sent. No pins were written.")
         return 1
