@@ -37,6 +37,7 @@ def _load_script():
     spec = importlib.util.spec_from_file_location("dry_run_mls_places_pins", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -640,7 +641,7 @@ class DryRunTests(unittest.TestCase):
             with Session(self.engine) as session:
                 code = script.dry_run(session, sleep=0, snapshot_path=self.snapshot)
         self.assertEqual(code, 0)
-        self.assertEqual(calls, ["Probe Manual Park", "Probe Miss Park", "Probe Open Park"])
+        self.assertEqual(calls, ["Probe Blank Park", "Probe Manual Park", "Probe Miss Park", "Probe Open Park"])
         printed = "".join(lines)
         self.assertIn(
             "replace\tProbe Manual Park\tTampa\tFL\t1\tProbe Manual Park\tProbe Manual Park, Tampa, FL 33601, United States\tFL\t27.950600\t-82.457200",
@@ -659,9 +660,18 @@ class DryRunTests(unittest.TestCase):
         self.assertEqual(payload["provider"], "google-places")
         self.assertEqual(
             payload["counts"],
-            {"candidates": 3, "hits": 3, "skipped": 0, "misses": 0, "replace": 2, "remove": 0},
+            {"candidates": 4, "hits": 4, "skipped": 0, "misses": 0, "replace": 2, "remove": 0},
         )
         by_name = {row["name"]: row for row in payload["complexes"]}
+        blank = by_name["Probe Blank Park"]
+        self.assertTrue(blank["blank_city"])
+        self.assertEqual(blank["city"], "Tampa")
+        self.assertEqual(blank["state"], "FL")
+        self.assertEqual(blank["stored_city"], "")
+        self.assertEqual(blank["stored_state"], "")
+        self.assertEqual(blank["action"], "save")
+        self.assertEqual(blank["home_team"], "Probe Dry Home")
+        self.assertEqual(blank["query"], "Probe Blank Park, Tampa, FL, soccer")
         self.assertEqual(by_name["Probe Manual Park"]["action"], "replace")
         self.assertEqual(by_name["Probe Manual Park"]["existing_latitude"], 30.1)
         self.assertTrue(by_name["Probe Miss Park"]["had_pin"])
@@ -671,6 +681,10 @@ class DryRunTests(unittest.TestCase):
         self.assertNotIn(FAKE_KEY, self.snapshot.read_text(encoding="utf-8"))
         with Session(self.engine) as session:
             self.assertEqual(self._games(session), before)
+            blank_game = session.scalars(select(ScheduleGame).where(ScheduleGame.venue_name == "Probe Blank Park")).one()
+            self.assertEqual(blank_game.city, "")
+            self.assertEqual(blank_game.state, "")
+            self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Probe Blank Park", "", "")))
             self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Probe Open Park", "Tampa", "FL")))
             manual = session.get(VenueFieldPoint, make_venue_key("Probe Manual Park", "Tampa", "FL"))
             miss = session.get(VenueFieldPoint, make_venue_key("Probe Miss Park", "Tampa", "FL"))
@@ -780,6 +794,16 @@ class DryRunTests(unittest.TestCase):
             self.assertEqual(ecnl.home_score, 6)
             self.assertEqual(ecnl.away_score, 1)
             self.assertEqual(ecnl.venue_name, "Probe ECNL Only Park")
+            blank_game = session.scalars(select(ScheduleGame).where(ScheduleGame.venue_name == "Probe Blank Park")).one()
+            self.assertEqual(blank_game.city, "")
+            self.assertEqual(blank_game.state, "")
+            blank_pin = session.get(VenueFieldPoint, make_venue_key("Probe Blank Park", "", ""))
+            assert blank_pin is not None
+            self.assertEqual(blank_pin.city, "")
+            self.assertEqual(blank_pin.state, "")
+            self.assertEqual(blank_pin.latitude, 27.9506)
+            self.assertEqual(blank_pin.pin_rule, "manual")
+            self.assertEqual(blank_pin.status, "found")
 
     def test_apply_leaves_a_pin_when_places_was_unavailable(self) -> None:
         def explode(name: str, city: str, state: str):
@@ -794,7 +818,7 @@ class DryRunTests(unittest.TestCase):
                 self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 1)
         payload = json.loads(self.snapshot.read_text(encoding="utf-8"))
         self.assertFalse(payload["complete"])
-        self.assertEqual(payload["complexes"][0]["name"], "Probe Manual Park")
+        self.assertEqual(payload["complexes"][0]["name"], "Probe Blank Park")
         self.assertEqual(payload["complexes"][0]["action"], "leave")
         self.assertEqual(payload["complexes"][0]["skip_reason"], "lookup unavailable")
         self.assertIsNone(payload["complexes"][0]["latitude"])
@@ -830,7 +854,7 @@ class DryRunTests(unittest.TestCase):
             stdout.write.side_effect = lambda text: lines.append(text)
             with Session(self.engine) as session:
                 self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 1)
-        self.assertEqual(calls, ["Probe Manual Park", *["Probe Miss Park"] * 4])
+        self.assertEqual(calls, ["Probe Blank Park", "Probe Manual Park", *["Probe Miss Park"] * 4])
         printed = "".join(lines)
         self.assertIn("The next run continues after Probe Miss Park.", printed)
         self.assertIn(f"Resume with: {script.RESUME_COMMAND}", printed)
@@ -848,10 +872,11 @@ class DryRunTests(unittest.TestCase):
         self.assertTrue(finished["complete"])
         self.assertEqual(
             [row["name"] for row in finished["complexes"]],
-            ["Probe Manual Park", "Probe Miss Park", "Probe Open Park"],
+            ["Probe Blank Park", "Probe Manual Park", "Probe Miss Park", "Probe Open Park"],
         )
-        self.assertEqual(finished["complexes"][1]["action"], "leave")
-        self.assertEqual(finished["complexes"][1]["skip_reason"], "lookup unavailable")
+        missed = finished["complexes"][2]
+        self.assertEqual(missed["action"], "leave")
+        self.assertEqual(missed["skip_reason"], "lookup unavailable")
         with (
             patch.object(script, "lookup_mls_complex", side_effect=AssertionError("places")),
             patch("app.google_places.httpx.post", side_effect=AssertionError("places")),
@@ -954,6 +979,119 @@ class DryRunTests(unittest.TestCase):
             self.assertEqual(ecnl.city, "Tampa")
             self.assertEqual(ecnl.state, "FL")
             self.assertEqual(ecnl.home_score, 6)
+
+    def test_blank_city_groups_use_the_home_city_and_leave_a_group_with_no_city(self) -> None:
+        self._add_mls_complex("Probe Shared State Park", "", "GA")
+        self._add_mls_complex("Probe Group Match Park", "", "GA")
+        self._add_mls_complex("Probe Street Park", "", "")
+        self._pin("Probe Shared State Park", "", "GA", 33.75, -84.39)
+        self._pin("Probe Street Park", "", "", 28.0, -82.0)
+        self._pin("Probe Orphan Park", "", "", 30.2, -81.2)
+        kick = datetime(2026, 9, 1, 18, tzinfo=UTC)
+        with Session(self.engine) as session:
+            orphan = ScheduleTeam(
+                name="Probe Orphan Home",
+                age_group="U13",
+                tier="MLS-NEXT",
+                conference="Probe Dry",
+                city="Tampa",
+                state="FL",
+                gender="boys",
+                source="mls-assist",
+            )
+            away = session.scalars(select(ScheduleTeam).where(ScheduleTeam.name == "Probe Dry Away")).one()
+            session.add(orphan)
+            session.flush()
+            session.add(self._game(orphan, away, "Probe Orphan Park", "mls-assist", "", "", kick, 1, 0))
+            session.commit()
+            before = self._games(session)
+
+        calls: list[tuple[str, str, str]] = []
+
+        def fake(name: str, city: str, state: str) -> SoccerComplexHit:
+            calls.append((name, city, state))
+            if name == "Probe Shared State Park":
+                return self._matching(name, city, "FL")
+            if name == "Probe Street Park":
+                return _hit(
+                    "Main Street",
+                    state,
+                    address=f"Main Street, {city}, {state} 33601, United States",
+                    city=city,
+                )
+            return self._matching(name, city, state)
+
+        with (
+            patch.object(script, "lookup_mls_complex", side_effect=fake),
+            patch("app.google_places.httpx.post", side_effect=AssertionError("places")),
+        ):
+            with Session(self.engine) as session:
+                self.assertEqual(script.dry_run(session, sleep=0, snapshot_path=self.snapshot), 0)
+        self.assertIn(("Probe Shared State Park", "Tampa", "GA"), calls)
+        self.assertIn(("Probe Group Match Park", "Tampa", "GA"), calls)
+        self.assertIn(("Probe Street Park", "Tampa", "FL"), calls)
+        self.assertNotIn("Probe Orphan Park", [name for name, _city, _state in calls])
+        payload = json.loads(self.snapshot.read_text(encoding="utf-8"))
+        by_name = {row["name"]: row for row in payload["complexes"]}
+        orphan_row = by_name["Probe Orphan Park"]
+        self.assertEqual(orphan_row["action"], "leave")
+        self.assertEqual(orphan_row["skip_reason"], "no filled-city MLS home game for this team")
+        self.assertEqual(orphan_row["query"], "")
+        self.assertTrue(orphan_row["blank_city"])
+        self.assertEqual(by_name["Probe Shared State Park"]["action"], "remove")
+        self.assertEqual(by_name["Probe Shared State Park"]["skip_reason"], "different state")
+        self.assertEqual(by_name["Probe Shared State Park"]["stored_city"], "")
+        self.assertEqual(by_name["Probe Shared State Park"]["stored_state"], "GA")
+        self.assertEqual(by_name["Probe Street Park"]["action"], "remove")
+        self.assertEqual(by_name["Probe Street Park"]["skip_reason"], "street or trail")
+        self.assertEqual(by_name["Probe Group Match Park"]["action"], "save")
+        self.assertEqual(by_name["Probe Group Match Park"]["stored_city"], "")
+        self.assertEqual(by_name["Probe Group Match Park"]["stored_state"], "GA")
+        self.assertEqual(
+            by_name["Probe Group Match Park"]["venue_key"],
+            make_venue_key("Probe Group Match Park", "", "GA"),
+        )
+        with Session(self.engine) as session:
+            self.assertEqual(self._games(session), before)
+        with (
+            patch.object(script, "lookup_mls_complex", side_effect=AssertionError("places")),
+            patch("app.google_places.httpx.post", side_effect=AssertionError("places")),
+        ):
+            with Session(self.engine) as session:
+                self.assertEqual(script.apply_snapshot(session, self.snapshot), 0)
+        with Session(self.engine) as session:
+            self.assertEqual(self._games(session), before)
+            orphan_game = session.scalars(select(ScheduleGame).where(ScheduleGame.venue_name == "Probe Orphan Park")).one()
+            self.assertEqual(orphan_game.city, "")
+            self.assertEqual(orphan_game.state, "")
+            orphan_pin = session.get(VenueFieldPoint, make_venue_key("Probe Orphan Park", "", ""))
+            assert orphan_pin is not None
+            self.assertEqual(orphan_pin.latitude, 30.2)
+            self.assertEqual(orphan_pin.longitude, -81.2)
+            self.assertEqual(orphan_pin.status, "found")
+            shared = session.get(VenueFieldPoint, make_venue_key("Probe Shared State Park", "", "GA"))
+            assert shared is not None
+            self.assertEqual(shared.status, "miss")
+            self.assertIsNone(shared.latitude)
+            self.assertEqual(shared.pin_rule, "miss")
+            street = session.get(VenueFieldPoint, make_venue_key("Probe Street Park", "", ""))
+            assert street is not None
+            self.assertEqual(street.status, "miss")
+            self.assertIsNone(street.latitude)
+            self.assertEqual(street.pin_rule, "miss")
+            matched = session.get(VenueFieldPoint, make_venue_key("Probe Group Match Park", "", "GA"))
+            assert matched is not None
+            self.assertEqual(matched.city, "")
+            self.assertEqual(matched.state, "GA")
+            self.assertEqual(matched.latitude, 27.9506)
+            self.assertEqual(matched.pin_rule, "manual")
+            self.assertEqual(matched.status, "found")
+            self.assertIsNone(session.get(VenueFieldPoint, make_venue_key("Probe Group Match Park", "Tampa", "GA")))
+            match_game = session.scalars(
+                select(ScheduleGame).where(ScheduleGame.venue_name == "Probe Group Match Park")
+            ).one()
+            self.assertEqual(match_game.city, "")
+            self.assertEqual(match_game.state, "GA")
 
     def test_dry_run_refuses_to_look_up_without_the_server_key(self) -> None:
         os.environ.pop("GOOGLE_MAPS_API_KEY", None)

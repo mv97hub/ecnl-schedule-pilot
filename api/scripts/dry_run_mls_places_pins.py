@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Look up every MLS Next complex that has a city, including ones that already have a pin.
+"""Look up every MLS Next complex, including blank-city groups and existing pins.
 
 Do not run this from the schedule cron. The dry run reads the database and
 calls the Google Places API (New) with GOOGLE_MAPS_API_KEY. It does not write
@@ -11,17 +11,21 @@ From the api directory:
 
     python scripts/dry_run_mls_places_pins.py
 
-Each selected complex is one MLS place with a city. Field numbers are
-stripped. TBD is skipped. A blank city is skipped. A venue_field_point row
-does not skip the complex. An existing pin is not trusted.
+Each selected complex is one MLS place. Field numbers are stripped. TBD is
+skipped. A complex with a city is searched in that city and state. A blank-city
+group is searched in the home team's usual city. The home team is the one on
+the most MLS games at that complex. That team's filled-city MLS home games
+supply the city, and the state those games use for that city. When the blank
+group already shares a state, the hit must match that state. A venue_field_point
+row does not skip the complex. An existing pin is not trusted. A blank group
+with no home city is listed and is not sent to Places.
 
-The text query is the complex name, city, state, and the word soccer. The
-request is biased to that city. The first place is the top hit. It is kept
-only when its state matches the complex state, the place name is that
-complex, and the address names that city. A full state name and a two-letter
-code match. A hit with no state, or a different state, is not a saveable pin.
-That state check is states_match. A street, a trail, a town center, or a
-city center is not a field.
+The text query is the complex name, that city, that state, and the word soccer.
+The request is biased to that city. The first place is the top hit. It is kept
+only when its state matches, the place name is that complex, and the address
+names that city. A full state name and a two-letter code match. A hit with no
+state, or a different state, is not a saveable pin. That state check is
+states_match. A street, a trail, a town center, or a city center is not a field.
 
 The snapshot is scripts/snapshots/mls-places-complex-pins.json. Review it
 before saving anything. A failed lookup is retried three times, waiting 1
@@ -40,9 +44,10 @@ name that complex, including a street, a trail, a town center, a city
 center, another town, a different state, or a miss, the stored coordinates
 are cleared and the row is kept as a miss. The field map then does not look
 that complex up again. An existing pin is not kept just because the row is
-already there. A lookup that was recorded as unavailable is left unchanged.
-A partial snapshot is not applied. Games, scores, and ECNL rows are not
-changed.
+already there. A lookup that was unavailable, and a blank group that was not
+sent to Places, are left unchanged. A partial snapshot is not applied.
+A blank-city pin is stored on the blank-city key. Game city and state are
+not written. Games, scores, and ECNL rows are not changed.
 """
 
 from __future__ import annotations
@@ -51,6 +56,8 @@ import argparse
 import json
 import sys
 import time
+from collections import Counter
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -60,7 +67,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal
-from app.field_gaps import GapComplex, mls_city_complexes
+from app.field_gaps import MLS_SOURCE, blank_city_groups, mls_city_complexes
 from app.google_places import (
     PlacesUnavailable,
     clear_city_cache,
@@ -68,8 +75,18 @@ from app.google_places import (
     maps_api_key,
     place_skip_reason,
 )
-from app.models import ScheduleGame, VenueFieldPoint
+from app.locations import _display_city, _display_state, make_venue_key
+from app.models import ScheduleGame, ScheduleTeam, VenueFieldPoint
 from app.places import PIN_RULE_MANUAL, PIN_RULE_MISS, SoccerComplexHit, soccer_complex_query, states_match
+
+_LEAVE_REASONS = frozenset(
+    {
+        "lookup unavailable",
+        "no home team on the MLS games at this complex",
+        "no filled-city MLS home game for this team",
+        "no state on the filled-city MLS home games for this team",
+    }
+)
 
 SNAPSHOT = Path(__file__).resolve().parent / "snapshots" / "mls-places-complex-pins.json"
 RESUME_COMMAND = "python scripts/dry_run_mls_places_pins.py"
@@ -92,10 +109,161 @@ _COMPLETE_NOTE = (
     "A hit whose place is a street, trail, town center, or city center, or whose "
     "place name is not this complex in this city, is not a saveable pin. "
     "An existing pin is not kept unless this result names that complex. "
+    "Blank-city groups are searched in the home team's usual city. "
+    "A blank group with no home city is not sent to Places. "
     "A skipped lookup was unavailable after retries. That pin is left in place. "
     "--apply replaces a pin only when the result names that complex. When it does not, "
-    "the coordinates are cleared and the row is kept as a miss. It does not call Places again."
+    "the coordinates are cleared and the row is kept as a miss. Game city and state "
+    "are not written. It does not call Places again."
 )
+
+
+@dataclass(frozen=True)
+class FieldTarget:
+    """One MLS complex. ``city`` and ``state`` are what the name check uses.
+
+    ``stored_city`` and ``stored_state`` are written on the pin. For a
+    blank-city group those stay blank so the game city is not copied onto
+    the pin. ``pre_skip`` is set when the group cannot be sent to Places.
+    """
+
+    venue_key: str
+    name: str
+    city: str
+    state: str
+    game_count: int
+    stored_city: str
+    stored_state: str
+    blank_city: bool
+    pre_skip: str
+    home_team: str
+
+
+def _top_label(counts: Counter[str]) -> str:
+    return sorted(counts.items(), key=lambda item: (-item[1], item[0].casefold(), item[0]))[0][0]
+
+
+def _home_names(session: Session) -> dict[int, str]:
+    rows = session.execute(
+        select(ScheduleGame.id, ScheduleTeam.name)
+        .join(ScheduleTeam, ScheduleTeam.id == ScheduleGame.home_team_id)
+        .where(ScheduleGame.source == MLS_SOURCE)
+    ).all()
+    return {int(game_id): _blank(name or "") for game_id, name in rows}
+
+
+def _home_team(game_ids: tuple[int, ...], names: dict[int, str]) -> str:
+    counts: Counter[str] = Counter()
+    for game_id in game_ids:
+        label = names.get(game_id, "")
+        if label:
+            counts[label] += 1
+    if not counts:
+        return ""
+    return _top_label(counts)
+
+
+def _home_places(session: Session) -> dict[str, Counter[tuple[str, str]]]:
+    """Filled city and state on MLS games where the club is the home team."""
+
+    rows = session.execute(
+        select(ScheduleTeam.name, ScheduleGame.city, ScheduleGame.state)
+        .join(ScheduleTeam, ScheduleTeam.id == ScheduleGame.home_team_id)
+        .where(ScheduleGame.source == MLS_SOURCE)
+    ).all()
+    places: dict[str, Counter[tuple[str, str]]] = {}
+    for name, city, state in rows:
+        label = _blank(name or "")
+        display_city = _display_city(city or "")
+        if not label or not display_city:
+            continue
+        places.setdefault(label, Counter())[(display_city, _display_state(state or ""))] += 1
+    return places
+
+
+def _infer_home(places: Counter[tuple[str, str]] | None) -> tuple[str, str, str]:
+    """City played most often as home, that city's usual state, and a skip reason."""
+
+    if not places:
+        return "", "", "no filled-city MLS home game for this team"
+    by_city: Counter[str] = Counter()
+    for (city, _state), count in places.items():
+        by_city[city] += count
+    city = _top_label(by_city)
+    by_state: Counter[str] = Counter()
+    for (row_city, state), count in places.items():
+        if row_city == city and state:
+            by_state[state] += count
+    if not by_state:
+        return city, "", "no state on the filled-city MLS home games for this team"
+    return city, _top_label(by_state), ""
+
+
+def _stored_state(value: str) -> str:
+    state = _display_state(value or "")
+    if len(state) == 2 and state.isalpha():
+        return state
+    return ""
+
+
+def _blank_targets(session: Session) -> list[FieldTarget]:
+    """Blank-city MLS groups. The search city is the home team's usual city."""
+
+    names = _home_names(session)
+    places = _home_places(session)
+    rows: list[FieldTarget] = []
+    for group in blank_city_groups(session):
+        home = _home_team(group.game_ids, names)
+        if not home:
+            inferred_city, inferred_state, reason = "", "", "no home team on the MLS games at this complex"
+        else:
+            inferred_city, inferred_state, reason = _infer_home(places.get(home))
+        group_state = _display_state(group.state or "")
+        check_state = group_state or inferred_state
+        pre_skip = ""
+        if not inferred_city:
+            pre_skip = reason or "no filled-city MLS home game for this team"
+        elif not check_state:
+            pre_skip = reason or "no state on the filled-city MLS home games for this team"
+        stored_state = _stored_state(group_state)
+        rows.append(
+            FieldTarget(
+                venue_key=make_venue_key(group.name, "", stored_state),
+                name=group.name,
+                city=inferred_city,
+                state=check_state,
+                game_count=group.game_count,
+                stored_city="",
+                stored_state=stored_state,
+                blank_city=True,
+                pre_skip=pre_skip,
+                home_team=home,
+            )
+        )
+    return rows
+
+
+def load_targets(session: Session) -> list[FieldTarget]:
+    """Every MLS complex except TBD. Blank-city groups are included."""
+
+    known = [
+        FieldTarget(
+            venue_key=row.venue_key,
+            name=row.name,
+            city=row.city,
+            state=row.state,
+            game_count=row.game_count,
+            stored_city=row.city,
+            stored_state=row.state[:2],
+            blank_city=False,
+            pre_skip="",
+            home_team="",
+        )
+        for row in mls_city_complexes(session)
+    ]
+    rows = known + _blank_targets(session)
+    rows.sort(key=lambda row: (row.name.casefold(), row.state, row.city.casefold(), row.venue_key))
+    return rows
 
 
 def _game_rows(session: Session) -> list[tuple]:
@@ -138,7 +306,7 @@ def _action(row: dict, had_pin: bool) -> str:
     return "miss"
 
 
-def _record(complex_row: GapComplex, hit: SoccerComplexHit | None, existing: tuple[float | None, float | None] | None) -> dict:
+def _record(complex_row: FieldTarget, hit: SoccerComplexHit | None, existing: tuple[float | None, float | None] | None) -> dict:
     state_ok = hit is not None and states_match(complex_row.state, hit.state)
     row = {
         "venue_key": complex_row.venue_key,
@@ -146,6 +314,10 @@ def _record(complex_row: GapComplex, hit: SoccerComplexHit | None, existing: tup
         "city": complex_row.city,
         "state": complex_row.state,
         "game_count": complex_row.game_count,
+        "blank_city": complex_row.blank_city,
+        "home_team": complex_row.home_team,
+        "stored_city": complex_row.stored_city,
+        "stored_state": complex_row.stored_state,
         "query": soccer_complex_query(complex_row.name, complex_row.city, complex_row.state),
         "top_hit_name": "" if hit is None else hit.name,
         "formatted_address": "" if hit is None else hit.formatted_address,
@@ -172,7 +344,20 @@ def _record(complex_row: GapComplex, hit: SoccerComplexHit | None, existing: tup
     return row
 
 
-def _unavailable_record(complex_row: GapComplex, existing: tuple[float | None, float | None] | None) -> dict:
+def _pre_skip_record(complex_row: FieldTarget, existing: tuple[float | None, float | None] | None) -> dict:
+    """A blank-city group that cannot be searched. An existing pin stays."""
+
+    row = _record(complex_row, None, existing)
+    row["query"] = ""
+    row["skipped"] = True
+    row["skip_reason"] = complex_row.pre_skip
+    row["latitude"] = None
+    row["longitude"] = None
+    row["action"] = "leave" if existing is not None else "skip"
+    return row
+
+
+def _unavailable_record(complex_row: FieldTarget, existing: tuple[float | None, float | None] | None) -> dict:
     """A lookup that stayed down. The existing pin is left in place."""
 
     row = _record(complex_row, None, existing)
@@ -274,15 +459,15 @@ def write_snapshot(path: Path, rows: list[dict], *, complete: bool = True) -> No
     path.write_text(text, encoding="utf-8")
 
 
-def collect_complexes(session: Session) -> tuple[list[GapComplex], dict[str, tuple[float | None, float | None]]]:
-    """Read every MLS complex that has a city, and any pin already stored for it.
+def collect_complexes(session: Session) -> tuple[list[FieldTarget], dict[str, tuple[float | None, float | None]]]:
+    """Read every MLS complex, including blank-city groups, and any stored pin.
 
     A pin row does not remove the complex from the list. The transaction is
     rolled back. Nothing is written.
     """
 
     _read_only(session)
-    rows = mls_city_complexes(session)
+    rows = load_targets(session)
     pins: dict[str, tuple[float | None, float | None]] = {}
     keys = [row.venue_key for row in rows]
     if keys:
@@ -319,7 +504,7 @@ def _load_partial(path: Path) -> list[dict] | None:
     return [row for row in complexes if isinstance(row, dict)]
 
 
-def _pending_after(complexes: list[GapComplex], done: list[dict]) -> list[GapComplex] | None:
+def _pending_after(complexes: list[FieldTarget], done: list[dict]) -> list[FieldTarget] | None:
     """Complexes after the last completed row.
 
     None means the last row cannot be placed, so the caller starts over
@@ -339,7 +524,7 @@ def _pending_after(complexes: list[GapComplex], done: list[dict]) -> list[GapCom
     return [row for row in complexes if _sort_key(row.name, row.state, row.city) > last_sort]
 
 
-def _resume(complexes: list[GapComplex], done: list[dict] | None) -> tuple[list[dict], list[GapComplex]]:
+def _resume(complexes: list[FieldTarget], done: list[dict] | None) -> tuple[list[dict], list[FieldTarget]]:
     if not done:
         return [], list(complexes)
     pending = _pending_after(complexes, done)
@@ -348,7 +533,7 @@ def _resume(complexes: list[GapComplex], done: list[dict] | None) -> tuple[list[
     return list(done), pending
 
 
-def _lookup_with_backoff(complex_row: GapComplex) -> SoccerComplexHit | None:
+def _lookup_with_backoff(complex_row: FieldTarget) -> SoccerComplexHit | None:
     """Look up one complex. A failed call waits, then tries again."""
 
     attempts = len(_LOOKUP_BACKOFF_SECONDS) + 1
@@ -367,7 +552,7 @@ def _lookup_with_backoff(complex_row: GapComplex) -> SoccerComplexHit | None:
     raise PlacesUnavailable()
 
 
-def _print_stopped(rows: list[dict], snapshot_path: Path, failed: GapComplex) -> None:
+def _print_stopped(rows: list[dict], snapshot_path: Path, failed: FieldTarget) -> None:
     count = len(rows)
     noun = "complex" if count == 1 else "complexes"
     print(
@@ -401,10 +586,17 @@ def dry_run(session: Session, *, sleep: float, snapshot_path: Path) -> int:
         "action\tname\tcity\tstate\tgames\ttop_hit\taddress\thit_state\tlatitude\tlongitude\treason",
         flush=True,
     )
-    for index, complex_row in enumerate(pending):
-        if index:
-            time.sleep(max(0.0, sleep))
+    looked_up = False
+    for complex_row in pending:
         existing = pins.get(complex_row.venue_key)
+        if complex_row.pre_skip:
+            row = _pre_skip_record(complex_row, existing)
+            rows.append(row)
+            print(_line(row), flush=True)
+            continue
+        if looked_up:
+            time.sleep(max(0.0, sleep))
+        looked_up = True
         try:
             hit = _lookup_with_backoff(complex_row)
         except PlacesUnavailable:
@@ -441,7 +633,7 @@ def _coordinate(value: object, low: float, high: float) -> float | None:
 def _keepable(item: dict) -> bool:
     """True when this result names that complex in that city and the state matches."""
 
-    if str(item.get("skip_reason") or "") == "lookup unavailable" or item.get("skipped") is True:
+    if str(item.get("skip_reason") or "") in _LEAVE_REASONS or item.get("skipped") is True:
         return False
     latitude = _coordinate(item.get("latitude"), -90, 90)
     longitude = _coordinate(item.get("longitude"), -180, 180)
@@ -467,22 +659,24 @@ def _remove_reason(item: dict) -> str:
     return "miss"
 
 
-def _write_pin(session: Session, live: GapComplex, latitude: float, longitude: float, now: datetime) -> str:
+def _write_pin(session: Session, live: FieldTarget, latitude: float, longitude: float, now: datetime) -> str:
     pin = session.get(VenueFieldPoint, live.venue_key)
     action = "replace" if pin is not None else "save"
+    city = live.stored_city[:80]
+    state = live.stored_state[:2]
     if pin is None:
         pin = VenueFieldPoint(
             venue_key=live.venue_key,
             venue_name=live.name[:160],
-            city=live.city[:80],
-            state=live.state[:2],
+            city=city,
+            state=state,
             status="found",
             fetched_at=now,
         )
         session.add(pin)
     pin.venue_name = live.name[:160]
-    pin.city = live.city[:80]
-    pin.state = live.state[:2]
+    pin.city = city
+    pin.state = state
     pin.status = "found"
     pin.provider = None
     pin.place_id = None
@@ -498,8 +692,9 @@ def _write_pin(session: Session, live: GapComplex, latitude: float, longitude: f
 def apply_snapshot(session: Session, snapshot_path: Path) -> int:
     """Replace a pin only when the result names that complex. Does not call Places.
 
-    A pin whose result does not name the complex is removed. A lookup that
-    was unavailable is left as stored. Games are not changed.
+    A pin whose result does not name the complex has its coordinates cleared
+    and is kept as a miss. A lookup that was unavailable, and a blank group
+    that was not sent to Places, are left as stored. Games are not changed.
     """
 
     if not snapshot_path.is_file():
@@ -514,7 +709,7 @@ def apply_snapshot(session: Session, snapshot_path: Path) -> int:
         raise SystemExit("Snapshot has no complex list. Nothing was written.")
 
     before = _game_rows(session)
-    current = {row.venue_key: row for row in mls_city_complexes(session)}
+    current = {row.venue_key: row for row in load_targets(session)}
     saved = 0
     replaced = 0
     removed = 0
@@ -530,7 +725,7 @@ def apply_snapshot(session: Session, snapshot_path: Path) -> int:
         if live is None:
             skipped_absent += 1
             continue
-        if str(item.get("skip_reason") or "") == "lookup unavailable":
+        if str(item.get("skip_reason") or "") in _LEAVE_REASONS:
             left += 1
             print(f"leave\t{live.name}\t{live.city}\t{live.state}", flush=True)
             continue
@@ -578,13 +773,14 @@ def apply_snapshot(session: Session, snapshot_path: Path) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Dry-run Google Places lookups for every MLS complex that has a city.")
+    parser = argparse.ArgumentParser(description="Dry-run Google Places lookups for every MLS complex, including blank-city groups.")
     parser.add_argument(
         "--apply",
         action="store_true",
         help=(
             "Replace a pin when the finished snapshot names that complex. "
-            "Remove a pin when it does not. Leave a lookup that was unavailable. "
+            "Clear a pin when it does not. Leave a lookup that was unavailable "
+            "and a blank group that was not sent to Places. "
             "Does not call Places. Does not change games."
         ),
     )
