@@ -114,14 +114,6 @@ function pasteText(value: string): string {
   return value.replace(/\u00a0/g, " ").replace(/\u202f/g, " ").trim();
 }
 
-function coordinate(value: string, low: number, high: number): string | null {
-  const text = pasteText(value);
-  if (!/^-?\d+(?:\.\d+)?$/.test(text)) return null;
-  const number = Number(text);
-  if (!Number.isFinite(number) || number < low || number > high) return null;
-  return text;
-}
-
 /** One pasted box: latitude, optional space, comma, optional space, longitude. */
 export function coordinatePair(value: string): CoordinatePair | null {
   const match = pasteText(value).match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
@@ -131,24 +123,6 @@ export function coordinatePair(value: string): CoordinatePair | null {
   if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90) return null;
   if (!Number.isFinite(longitude) || longitude < -180 || longitude > 180) return null;
   return { latitude: match[1], longitude: match[2] };
-}
-
-/**
- * Blank-city pin boxes. The longitude box is first.
- * A Google Maps paste in either box is latitude, then longitude.
- * A single number still belongs in its own box.
- */
-export function blankCityPinPoint(latitudeValue: string, longitudeValue: string): CoordinatePair | null {
-  const latitudeText = pasteText(latitudeValue);
-  const longitudeText = pasteText(longitudeValue);
-  const pastedLongitude = coordinatePair(longitudeText);
-  const pastedLatitude = coordinatePair(latitudeText);
-  if (pastedLongitude && (!latitudeText || pastedLatitude)) return pastedLongitude;
-  if (pastedLatitude && !longitudeText) return pastedLatitude;
-  const latitude = coordinate(latitudeText, -90, 90);
-  const longitude = coordinate(longitudeText, -180, 180);
-  if (!latitude || !longitude) return null;
-  return { latitude, longitude };
 }
 
 const NOTICES = new Set([
@@ -318,8 +292,7 @@ function pinForm(row: BlankCityLocation, pages: GapPages): string {
 <input type="hidden" name="action" value="pin">
 ${hiddenPages(pages)}
 <input type="hidden" name="location" value="${escapeHtml(row.name)}">
-<label>Longitude<input type="text" name="longitude" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="28.400011, -81.206240" aria-label="${escapeHtml(placeLabel("Longitude", place))}"></label>
-<label>Latitude<input type="text" name="latitude" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="30.09074022710416" aria-label="${escapeHtml(placeLabel("Latitude", place))}"></label>
+<label>Coordinates<input class="pin-point" type="text" name="point" autocomplete="off" spellcheck="false" placeholder="28.400011, -81.206240" aria-label="${escapeHtml(placeLabel("Coordinates", place))}"></label>
 <button class="primary" type="submit">Save pin</button>
 </form>`;
 }
@@ -470,7 +443,7 @@ function gapNotice(kind: string | null, updated: number | null): string {
   if (kind === "citylen") return `<p class="error">City is too long.</p>`;
   if (kind === "manual") return `<p class="note">Manual pin saved. A later lookup will not replace it. This is not a verification.</p>`;
   if (kind === "pin") return `<p class="note">Manual pin saved for that blank-city location. City and state were not changed. A later lookup will not replace it. This is not a verification.</p>`;
-  if (kind === "pincoords") return `<p class="error">Enter a latitude between -90 and 90 and a longitude between -180 and 180, or paste latitude, longitude into one box.</p>`;
+  if (kind === "pincoords") return `<p class="error">Paste latitude, longitude. For example 28.400011, -81.206240.</p>`;
   if (kind === "coords") return `<p class="error">Paste latitude, longitude. For example 30.09074022710416, -81.56896571349351.</p>`;
   if (kind === "merged") {
     const count = updated && updated > 0 ? updated.toLocaleString("en-US") : "";
@@ -504,7 +477,7 @@ ${banner}
 ${mergeForm(pages)}
 <section id="blank-city" aria-labelledby="blank-city-heading">
 <h2 id="blank-city-heading">MLS locations with a blank city (${countText(gaps.blank_city_locations.total)})</h2>
-<p class="lede">One row per complex. A field number on the name is left off, so every kickoff at that complex is one location. Save writes this city and state onto every MLS game there. Longitude and latitude save a manual pin and leave the city and state on the games as they are. Paste latitude, longitude into the longitude box or the latitude box. Both boxes blank changes nothing. TBD games are in the last list.</p>
+<p class="lede">One row per complex. A field number on the name is left off, so every kickoff at that complex is one location. Save writes this city and state onto every MLS game there. Paste latitude, longitude to save a manual pin and leave the city and state on the games as they are. TBD games are in the last list.</p>
 ${locationTable(gaps.blank_city_locations.rows, gaps.blank_city_locations.total, pages)}
 ${pager("Blank city location pages", "blank", pages, gaps.blank_city_locations.total)}
 </section>
