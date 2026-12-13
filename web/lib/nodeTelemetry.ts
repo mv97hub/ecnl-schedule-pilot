@@ -7,6 +7,8 @@ import { registerOTel, type Configuration } from "@vercel/otel";
 
 import { cgroupCpuUsageSeconds } from "./cgroupCpu";
 import { cgroupLimitBytes, cgroupUsageBytes } from "./cgroupMemory";
+import { httpServerMetricAttributes } from "./httpRoute";
+import { setHttpRequestRecorder } from "./requestHook";
 import { ACTIVE_TRACEPARENT } from "./traceparent";
 
 const HTTP_METRIC_ATTRIBUTES = [
@@ -94,13 +96,18 @@ function installMemoryGauges(): void {
     description: "Node external memory",
     unit: "By",
   });
+  const arrayBuffers = meter.createObservableGauge("process.runtime.nodejs.memory.array_buffers", {
+    description: "ArrayBuffer and Buffer memory included in external",
+    unit: "By",
+  });
   meter.addBatchObservableCallback((result) => {
     const memory = process.memoryUsage();
     result.observe(rss, memory.rss);
     result.observe(heapUsed, memory.heapUsed);
     result.observe(heapTotal, memory.heapTotal);
     result.observe(external, memory.external);
-  }, [rss, heapUsed, heapTotal, external]);
+    result.observe(arrayBuffers, memory.arrayBuffers);
+  }, [rss, heapUsed, heapTotal, external, arrayBuffers]);
 
   const usage = meter.createObservableGauge("process.cgroup.memory.usage", {
     description: "cgroup memory.current",
@@ -126,6 +133,19 @@ function installMemoryGauges(): void {
   cpu.addCallback((result) => {
     const value = cgroupCpuUsageSeconds();
     if (value !== undefined) result.observe(value);
+  });
+}
+
+/** Counts every HTTP request by route. Trace sampling does not drop this counter. */
+function installHttpRouteCounter(): void {
+  const meter = metrics.getMeter("premiergamedayhq-web");
+  const requests = meter.createCounter("http.server.request.count", {
+    description: "HTTP requests handled by the Next.js server",
+  });
+  setHttpRequestRecorder((sample) => {
+    const attributes = httpServerMetricAttributes(sample);
+    if (!attributes) return;
+    requests.add(1, attributes);
   });
 }
 
@@ -182,4 +202,5 @@ export function startNodeTelemetry(): void {
   registerOTel(configuration);
   publishActiveTraceparent();
   installMemoryGauges();
+  installHttpRouteCounter();
 }
