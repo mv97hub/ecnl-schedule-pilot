@@ -6,10 +6,16 @@ export const RSS_DUMP_THRESHOLD_BYTES = 450 * 1024 * 1024;
 export const RSS_DUMP_INTERVAL_MS = 60_000;
 
 const SMAPS_ROLLUP = "/proc/self/smaps_rollup";
+const PROC_STATUS = "/proc/self/status";
+
+/** Resident file pages sit in these buckets together with anonymous pages. */
+const RESIDENT_BUCKETS = ["Shared_Clean", "Shared_Dirty", "Private_Clean", "Private_Dirty"] as const;
 
 export type SmapsResident = {
   rssAnon: number | null;
   rssFile: number | null;
+  /** Set when a proc file cannot be read. Field misses stay null without this. */
+  error?: string;
 };
 
 export function shouldDumpRss(
@@ -24,29 +30,74 @@ export function shouldDumpRss(
   return true;
 }
 
-function smapsKilobytes(text: string, name: string): number | null {
-  const match = new RegExp(`^${name}:\\s+(\\d+)\\s+kB\\s*$`, "m").exec(text);
+/** A proc line is "Anonymous:    12345 kB" or "RssAnon:\t     188 kB". The unit is 1024 bytes. */
+function procKilobytes(text: string, name: string): number | null {
+  const match = new RegExp(`^${name}:\\s*(\\d+)\\s+kB\\s*$`, "m").exec(text);
   if (!match) return null;
   const kilobytes = Number(match[1]);
   if (!Number.isSafeInteger(kilobytes)) return null;
   return kilobytes * 1024;
 }
 
-/** RssAnon and RssFile in bytes. Missing fields stay null. The rollup file is a few lines. */
-export function smapsFields(text: string): SmapsResident {
+/**
+ * smaps_rollup has no RssFile. File-backed RSS is the resident buckets minus Anonymous.
+ * FilePmdMapped and ShmemPmdMapped are huge-page subsets already inside those buckets.
+ */
+function fileBackedBytes(smaps: string): number | null {
+  let sum = 0;
+  let found = false;
+  for (const name of RESIDENT_BUCKETS) {
+    const value = procKilobytes(smaps, name);
+    if (value === null) continue;
+    found = true;
+    sum += value;
+  }
+  const anonymous = procKilobytes(smaps, "Anonymous");
+  if (!found || anonymous === null || sum < anonymous) return null;
+  return sum - anonymous;
+}
+
+/**
+ * Bytes. Status RssAnon and RssFile win when those lines exist.
+ * The rollup fallback is Anonymous, and the file-backed resident sum.
+ * VmRSS is already process.memoryUsage().rss, so it is not copied into the dump.
+ */
+export function residentFromProc(smaps: string, status: string): SmapsResident {
+  const statusAnon = procKilobytes(status, "RssAnon");
+  const statusFile = procKilobytes(status, "RssFile");
+  const rollupAnon = procKilobytes(smaps, "RssAnon") ?? procKilobytes(smaps, "Anonymous");
+  const rollupFile = procKilobytes(smaps, "RssFile") ?? fileBackedBytes(smaps);
   return {
-    rssAnon: smapsKilobytes(text, "RssAnon"),
-    rssFile: smapsKilobytes(text, "RssFile"),
+    rssAnon: statusAnon ?? rollupAnon,
+    rssFile: statusFile ?? rollupFile,
   };
 }
 
-/** Linux rollup. Off Linux, or if the file cannot be read, both fields are null. */
-export function readSmapsRollup(read: () => string = () => readFileSync(SMAPS_ROLLUP, "utf8")): SmapsResident {
+/** Rollup text alone. Status lines named RssAnon and RssFile still count when they are present. */
+export function smapsFields(text: string): SmapsResident {
+  return residentFromProc(text, "");
+}
+
+function readProcText(label: string, read: () => string): { text: string; error: string | null } {
   try {
-    return smapsFields(read());
-  } catch {
-    return { rssAnon: null, rssFile: null };
+    return { text: read(), error: null };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { text: "", error: `${label}: ${message}` };
   }
+}
+
+/** Linux rollup plus status. A failed read sets error instead of hiding it behind null fields. */
+export function readSmapsRollup(
+  readSmaps: () => string = () => readFileSync(SMAPS_ROLLUP, "utf8"),
+  readStatus: () => string = () => readFileSync(PROC_STATUS, "utf8"),
+): SmapsResident {
+  const smaps = readProcText("smaps_rollup", readSmaps);
+  const status = readProcText("status", readStatus);
+  const resident = residentFromProc(smaps.text, status.text);
+  const error = [smaps.error, status.error].filter((item) => item !== null).join("; ");
+  if (error) resident.error = error;
+  return resident;
 }
 
 export function countResources(types: readonly string[]): Record<string, number> {
@@ -68,18 +119,20 @@ export function formatRssDump(input: {
   resources: readonly string[];
   route: string | null;
 }): string {
-  return JSON.stringify({
+  const line: Record<string, unknown> = {
     event: "rss.dump",
     rssAnon: input.resident.rssAnon,
     rssFile: input.resident.rssFile,
-    rss: input.memory.rss,
-    heapTotal: input.memory.heapTotal,
-    heapUsed: input.memory.heapUsed,
-    external: input.memory.external,
-    arrayBuffers: input.memory.arrayBuffers,
-    resources: countResources(input.resources),
-    route: publicRoute(input.route),
-  });
+  };
+  if (input.resident.error) line.error = input.resident.error;
+  line.rss = input.memory.rss;
+  line.heapTotal = input.memory.heapTotal;
+  line.heapUsed = input.memory.heapUsed;
+  line.external = input.memory.external;
+  line.arrayBuffers = input.memory.arrayBuffers;
+  line.resources = countResources(input.resources);
+  line.route = publicRoute(input.route);
+  return JSON.stringify(line);
 }
 
 let lastDumpAt: number | null = null;
