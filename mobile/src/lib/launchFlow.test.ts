@@ -65,3 +65,15 @@ test("choosing a club clears the search and the steps sit above the club and its
   assert.match(onboarding, /keyboardShouldPersistTaps="always"/);
   assert.match(favorites, /keyboardShouldPersistTaps="always"/);
 });
+
+test("club search accepts typing after a club row press ends without finger-up", () => {
+  const editor = readFileSync(new URL("../components/FavoritesEditor.tsx", import.meta.url), "utf8");
+  const inputStart = editor.indexOf("<TextInput");
+  const input = editor.slice(inputStart, editor.indexOf("/>", inputStart));
+  assert.match(input, /value=\{clubDraft\}/);
+  assert.match(input, /onChangeText=\{changeClubDraft\}/);
+  assert.match(input, /onFocus=\{releaseClubSearch\}/);
+  assert.match(editor, /if \(clubPressHeld\.current && clubResultsOpen\) return;/);
+  assert.match(editor, /if \(!clubResultsOpen\) releaseClubSearch\(\)/);
+  assert.match(editor, /function releaseClubSearch\(\) \{\s*clubPressHeld\.current = false;\s*\}/);
+});
