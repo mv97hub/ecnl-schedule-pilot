@@ -10,15 +10,18 @@ import hashlib
 import urllib.request
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
+from io import BytesIO
 from typing import Annotated
 from urllib.parse import quote, urlsplit, urlunsplit
+
+from PIL import Image
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.database import engine, get_session
+from app.database import engine, ensure_logo_columns, get_session
 from app.models import Club, ClubLogo, ScheduleTeam
 
 PUBLIC_LOGO_ORIGIN = "https://www.premiergamedayhq.com"
@@ -33,6 +36,7 @@ _CREST_HOSTS = {
 _LEAGUE_MARKS = ("mls-next", "mls-crest", "mls_crest", "mlslogo")
 _MIN_LOGO_BYTES = 24
 _MAX_LOGO_BYTES = 1_000_000
+SHARE_CREST_PX = 74
 
 router = APIRouter()
 
@@ -82,6 +86,26 @@ def copyable_crest_url(value: str | None) -> str | None:
 def drops_stored_crest(value: str | None) -> bool:
     text = (value or "").strip()
     return text == "" or text == PLACEHOLDER_LOGO
+
+
+def share_crest_png(body: bytes) -> bytes | None:
+    """74px PNG for the share card. The stored original is left unchanged.
+
+    A file that is not a real image returns None. Callers keep the original bytes.
+    """
+
+    try:
+        with Image.open(BytesIO(body)) as image:
+            frame = image.convert("RGBA")
+            frame.thumbnail((SHARE_CREST_PX, SHARE_CREST_PX), Image.Resampling.LANCZOS)
+            out = BytesIO()
+            frame.save(out, format="PNG")
+            png = out.getvalue()
+    except Exception:
+        return None
+    if len(png) < _MIN_LOGO_BYTES:
+        return None
+    return png
 
 
 def image_kind(body: bytes) -> str | None:
@@ -186,6 +210,7 @@ def _apply_club_logos(
         for row in session.scalars(select(ClubLogo).where(ClubLogo.club_id.in_([item[0] for item in writes])))
     }
     for club_id, url, kind, digest, body, fetched_at in writes:
+        share_png = share_crest_png(body)
         row = existing.get(club_id)
         if row is None:
             row = ClubLogo(
@@ -194,6 +219,7 @@ def _apply_club_logos(
                 sha256=digest,
                 content_type=kind,
                 image_bytes=body,
+                share_png=share_png,
                 fetched_at=fetched_at,
             )
             session.add(row)
@@ -203,7 +229,34 @@ def _apply_club_logos(
             row.sha256 = digest
             row.content_type = kind
             row.image_bytes = body
+            row.share_png = share_png
             row.fetched_at = fetched_at
+
+
+def backfill_share_crests(session: Session) -> int:
+    """Write share_png from image_bytes already stored on club_logo.
+
+    Does not download and does not run on a share request or on API startup.
+    `scripts/backfill_share_crests.py` calls this once. A row that already has
+    a thumbnail is skipped. A file that cannot be decoded stays null, and the
+    share card draws initials until a later save stores a small copy.
+    """
+
+    ids = [int(club_id) for club_id in session.scalars(select(ClubLogo.club_id).where(ClubLogo.share_png.is_(None)))]
+    filled = 0
+    for club_id in ids:
+        row = session.get(ClubLogo, club_id)
+        if row is None or row.share_png is not None:
+            continue
+        png = share_crest_png(bytes(row.image_bytes))
+        if png is None:
+            session.expire(row)
+            continue
+        row.share_png = png
+        filled += 1
+        session.flush()
+        session.expire(row)
+    return filled
 
 
 def sync_club_logos(
@@ -237,6 +290,7 @@ def copy_club_logos() -> None:
     while each crest is fetched.
     """
 
+    ensure_logo_columns()
     with Session(engine) as session:
         entries = [(int(club.id), club.logo_url) for club in session.scalars(select(Club)).all()]
         stored_urls = {
@@ -250,6 +304,16 @@ def copy_club_logos() -> None:
     with Session(engine) as session:
         _apply_club_logos(session, deletes, writes)
         session.commit()
+
+
+@router.get("/logos/{club_id}/card")
+def club_logo_card(club_id: int, session: Annotated[Session, Depends(get_session)]) -> Response:
+    """Stored 74px PNG. Missing thumbnails are not resized on this request."""
+
+    row = session.get(ClubLogo, club_id)
+    if row is None or club_id < 1 or not row.share_png:
+        raise HTTPException(status_code=404, detail="Logo not found")
+    return Response(content=bytes(row.share_png), media_type="image/png", headers={"Cache-Control": LOGO_CACHE_CONTROL})
 
 
 @router.get("/logos/{club_id}")

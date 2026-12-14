@@ -211,7 +211,9 @@ test("the matchup share picture drops the edge sentence and the common-opponents
   assert.match(image, /width: 540, height: 430/);
   assert.doesNotMatch(image, /height: 860/);
   assert.doesNotMatch(image, /height: 1350/);
-  assert.match(image, /app-icon\.png/);
+  assert.match(image, /app-icon-28\.png/);
+  assert.doesNotMatch(image, /public\/app-icon\.png/);
+  assert.doesNotMatch(image, /next\/og/);
   assert.match(image, /Premier Gameday HQ/);
   assert.match(title, /fontSize: 20/);
   assert.match(title, /fontSize: 17/);

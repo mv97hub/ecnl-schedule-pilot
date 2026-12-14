@@ -11,6 +11,7 @@ from app.database import (
     ensure_account_columns,
     ensure_capture_columns,
     ensure_location_columns,
+    ensure_logo_columns,
     ensure_mls_columns,
     ensure_result_columns,
     ensure_source_columns,
@@ -45,6 +46,7 @@ async def lifespan(_app: FastAPI):
     ensure_mls_columns()
     ensure_location_columns()
     ensure_account_columns()
+    ensure_logo_columns()
     try:
         with SessionLocal() as session:
             backfill_typed_tip_coordinates(session)

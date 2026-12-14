@@ -445,6 +445,16 @@ def ensure_source_columns() -> None:
                 connection.execute(text(f"CREATE UNIQUE INDEX IF NOT EXISTS {index_name} ON {table} (source_id)"))
 
 
+def ensure_logo_columns() -> None:
+    """Add the stored 74px crest. Skip ALTER TABLE once the column is present."""
+
+    with engine.begin() as connection:
+        if not _table_exists(connection, "club_logo"):
+            return
+        if not _column_exists(connection, "club_logo", "share_png"):
+            connection.execute(text("ALTER TABLE club_logo ADD COLUMN share_png bytea"))
+
+
 def ensure_account_columns() -> None:
     """Add last_login_at. Copy the newest session time once where that column is still empty."""
 
