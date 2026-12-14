@@ -197,7 +197,7 @@ test("the matchup share picture drops the edge sentence and the common-opponents
   const leftAt = card.indexOf("teamColumn(left");
   const stackAt = card.indexOf("centerStack(");
   const rightAt = card.indexOf("teamColumn(right");
-  const lastAt = card.indexOf('fontSize: 26, fontWeight: 800, lineHeight: 1.3 }}>{lastMatch}');
+  const lastAt = card.indexOf('fontSize: 13, fontWeight: 800, lineHeight: 1.3 }}>{lastMatch}');
   const titleAt = stack.indexOf("activeGameTitle(upcoming)");
   const meterAt = stack.indexOf("edgeMeter(");
   assert.match(matchup, /\/api\/og\/away-day\?/);
@@ -208,13 +208,14 @@ test("the matchup share picture drops the edge sentence and the common-opponents
   assert.doesNotMatch(card, /Little separates them/);
   assert.doesNotMatch(card, /verdictLine|verdict_headline/);
   assert.doesNotMatch(image, /COMMON OPPONENTS|opponentFigure/);
-  assert.match(image, /height: 860/);
+  assert.match(image, /width: 540, height: 430/);
+  assert.doesNotMatch(image, /height: 860/);
   assert.doesNotMatch(image, /height: 1350/);
   assert.match(image, /app-icon\.png/);
   assert.match(image, /Premier Gameday HQ/);
-  assert.match(title, /fontSize: 40/);
-  assert.match(title, /fontSize: 34/);
-  assert.match(title, /fontSize: 26/);
+  assert.match(title, /fontSize: 20/);
+  assert.match(title, /fontSize: 17/);
+  assert.match(title, /fontSize: 13/);
   assert.ok(titleAt >= 0 && meterAt > titleAt);
   assert.ok(leftAt >= 0 && stackAt > leftAt && rightAt > stackAt && lastAt > rightAt);
   assert.doesNotMatch(card, /upcomingLabel\(/);
@@ -225,6 +226,6 @@ test("the matchup share picture drops the edge sentence and the common-opponents
   assert.match(image, /LAST FIVE/);
   assert.match(website, /from "\.\.\/away-day\/route"/);
   assert.doesNotMatch(website, /predictorGauge|linear-gradient/);
-  assert.match(share, /width=\{1080\} height=\{860\}/);
+  assert.match(share, /width=\{540\} height=\{430\}/);
   assert.match(share, /\/api\/og\/h2h\?/);
 });

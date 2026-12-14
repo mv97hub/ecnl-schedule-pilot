@@ -10,7 +10,7 @@ import { teamDisplayLabel } from "@/lib/format";
 import { leagueBadge, upcomingDirectMatch, upcomingTitleParts } from "@/lib/formatShareText";
 import type { DirectMatch, HeadToHeadReport, ScoutingAdvantage, TeamTape } from "@/lib/types";
 
-export const size = { width: 1080, height: 860 };
+export const size = { width: 540, height: 430 };
 
 const BONE = "#FAF8F3";
 const NAVY = "#14284B";
@@ -50,8 +50,8 @@ function shell(children: ReactNode) {
         fontFamily: "sans-serif",
       }}
     >
-      <div style={{ display: "flex", height: 12, backgroundColor: GOLD }} />
-      <div style={{ display: "flex", flexDirection: "column", flexGrow: 1, padding: "28px 40px 28px" }}>{children}</div>
+      <div style={{ display: "flex", height: 6, backgroundColor: GOLD }} />
+      <div style={{ display: "flex", flexDirection: "column", flexGrow: 1, padding: "14px 20px 14px" }}>{children}</div>
     </div>
   );
 }
@@ -60,13 +60,13 @@ function brand(icon: string | null) {
   return (
     <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center" }}>
       {icon ? (
-        <div style={{ display: "flex", width: 56, height: 56, borderRadius: 14, overflow: "hidden", marginRight: 12 }}>
+        <div style={{ display: "flex", width: 28, height: 28, borderRadius: 7, overflow: "hidden", marginRight: 6 }}>
           {/* Satori paints <img>. next/image does not run inside ImageResponse. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={icon} alt="" width={56} height={56} />
+          <img src={icon} alt="" width={28} height={28} />
         </div>
       ) : null}
-      <div style={{ display: "flex", fontSize: 28, fontWeight: 800, borderBottom: "4px solid #F2B705", paddingBottom: 2 }}>Premier Gameday HQ</div>
+      <div style={{ display: "flex", fontSize: 14, fontWeight: 800, borderBottom: "2px solid #F2B705", paddingBottom: 1 }}>Premier Gameday HQ</div>
     </div>
   );
 }
@@ -75,9 +75,9 @@ function fallbackCard(mark: string, icon: string | null) {
   return graphic(
     shell(
       <div style={{ display: "flex", flexDirection: "column", flexGrow: 1 }}>
-        <div style={{ display: "flex", fontSize: 18, fontWeight: 800, letterSpacing: 2 }}>{mark}</div>
-        <div style={{ display: "flex", marginTop: 28, fontSize: 64, fontWeight: 800 }}>Match Up</div>
-        <div style={{ display: "flex", marginTop: 16, fontSize: 28 }}>Choose two teams to preview a matchup.</div>
+        <div style={{ display: "flex", fontSize: 9, fontWeight: 800, letterSpacing: 1 }}>{mark}</div>
+        <div style={{ display: "flex", marginTop: 14, fontSize: 32, fontWeight: 800 }}>Match Up</div>
+        <div style={{ display: "flex", marginTop: 8, fontSize: 14 }}>Choose two teams to preview a matchup.</div>
         <div style={{ display: "flex", flexGrow: 1 }} />
         {brand(icon)}
       </div>,
@@ -96,22 +96,22 @@ function crest(name: string, src: string | null) {
     <div
       style={{
         display: "flex",
-        width: 148,
-        height: 148,
-        borderRadius: 74,
+        width: 74,
+        height: 74,
+        borderRadius: 37,
         overflow: "hidden",
         alignItems: "center",
         justifyContent: "center",
         backgroundColor: src ? WHITE : GOLD,
-        border: "3px solid #14284B",
+        border: "1.5px solid #14284B",
       }}
     >
       {src ? (
         // Satori paints <img>. next/image does not run inside ImageResponse.
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt="" width={148} height={148} style={{ objectFit: "contain" }} />
+        <img src={src} alt="" width={74} height={74} style={{ objectFit: "contain" }} />
       ) : (
-        <div style={{ display: "flex", fontSize: 44, fontWeight: 800 }}>{initials(name)}</div>
+        <div style={{ display: "flex", fontSize: 22, fontWeight: 800 }}>{initials(name)}</div>
       )}
     </div>
   );
@@ -130,23 +130,23 @@ function pointsPerGame(team: TeamTape): string {
 function teamColumn(team: TeamTape, src: string | null, gender: "boys" | "girls") {
   const record = `${team.overall_record.w}-${team.overall_record.l}-${team.overall_record.d}`;
   return (
-    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", width: 320 }}>
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", width: 160 }}>
       {crest(team.name, src)}
-      <div style={{ display: "flex", width: 300, marginTop: 16, justifyContent: "center", textAlign: "center", fontSize: 32, fontWeight: 800, lineHeight: 1.15 }}>{teamDisplayLabel({ name: team.name, age_group: team.age_group, gender, tier: team.tier })}</div>
-      <div style={{ display: "flex", marginTop: 14, backgroundColor: GOLD, color: NAVY, fontSize: 22, fontWeight: 800, padding: "8px 14px", borderRadius: 12 }}>
+      <div style={{ display: "flex", width: 150, marginTop: 8, justifyContent: "center", textAlign: "center", fontSize: 16, fontWeight: 800, lineHeight: 1.15 }}>{teamDisplayLabel({ name: team.name, age_group: team.age_group, gender, tier: team.tier })}</div>
+      <div style={{ display: "flex", marginTop: 7, backgroundColor: GOLD, color: NAVY, fontSize: 11, fontWeight: 800, padding: "4px 7px", borderRadius: 6 }}>
         {team.conference_rank != null ? `#${team.conference_rank}` : "—"}
       </div>
-      <div style={{ display: "flex", marginTop: 16, fontSize: 36, fontWeight: 800 }}>{record}</div>
-      <div style={{ display: "flex", marginTop: 4, fontSize: 14, fontWeight: 800, letterSpacing: 1.4 }}>W-L-D</div>
-      <div style={{ display: "flex", marginTop: 16, fontSize: 52, fontWeight: 800, lineHeight: 1 }}>{pointsPerGame(team)}</div>
-      <div style={{ display: "flex", marginTop: 6, fontSize: 14, fontWeight: 800, letterSpacing: 1.2 }}>POINTS PER GAME</div>
-      <div style={{ display: "flex", marginTop: 16, fontSize: 14, fontWeight: 800, letterSpacing: 1.2 }}>LAST FIVE</div>
-      <div style={{ display: "flex", marginTop: 10, justifyContent: "center", height: 22 }}>
+      <div style={{ display: "flex", marginTop: 8, fontSize: 18, fontWeight: 800 }}>{record}</div>
+      <div style={{ display: "flex", marginTop: 2, fontSize: 7, fontWeight: 800, letterSpacing: 0.7 }}>W-L-D</div>
+      <div style={{ display: "flex", marginTop: 8, fontSize: 26, fontWeight: 800, lineHeight: 1 }}>{pointsPerGame(team)}</div>
+      <div style={{ display: "flex", marginTop: 3, fontSize: 7, fontWeight: 800, letterSpacing: 0.6 }}>POINTS PER GAME</div>
+      <div style={{ display: "flex", marginTop: 8, fontSize: 7, fontWeight: 800, letterSpacing: 0.6 }}>LAST FIVE</div>
+      <div style={{ display: "flex", marginTop: 5, justifyContent: "center", height: 11 }}>
         {team.last_5_form.length === 0 ? (
-          <div style={{ display: "flex", fontSize: 16, fontWeight: 700 }}>No results yet</div>
+          <div style={{ display: "flex", fontSize: 8, fontWeight: 700 }}>No results yet</div>
         ) : (
           team.last_5_form.map((game) => (
-            <div key={game.game_id} style={{ display: "flex", width: 22, height: 22, borderRadius: 11, backgroundColor: dotColor(game.result), marginLeft: 4, marginRight: 4 }} />
+            <div key={game.game_id} style={{ display: "flex", width: 11, height: 11, borderRadius: 5.5, backgroundColor: dotColor(game.result), marginLeft: 2, marginRight: 2 }} />
           ))
         )}
       </div>
@@ -162,26 +162,26 @@ function markerPercent(meter: number, favored: ScoutingAdvantage): number {
 }
 
 function edgeMeter(meter: number, favored: ScoutingAdvantage) {
-  const track = 240;
-  const knob = 26;
+  const track = 120;
+  const knob = 13;
   const center = (markerPercent(meter, favored) / 100) * track;
   return (
-    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", width: 280 }}>
-      <div style={{ display: "flex", fontSize: 13, fontWeight: 800, letterSpacing: 2 }}>EDGE</div>
-      <div style={{ display: "flex", position: "relative", width: track, height: 28, marginTop: 10 }}>
-        <div style={{ display: "flex", position: "absolute", left: 0, top: 8, width: track, height: 12, borderRadius: 6, backgroundColor: LINE }} />
-        <div style={{ display: "flex", position: "absolute", left: track / 2 - 1, top: 4, width: 2, height: 20, backgroundColor: NAVY }} />
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", width: 140 }}>
+      <div style={{ display: "flex", fontSize: 6.5, fontWeight: 800, letterSpacing: 1 }}>EDGE</div>
+      <div style={{ display: "flex", position: "relative", width: track, height: 14, marginTop: 5 }}>
+        <div style={{ display: "flex", position: "absolute", left: 0, top: 4, width: track, height: 6, borderRadius: 3, backgroundColor: LINE }} />
+        <div style={{ display: "flex", position: "absolute", left: track / 2 - 0.5, top: 2, width: 1, height: 10, backgroundColor: NAVY }} />
         <div
           style={{
             display: "flex",
             position: "absolute",
             left: center - knob / 2,
-            top: 1,
+            top: 0.5,
             width: knob,
             height: knob,
             borderRadius: knob / 2,
             backgroundColor: GOLD,
-            border: "2px solid #14284B",
+            border: "1px solid #14284B",
           }}
         />
       </div>
@@ -192,13 +192,13 @@ function edgeMeter(meter: number, favored: ScoutingAdvantage) {
 function activeGameTitle(game: DirectMatch) {
   const { date, time, place } = upcomingTitleParts(game);
   return (
-    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", width: 480, marginLeft: -60, marginRight: -60 }}>
-      <div style={{ display: "flex", width: 480, justifyContent: "center", textAlign: "center", fontSize: 40, fontWeight: 800, lineHeight: 1.1 }}>{date}</div>
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", width: 240, marginLeft: -30, marginRight: -30 }}>
+      <div style={{ display: "flex", width: 240, justifyContent: "center", textAlign: "center", fontSize: 20, fontWeight: 800, lineHeight: 1.1 }}>{date}</div>
       {time ? (
-        <div style={{ display: "flex", width: 480, marginTop: 6, justifyContent: "center", textAlign: "center", fontSize: 34, fontWeight: 800, lineHeight: 1.1 }}>{time}</div>
+        <div style={{ display: "flex", width: 240, marginTop: 3, justifyContent: "center", textAlign: "center", fontSize: 17, fontWeight: 800, lineHeight: 1.1 }}>{time}</div>
       ) : null}
       {place ? (
-        <div style={{ display: "flex", width: 480, marginTop: 10, justifyContent: "center", textAlign: "center", fontSize: 26, fontWeight: 700, lineHeight: 1.2 }}>{place}</div>
+        <div style={{ display: "flex", width: 240, marginTop: 5, justifyContent: "center", textAlign: "center", fontSize: 13, fontWeight: 700, lineHeight: 1.2 }}>{place}</div>
       ) : null}
     </div>
   );
@@ -207,9 +207,9 @@ function activeGameTitle(game: DirectMatch) {
 /** Date, time, and venue sit between the crests. The edge gauge stays under that title. */
 function centerStack(meter: number, favored: ScoutingAdvantage, upcoming: DirectMatch | null) {
   return (
-    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", width: 360 }}>
-      {upcoming ? activeGameTitle(upcoming) : <div style={{ display: "flex", height: 49 }} />}
-      <div style={{ display: "flex", marginTop: upcoming ? 14 : 0 }}>{edgeMeter(meter, favored)}</div>
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", width: 180 }}>
+      {upcoming ? activeGameTitle(upcoming) : <div style={{ display: "flex", height: 24.5 }} />}
+      <div style={{ display: "flex", marginTop: upcoming ? 7 : 0 }}>{edgeMeter(meter, favored)}</div>
     </div>
   );
 }
@@ -223,15 +223,15 @@ function matchupCard(data: HeadToHeadReport, crestA: string | null, crestB: stri
   const report = data.scouting_report;
   return graphic(
     shell(
-      <div style={{ display: "flex", flexDirection: "column", flexGrow: 1, width: 1000 }}>
-        <div style={{ display: "flex", width: 1000, fontSize: 16, fontWeight: 800, letterSpacing: 1.1, lineHeight: 1.3 }}>{leagueBadge(data)}</div>
-        <div style={{ display: "flex", width: 1000, marginTop: 28, justifyContent: "space-between", alignItems: "flex-start" }}>
+      <div style={{ display: "flex", flexDirection: "column", flexGrow: 1, width: 500 }}>
+        <div style={{ display: "flex", width: 500, fontSize: 8, fontWeight: 800, letterSpacing: 0.55, lineHeight: 1.3 }}>{leagueBadge(data)}</div>
+        <div style={{ display: "flex", width: 500, marginTop: 14, justifyContent: "space-between", alignItems: "flex-start" }}>
           {teamColumn(left, crestA, gender)}
           {centerStack(report.edge_meter, report.favored_team, upcoming)}
           {teamColumn(right, crestB, gender)}
         </div>
         {lastMatch ? (
-          <div style={{ display: "flex", width: 1000, marginTop: 28, justifyContent: "center", textAlign: "center", fontSize: 26, fontWeight: 800, lineHeight: 1.3 }}>{lastMatch}</div>
+          <div style={{ display: "flex", width: 500, marginTop: 14, justifyContent: "center", textAlign: "center", fontSize: 13, fontWeight: 800, lineHeight: 1.3 }}>{lastMatch}</div>
         ) : null}
         <div style={{ display: "flex", flexGrow: 1 }} />
         {brand(icon)}
