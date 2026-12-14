@@ -1,21 +1,10 @@
 import assert from "node:assert/strict";
-import { register } from "node:module";
 import { test } from "node:test";
 
 import { cgroupCpuSeconds, cgroupCpuUsageSeconds } from "./cgroupCpu.ts";
 import { cgroupBytes } from "./cgroupMemory.ts";
 import { ACTIVE_TRACEPARENT } from "./traceparent.ts";
 import { shouldExportTelemetry } from "../instrumentation.ts";
-
-// Next typechecks extensionless imports. Node still needs the .ts file.
-register("data:text/javascript," + encodeURIComponent(`
-export async function resolve(specifier, context, nextResolve) {
-  if ((specifier.startsWith("./") || specifier.startsWith("../")) && !/\\.[cm]?[jt]s$/.test(specifier)) {
-    return nextResolve(specifier + ".ts", context);
-  }
-  return nextResolve(specifier, context);
-}
-`));
 
 test("cgroup memory skips a missing file, the word max, and a non-integer", () => {
   assert.equal(cgroupBytes("max"), undefined);
