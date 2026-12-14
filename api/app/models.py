@@ -271,6 +271,7 @@ class ClubLogo(Base):
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     content_type: Mapped[str] = mapped_column(String(32), nullable=False)
     image_bytes: Mapped[bytes] = mapped_column("bytes", LargeBinary, nullable=False)
+    share_png: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 

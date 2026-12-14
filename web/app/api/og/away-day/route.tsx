@@ -1,13 +1,13 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { ImageResponse } from "next/og";
 import { NextRequest } from "next/server";
 import type { ReactElement, ReactNode } from "react";
 
 import { previousDirectMatch, previousMatchLabel } from "@/lib/directMatch";
 import { teamDisplayLabel } from "@/lib/format";
 import { leagueBadge, upcomingDirectMatch, upcomingTitleParts } from "@/lib/formatShareText";
+import { renderShareCard } from "@/lib/renderShareCard";
 import type { DirectMatch, HeadToHeadReport, ScoutingAdvantage, TeamTape } from "@/lib/types";
 
 export const size = { width: 540, height: 430 };
@@ -29,11 +29,13 @@ function rethrowNext(error: unknown) {
   }
 }
 
-function graphic(element: ReactElement) {
-  return new ImageResponse(element, {
-    width: size.width,
-    height: size.height,
-    headers: { "cache-control": "no-store" },
+async function graphic(element: ReactElement) {
+  const png = await renderShareCard(element, size);
+  return new Response(new Uint8Array(png), {
+    headers: {
+      "content-type": "image/png",
+      "cache-control": "no-store",
+    },
   });
 }
 
@@ -71,7 +73,7 @@ function brand(icon: string | null) {
   );
 }
 
-function fallbackCard(mark: string, icon: string | null) {
+async function fallbackCard(mark: string, icon: string | null) {
   return graphic(
     shell(
       <div style={{ display: "flex", flexDirection: "column", flexGrow: 1 }}>
@@ -214,7 +216,7 @@ function centerStack(meter: number, favored: ScoutingAdvantage, upcoming: Direct
   );
 }
 
-function matchupCard(data: HeadToHeadReport, crestA: string | null, crestB: string | null, gender: "boys" | "girls", icon: string | null) {
+async function matchupCard(data: HeadToHeadReport, crestA: string | null, crestB: string | null, gender: "boys" | "girls", icon: string | null) {
   const left = data.team_a_stats;
   const right = data.team_b_stats;
   const upcoming = upcomingDirectMatch(data);
@@ -246,16 +248,27 @@ function sniff(bytes: Uint8Array): "image/png" | "image/jpeg" | null {
   return null;
 }
 
-async function loadCrest(url: string | null | undefined): Promise<string | null> {
-  if (!url || !/^https?:\/\//i.test(url)) return null;
+function clubIdFromLogo(url: string | null | undefined): string | null {
+  if (!url) return null;
   try {
-    const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(4000) });
+    const match = new URL(url).pathname.match(/\/logos\/([1-9]\d*)$/);
+    return match?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Stored 74px crest. The original file stays on /logos/{id}. This request does not resize. */
+async function loadCrest(api: string, url: string | null | undefined): Promise<string | null> {
+  const clubId = clubIdFromLogo(url);
+  if (!clubId) return null;
+  try {
+    const response = await fetch(`${api}/logos/${clubId}/card`, { cache: "no-store", signal: AbortSignal.timeout(4000) });
     if (!response.ok) return null;
     const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength < 24 || bytes.byteLength > 1_000_000) return null;
-    const mime = sniff(bytes);
-    if (!mime) return null;
-    return `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`;
+    if (bytes.byteLength < 24 || bytes.byteLength > 100_000) return null;
+    if (sniff(bytes) !== "image/png") return null;
+    return `data:image/png;base64,${Buffer.from(bytes).toString("base64")}`;
   } catch {
     return null;
   }
@@ -266,18 +279,21 @@ function teamId(value: string | null): string | null {
   return value;
 }
 
-async function loadAppIcon(): Promise<string | null> {
-  const paths = [join(process.cwd(), "public/app-icon.png"), join(process.cwd(), "web/public/app-icon.png")];
-  for (const path of paths) {
-    try {
-      const bytes = await readFile(path);
-      if (bytes.byteLength < 24) continue;
-      return `data:image/png;base64,${bytes.toString("base64")}`;
-    } catch {
-      continue;
-    }
+async function iconData(path: string): Promise<string | null> {
+  try {
+    const bytes = await readFile(/*turbopackIgnore: true*/ path);
+    if (bytes.byteLength < 24 || bytes.byteLength > 20_000) return null;
+    return `data:image/png;base64,${bytes.toString("base64")}`;
+  } catch {
+    return null;
   }
-  return null;
+}
+
+async function loadAppIcon(): Promise<string | null> {
+  return (
+    (await iconData(join(process.cwd(), "public/app-icon-28.png"))) ??
+    (await iconData(join(process.cwd(), "web/public/app-icon-28.png")))
+  );
 }
 
 export async function GET(request: NextRequest) {
@@ -288,22 +304,22 @@ export async function GET(request: NextRequest) {
   const conferenceOnly = request.nextUrl.searchParams.get("conferenceOnly");
   if (!teamA || !teamB || teamA === teamB) return fallbackCard(mark, icon);
   const conference = conferenceOnly === "1" || conferenceOnly === "true" ? "true" : "false";
-  const api = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+  const api = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
   try {
     const response = await fetch(`${api}/head-to-head?team_a_id=${teamA}&team_b_id=${teamB}&conference_only=${conference}`, { cache: "no-store" });
     if (!response.ok) return fallbackCard(mark, icon);
     const data = (await response.json()) as HeadToHeadReport;
     if (!data.team_a_stats?.name || !data.team_b_stats?.name || !data.scouting_report) return fallbackCard(mark, icon);
     const gender = request.nextUrl.searchParams.get("gender") === "girls" ? "girls" : "boys";
-    const [crestA, crestB] = await Promise.all([loadCrest(data.team_a_stats.logo_url), loadCrest(data.team_b_stats.logo_url)]);
+    const [crestA, crestB] = await Promise.all([loadCrest(api, data.team_a_stats.logo_url), loadCrest(api, data.team_b_stats.logo_url)]);
     try {
-      return matchupCard(data, crestA, crestB, gender, icon);
+      return await matchupCard(data, crestA, crestB, gender, icon);
     } catch (error) {
       rethrowNext(error);
-      return matchupCard(data, null, null, gender, icon);
+      return await matchupCard(data, null, null, gender, icon);
     }
   } catch (error) {
     rethrowNext(error);
-    return fallbackCard(mark, icon);
+    return await fallbackCard(mark, icon);
   }
 }

@@ -15,8 +15,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
-from app.database import engine
-from app.logos import PLACEHOLDER_LOGO, fetch_logo_bytes, sync_club_logos
+from app.database import engine, ensure_logo_columns
+from app.logos import PLACEHOLDER_LOGO, backfill_share_crests, fetch_logo_bytes, share_crest_png, sync_club_logos
 from app.main import app
 from app.models import Base, Club, ClubLogo, ScheduleTeam
 
@@ -36,6 +36,7 @@ FILED_CLUB = 910001451
 MISSING_CLUB = 910001452
 ARL_CLUB = 910001461
 NEXT_CLUB = 910001462
+SHARE_CLUB = 910001471
 ARL_LOGO = (
     "https://s3.amazonaws.com/images.totalglobalsports.com/PlayerForm/"
     "Thomas_Griffin_bee0acf7e2a84c378d3d08368546c844_ARL LOGO.png"
@@ -56,6 +57,7 @@ CLUB_IDS = (
     MISSING_CLUB,
     ARL_CLUB,
     NEXT_CLUB,
+    SHARE_CLUB,
 )
 
 
@@ -74,6 +76,7 @@ def _url(name: str) -> str:
 class LogoCopyTests(unittest.TestCase):
     def setUp(self) -> None:
         Base.metadata.create_all(engine)
+        ensure_logo_columns()
         self._cleanup()
 
     def tearDown(self) -> None:
@@ -115,6 +118,7 @@ class LogoCopyTests(unittest.TestCase):
             if row is None:
                 return None
             row.image_bytes = bytes(row.image_bytes)
+            row.share_png = bytes(row.share_png) if row.share_png is not None else None
             session.expunge(row)
             return row
 
@@ -323,6 +327,8 @@ class LogoCopyTests(unittest.TestCase):
         self.assertEqual(logo.headers["cache-control"], "public, max-age=604800")
         self.assertEqual(logo.headers["content-type"], "image/png")
         self.assertEqual(logo.content, png)
+        self.assertEqual(client.get(f"/logos/{FILED_CLUB}/card").status_code, 404)
+        self.assertIsNone(self._require(FILED_CLUB).share_png)
         self.assertEqual(missing_logo.status_code, 404)
         self.assertEqual(absent.status_code, 404)
         with Session(engine) as session:
@@ -383,6 +389,59 @@ class LogoCopyTests(unittest.TestCase):
         stored = self._require(NEXT_CLUB)
         self.assertEqual(stored.source_url, _url("next.png"))
         self.assertEqual(bytes(stored.image_bytes), _png())
+
+    def test_share_crest_is_stored_once_beside_the_original(self) -> None:
+        from io import BytesIO
+
+        from PIL import Image
+
+        source = _url("share-crest.png")
+        image = Image.new("RGBA", (200, 80), (20, 40, 180, 255))
+        original_file = BytesIO()
+        image.save(original_file, format="PNG")
+        original = original_file.getvalue()
+        with Session(engine) as session:
+            self._club(session, SHARE_CLUB, source, name="Probe Logo Share")
+            session.commit()
+        calls = self._sync([self._stored_club(SHARE_CLUB)], {source: original})
+        self.assertEqual(calls, [source])
+        stored = self._require(SHARE_CLUB)
+        self.assertEqual(bytes(stored.image_bytes), original)
+        self.assertIsNotNone(stored.share_png)
+        thumb = bytes(stored.share_png)
+        self.assertNotEqual(thumb, original)
+        self.assertTrue(thumb.startswith(b"\x89PNG"))
+        opened = Image.open(BytesIO(thumb))
+        self.assertLessEqual(opened.size[0], 74)
+        self.assertLessEqual(opened.size[1], 74)
+        self.assertEqual(max(opened.size), 74)
+
+        with TestClient(app) as client:
+            full = client.get(f"/logos/{SHARE_CLUB}")
+            card = client.get(f"/logos/{SHARE_CLUB}/card")
+        self.assertEqual(full.content, original)
+        self.assertEqual(full.headers["content-type"], "image/png")
+        self.assertEqual(card.status_code, 200)
+        self.assertEqual(card.headers["content-type"], "image/png")
+        self.assertEqual(card.content, thumb)
+
+        with Session(engine) as session:
+            row = session.get(ClubLogo, SHARE_CLUB)
+            assert row is not None
+            row.share_png = None
+            session.commit()
+        with Session(engine) as session:
+            backfill_share_crests(session)
+            session.commit()
+        restored = self._require(SHARE_CLUB)
+        self.assertEqual(bytes(restored.image_bytes), original)
+        self.assertIsNotNone(restored.share_png)
+        again = share_crest_png(original)
+        self.assertEqual(bytes(restored.share_png), again)
+        with Session(engine) as session:
+            filled_again = backfill_share_crests(session)
+            session.commit()
+        self.assertEqual(filled_again, 0)
 
     def _stored_club(self, club_id: int) -> Club:
         with Session(engine) as session:
