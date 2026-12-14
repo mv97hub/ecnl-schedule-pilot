@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Write a 74px share crest from bytes already stored on club_logo.
 
-Reads `image_bytes`. Does not download, and does not resize on a share
-request or when the API starts. Run once after the column is deployed:
+Reads `image_bytes` in batches of about 25. Does not download, and does not
+resize on a share request or when the API starts. Each batch is committed
+before the next, so a dropped shell keeps finished work.
 
-    python scripts/backfill_share_crests.py
+From the API directory:
 
-A logo that still has no small copy is drawn as initials on the share card.
+    python3 -u scripts/backfill_share_crests.py
+
+Prints `starting` before any database work, then `stored=<running total>`
+after each batch. A logo that still has no small copy is drawn as initials.
 The original file is left as it is.
 """
 
@@ -14,6 +18,8 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+
+print("starting", flush=True)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -25,11 +31,9 @@ def main() -> int:
     ensure_logo_columns()
     session = SessionLocal()
     try:
-        stored = backfill_share_crests(session)
-        session.commit()
+        backfill_share_crests(session)
     finally:
         session.close()
-    print(f"stored={stored}", flush=True)
     return 0
 
 

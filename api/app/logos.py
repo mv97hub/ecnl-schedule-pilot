@@ -37,6 +37,7 @@ _LEAGUE_MARKS = ("mls-next", "mls-crest", "mls_crest", "mlslogo")
 _MIN_LOGO_BYTES = 24
 _MAX_LOGO_BYTES = 1_000_000
 SHARE_CREST_PX = 74
+SHARE_BACKFILL_BATCH = 25
 
 router = APIRouter()
 
@@ -233,30 +234,48 @@ def _apply_club_logos(
             row.fetched_at = fetched_at
 
 
-def backfill_share_crests(session: Session) -> int:
+def backfill_share_crests(session: Session, *, batch_size: int = SHARE_BACKFILL_BATCH) -> int:
     """Write share_png from image_bytes already stored on club_logo.
 
     Does not download and does not run on a share request or on API startup.
-    `scripts/backfill_share_crests.py` calls this once. A row that already has
-    a thumbnail is skipped. A file that cannot be decoded stays null, and the
-    share card draws initials until a later save stores a small copy.
+    Club ids are read first. Image bytes are loaded for one batch of about 25
+    rows, then that batch is committed and expired so a dropped run keeps
+    finished work and does not hold the originals. Prints `stored=<running total>`
+    after each batch. A file that cannot be decoded stays null, and the share
+    card draws initials until a later save stores a small copy.
     """
 
-    ids = [int(club_id) for club_id in session.scalars(select(ClubLogo.club_id).where(ClubLogo.share_png.is_(None)))]
-    filled = 0
-    for club_id in ids:
-        row = session.get(ClubLogo, club_id)
-        if row is None or row.share_png is not None:
-            continue
-        png = share_crest_png(bytes(row.image_bytes))
-        if png is None:
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1")
+    ids = [
+        int(club_id)
+        for club_id in session.scalars(
+            select(ClubLogo.club_id).where(ClubLogo.share_png.is_(None)).order_by(ClubLogo.club_id)
+        )
+    ]
+    stored = 0
+    if not ids:
+        print(f"stored={stored}", flush=True)
+        return stored
+    for start in range(0, len(ids), batch_size):
+        chunk = ids[start : start + batch_size]
+        rows = list(session.scalars(select(ClubLogo).where(ClubLogo.club_id.in_(chunk))))
+        for row in rows:
+            if row.share_png is not None:
+                continue
+            body = bytes(row.image_bytes)
+            session.expire(row, ["image_bytes"])
+            png = share_crest_png(body)
+            del body
+            if png is None:
+                continue
+            row.share_png = png
+            stored += 1
+        session.commit()
+        for row in rows:
             session.expire(row)
-            continue
-        row.share_png = png
-        filled += 1
-        session.flush()
-        session.expire(row)
-    return filled
+        print(f"stored={stored}", flush=True)
+    return stored
 
 
 def sync_club_logos(
