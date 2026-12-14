@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 import unittest
+from contextlib import redirect_stdout
+from datetime import UTC, datetime
 from http.client import HTTPConnection, InvalidURL
+from io import BytesIO, StringIO
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
@@ -37,6 +42,9 @@ MISSING_CLUB = 910001452
 ARL_CLUB = 910001461
 NEXT_CLUB = 910001462
 SHARE_CLUB = 910001471
+BATCH_RED = 910001481
+BATCH_GREEN = 910001482
+BATCH_BLUE = 910001483
 ARL_LOGO = (
     "https://s3.amazonaws.com/images.totalglobalsports.com/PlayerForm/"
     "Thomas_Griffin_bee0acf7e2a84c378d3d08368546c844_ARL LOGO.png"
@@ -58,6 +66,9 @@ CLUB_IDS = (
     ARL_CLUB,
     NEXT_CLUB,
     SHARE_CLUB,
+    BATCH_RED,
+    BATCH_GREEN,
+    BATCH_BLUE,
 )
 
 
@@ -442,6 +453,105 @@ class LogoCopyTests(unittest.TestCase):
             filled_again = backfill_share_crests(session)
             session.commit()
         self.assertEqual(filled_again, 0)
+
+    def test_backfill_commits_each_batch_and_keeps_finished_work(self) -> None:
+        from PIL import Image
+
+        from app.logos import SHARE_BACKFILL_BATCH
+
+        self.assertEqual(SHARE_BACKFILL_BATCH, 25)
+        colors = {
+            BATCH_RED: (180, 0, 0, 255),
+            BATCH_GREEN: (0, 160, 0, 255),
+            BATCH_BLUE: (0, 0, 180, 255),
+        }
+        originals: dict[int, bytes] = {}
+        with Session(engine) as session:
+            for club_id, color in colors.items():
+                image = Image.new("RGBA", (120, 40), color)
+                file = BytesIO()
+                image.save(file, format="PNG")
+                body = file.getvalue()
+                originals[club_id] = body
+                self._club(session, club_id, _url(f"batch-{club_id}.png"), name=f"Probe Logo Batch {club_id}")
+                session.add(
+                    ClubLogo(
+                        club_id=club_id,
+                        source_url=_url(f"batch-{club_id}.png"),
+                        sha256="b" * 64,
+                        content_type="image/png",
+                        image_bytes=body,
+                        share_png=None,
+                        fetched_at=datetime.now(UTC),
+                    )
+                )
+            session.commit()
+
+        expired: list[tuple[int, list[str] | None]] = []
+        original_expire = Session.expire
+
+        def spy(self: Session, instance: object, attribute_names: list[str] | None = None) -> None:
+            if isinstance(instance, ClubLogo):
+                expired.append((int(instance.club_id), attribute_names))
+            original_expire(self, instance, attribute_names)
+
+        output = StringIO()
+        with patch.object(Session, "expire", spy), redirect_stdout(output):
+            with Session(engine) as session:
+                stored = backfill_share_crests(session, batch_size=2)
+        self.assertEqual(stored, 3)
+        self.assertEqual(output.getvalue().splitlines(), ["stored=2", "stored=3"])
+        for club_id, original in originals.items():
+            row = self._require(club_id)
+            self.assertEqual(bytes(row.image_bytes), original)
+            self.assertIsNotNone(row.share_png)
+            self.assertTrue(bytes(row.share_png).startswith(b"\x89PNG"))
+            self.assertIn((club_id, ["image_bytes"]), expired)
+            self.assertIn((club_id, None), expired)
+
+        with Session(engine) as session:
+            for club_id in colors:
+                row = session.get(ClubLogo, club_id)
+                assert row is not None
+                row.share_png = None
+            session.commit()
+
+        def disconnect(body: bytes) -> bytes | None:
+            if body == originals[BATCH_GREEN]:
+                raise RuntimeError("disconnected")
+            return share_crest_png(body)
+
+        with patch("app.logos.share_crest_png", disconnect):
+            with Session(engine) as session:
+                with self.assertRaises(RuntimeError):
+                    backfill_share_crests(session, batch_size=1)
+        self.assertIsNotNone(self._require(BATCH_RED).share_png)
+        self.assertIsNone(self._require(BATCH_GREEN).share_png)
+        self.assertIsNone(self._require(BATCH_BLUE).share_png)
+
+    def test_backfill_script_prints_starting_before_database_work(self) -> None:
+        script = Path(__file__).resolve().parents[1] / "scripts" / "backfill_share_crests.py"
+        env = os.environ.copy()
+        env.update(
+            {
+                "POSTGRES_USER": "ecnl",
+                "POSTGRES_PASSWORD": "ecnl",
+                "POSTGRES_HOST": "127.0.0.1",
+                "POSTGRES_PORT": "1",
+                "POSTGRES_DB": "ecnl",
+            }
+        )
+        result = subprocess.run(
+            [sys.executable, "-u", str(script)],
+            cwd=script.parent.parent,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(result.stdout.startswith("starting\n"), result.stdout)
+        self.assertNotIn("stored=", result.stdout)
 
     def _stored_club(self, club_id: int) -> Club:
         with Session(engine) as session:
