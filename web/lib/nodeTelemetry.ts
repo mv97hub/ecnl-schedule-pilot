@@ -7,6 +7,8 @@ import { registerOTel, type Configuration } from "@vercel/otel";
 
 import { cgroupCpuUsageSeconds } from "./cgroupCpu";
 import { cgroupLimitBytes, cgroupUsageBytes } from "./cgroupMemory";
+import { httpServerMetricAttributes } from "./httpRoute";
+import { setHttpRequestRecorder } from "./requestHook";
 import { ACTIVE_TRACEPARENT } from "./traceparent";
 
 const HTTP_METRIC_ATTRIBUTES = [
@@ -134,6 +136,19 @@ function installMemoryGauges(): void {
   });
 }
 
+/** Counts every HTTP request by route. Trace sampling does not drop this counter. */
+function installHttpRouteCounter(): void {
+  const meter = metrics.getMeter("premiergamedayhq-web");
+  const requests = meter.createCounter("http.server.request.count", {
+    description: "HTTP requests handled by the Next.js server",
+  });
+  setHttpRequestRecorder((sample) => {
+    const attributes = httpServerMetricAttributes(sample);
+    if (!attributes) return;
+    requests.add(1, attributes);
+  });
+}
+
 /** Starts traces and process memory and cgroup CPU export. The caller has already checked the endpoint. */
 export function startNodeTelemetry(): void {
   if (started) return;
@@ -187,4 +202,5 @@ export function startNodeTelemetry(): void {
   registerOTel(configuration);
   publishActiveTraceparent();
   installMemoryGauges();
+  installHttpRouteCounter();
 }
