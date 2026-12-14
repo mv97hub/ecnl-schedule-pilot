@@ -45,6 +45,8 @@ SHARE_CLUB = 910001471
 BATCH_RED = 910001481
 BATCH_GREEN = 910001482
 BATCH_BLUE = 910001483
+BATCH_BAD = 910001484
+BATCH_HUGE = 910001485
 ARL_LOGO = (
     "https://s3.amazonaws.com/images.totalglobalsports.com/PlayerForm/"
     "Thomas_Griffin_bee0acf7e2a84c378d3d08368546c844_ARL LOGO.png"
@@ -69,6 +71,8 @@ CLUB_IDS = (
     BATCH_RED,
     BATCH_GREEN,
     BATCH_BLUE,
+    BATCH_BAD,
+    BATCH_HUGE,
 )
 
 
@@ -454,12 +458,12 @@ class LogoCopyTests(unittest.TestCase):
             session.commit()
         self.assertEqual(filled_again, 0)
 
-    def test_backfill_commits_each_batch_and_keeps_finished_work(self) -> None:
+    def test_backfill_commits_one_logo_and_skips_a_file_it_cannot_read(self) -> None:
         from PIL import Image
+        from sqlalchemy import event, select
 
-        from app.logos import SHARE_BACKFILL_BATCH
+        from app.logos import SHARE_SKIPPED
 
-        self.assertEqual(SHARE_BACKFILL_BATCH, 25)
         colors = {
             BATCH_RED: (180, 0, 0, 255),
             BATCH_GREEN: (0, 160, 0, 255),
@@ -471,8 +475,10 @@ class LogoCopyTests(unittest.TestCase):
                 image = Image.new("RGBA", (120, 40), color)
                 file = BytesIO()
                 image.save(file, format="PNG")
-                body = file.getvalue()
-                originals[club_id] = body
+                originals[club_id] = file.getvalue()
+            originals[BATCH_BAD] = _png()
+            originals[BATCH_HUGE] = b"\x89PNG" + b"\x00" * (1_000_001 - 4)
+            for club_id, body in originals.items():
                 self._club(session, club_id, _url(f"batch-{club_id}.png"), name=f"Probe Logo Batch {club_id}")
                 session.add(
                     ClubLogo(
@@ -487,27 +493,73 @@ class LogoCopyTests(unittest.TestCase):
                 )
             session.commit()
 
-        expired: list[tuple[int, list[str] | None]] = []
-        original_expire = Session.expire
-
-        def spy(self: Session, instance: object, attribute_names: list[str] | None = None) -> None:
-            if isinstance(instance, ClubLogo):
-                expired.append((int(instance.club_id), attribute_names))
-            original_expire(self, instance, attribute_names)
-
         output = StringIO()
-        with patch.object(Session, "expire", spy), redirect_stdout(output):
-            with Session(engine) as session:
-                stored = backfill_share_crests(session, batch_size=2)
+        loaded: list[tuple[int, bytes | None, bool]] = []
+
+        def before_execute(conn, cursor, statement, parameters, context, executemany) -> None:  # noqa: ARG001
+            lowered = " ".join(statement.lower().split())
+            if "select" not in lowered or "octet_length" in lowered or "bytes" not in lowered:
+                return
+            values = list(parameters.values()) if isinstance(parameters, dict) else list(parameters or ())
+            if len(values) != 1:
+                return
+            club_id = int(values[0])
+            with Session(engine) as check:
+                marker = check.scalar(select(ClubLogo.share_png).where(ClubLogo.club_id == club_id))
+            loaded.append((club_id, bytes(marker) if marker is not None else None, f"club={club_id}\n" in output.getvalue() or output.getvalue().rstrip().endswith(f"club={club_id}")))
+
+        event.listen(engine, "before_cursor_execute", before_execute)
+        try:
+            with redirect_stdout(output):
+                with Session(engine) as session:
+                    stored = backfill_share_crests(session)
+        finally:
+            event.remove(engine, "before_cursor_execute", before_execute)
+
         self.assertEqual(stored, 3)
-        self.assertEqual(output.getvalue().splitlines(), ["stored=2", "stored=3"])
-        for club_id, original in originals.items():
+        lines = output.getvalue().splitlines()
+        self.assertEqual(
+            lines,
+            [
+                f"club={BATCH_RED}",
+                "stored=1",
+                f"club={BATCH_GREEN}",
+                "stored=2",
+                f"club={BATCH_BLUE}",
+                "stored=3",
+                f"club={BATCH_BAD}",
+                "stored=3",
+                f"club={BATCH_HUGE}",
+                "stored=3",
+            ],
+        )
+        loaded_ids = [club_id for club_id, _marker, _printed in loaded]
+        self.assertEqual(loaded_ids, [BATCH_RED, BATCH_GREEN, BATCH_BLUE, BATCH_BAD])
+        self.assertNotIn(BATCH_HUGE, loaded_ids)
+        for club_id, marker, printed in loaded:
+            self.assertEqual(marker, SHARE_SKIPPED)
+            self.assertTrue(printed, club_id)
+        for club_id in colors:
             row = self._require(club_id)
-            self.assertEqual(bytes(row.image_bytes), original)
-            self.assertIsNotNone(row.share_png)
+            self.assertEqual(bytes(row.image_bytes), originals[club_id])
             self.assertTrue(bytes(row.share_png).startswith(b"\x89PNG"))
-            self.assertIn((club_id, ["image_bytes"]), expired)
-            self.assertIn((club_id, None), expired)
+        for club_id in (BATCH_BAD, BATCH_HUGE):
+            self.assertEqual(self._require(club_id).share_png, SHARE_SKIPPED)
+        with TestClient(app) as client:
+            self.assertEqual(client.get(f"/logos/{BATCH_BAD}/card").status_code, 404)
+            self.assertEqual(client.get(f"/logos/{BATCH_HUGE}/card").status_code, 404)
+            self.assertEqual(client.get(f"/logos/{BATCH_HUGE}").content, originals[BATCH_HUGE])
+
+        loaded.clear()
+        event.listen(engine, "before_cursor_execute", before_execute)
+        try:
+            with redirect_stdout(StringIO()):
+                with Session(engine) as session:
+                    again = backfill_share_crests(session)
+        finally:
+            event.remove(engine, "before_cursor_execute", before_execute)
+        self.assertEqual(again, 0)
+        self.assertEqual(loaded, [])
 
         with Session(engine) as session:
             for club_id in colors:
@@ -521,13 +573,37 @@ class LogoCopyTests(unittest.TestCase):
                 raise RuntimeError("disconnected")
             return share_crest_png(body)
 
-        with patch("app.logos.share_crest_png", disconnect):
+        with patch("app.logos.share_crest_png", disconnect), redirect_stdout(StringIO()):
             with Session(engine) as session:
                 with self.assertRaises(RuntimeError):
-                    backfill_share_crests(session, batch_size=1)
-        self.assertIsNotNone(self._require(BATCH_RED).share_png)
-        self.assertIsNone(self._require(BATCH_GREEN).share_png)
+                    backfill_share_crests(session)
+        self.assertTrue(bytes(self._require(BATCH_RED).share_png).startswith(b"\x89PNG"))
+        self.assertEqual(self._require(BATCH_GREEN).share_png, SHARE_SKIPPED)
         self.assertIsNone(self._require(BATCH_BLUE).share_png)
+
+        seen: list[int] = []
+
+        def watch(conn, cursor, statement, parameters, context, executemany) -> None:  # noqa: ARG001
+            lowered = " ".join(statement.lower().split())
+            if "select" not in lowered or "octet_length" in lowered or "bytes" not in lowered:
+                return
+            values = list(parameters.values()) if isinstance(parameters, dict) else list(parameters or ())
+            if len(values) == 1:
+                seen.append(int(values[0]))
+
+        event.listen(engine, "before_cursor_execute", watch)
+        try:
+            with redirect_stdout(StringIO()):
+                with Session(engine) as session:
+                    resumed = backfill_share_crests(session)
+        finally:
+            event.remove(engine, "before_cursor_execute", watch)
+        self.assertEqual(resumed, 1)
+        self.assertIn(BATCH_BLUE, seen)
+        self.assertNotIn(BATCH_GREEN, seen)
+        self.assertNotIn(BATCH_HUGE, seen)
+        self.assertTrue(bytes(self._require(BATCH_BLUE).share_png).startswith(b"\x89PNG"))
+        self.assertEqual(self._require(BATCH_GREEN).share_png, SHARE_SKIPPED)
 
     def test_backfill_script_prints_starting_before_database_work(self) -> None:
         script = Path(__file__).resolve().parents[1] / "scripts" / "backfill_share_crests.py"

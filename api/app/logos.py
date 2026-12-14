@@ -18,7 +18,7 @@ from PIL import Image
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.database import engine, ensure_logo_columns, get_session
@@ -37,7 +37,8 @@ _LEAGUE_MARKS = ("mls-next", "mls-crest", "mls_crest", "mlslogo")
 _MIN_LOGO_BYTES = 24
 _MAX_LOGO_BYTES = 1_000_000
 SHARE_CREST_PX = 74
-SHARE_BACKFILL_BATCH = 25
+SHARE_CREST_MAX_PIXELS = 4_000_000
+SHARE_SKIPPED = b""
 
 router = APIRouter()
 
@@ -92,9 +93,12 @@ def drops_stored_crest(value: str | None) -> bool:
 def share_crest_png(body: bytes) -> bytes | None:
     """74px PNG for the share card. The stored original is left unchanged.
 
-    A file that is not a real image returns None. Callers keep the original bytes.
+    A file that is not a real image, or whose pixel count would blow up memory,
+    returns None. Callers keep the original bytes.
     """
 
+    previous_limit = Image.MAX_IMAGE_PIXELS
+    Image.MAX_IMAGE_PIXELS = SHARE_CREST_MAX_PIXELS
     try:
         with Image.open(BytesIO(body)) as image:
             frame = image.convert("RGBA")
@@ -104,6 +108,8 @@ def share_crest_png(body: bytes) -> bytes | None:
             png = out.getvalue()
     except Exception:
         return None
+    finally:
+        Image.MAX_IMAGE_PIXELS = previous_limit
     if len(png) < _MIN_LOGO_BYTES:
         return None
     return png
@@ -234,46 +240,55 @@ def _apply_club_logos(
             row.fetched_at = fetched_at
 
 
-def backfill_share_crests(session: Session, *, batch_size: int = SHARE_BACKFILL_BATCH) -> int:
+def backfill_share_crests(session: Session) -> int:
     """Write share_png from image_bytes already stored on club_logo.
 
     Does not download and does not run on a share request or on API startup.
-    Club ids are read first. Image bytes are loaded for one batch of about 25
-    rows, then that batch is committed and expired so a dropped run keeps
-    finished work and does not hold the originals. Prints `stored=<running total>`
-    after each batch. A file that cannot be decoded stays null, and the share
-    card draws initials until a later save stores a small copy.
+    One logo at a time. The club id is printed, and an empty share_png marker
+    is committed, before that logo's image_bytes are read. A file larger than
+    the crest limit is marked and not loaded. A file that cannot be decoded
+    keeps the empty marker, so the next run does not load it again. Each logo
+    is its own commit. Prints `stored=<running total>` after each logo. The
+    share card draws initials until a real small copy is stored.
     """
 
-    if batch_size < 1:
-        raise ValueError("batch_size must be at least 1")
-    ids = [
-        int(club_id)
-        for club_id in session.scalars(
-            select(ClubLogo.club_id).where(ClubLogo.share_png.is_(None)).order_by(ClubLogo.club_id)
-        )
-    ]
+    pending = list(
+        session.execute(
+            select(ClubLogo.club_id, func.octet_length(ClubLogo.image_bytes))
+            .where(ClubLogo.share_png.is_(None))
+            .order_by(ClubLogo.club_id)
+        ).all()
+    )
     stored = 0
-    if not ids:
+    if not pending:
         print(f"stored={stored}", flush=True)
         return stored
-    for start in range(0, len(ids), batch_size):
-        chunk = ids[start : start + batch_size]
-        rows = list(session.scalars(select(ClubLogo).where(ClubLogo.club_id.in_(chunk))))
-        for row in rows:
-            if row.share_png is not None:
-                continue
-            body = bytes(row.image_bytes)
-            session.expire(row, ["image_bytes"])
-            png = share_crest_png(body)
-            del body
-            if png is None:
-                continue
-            row.share_png = png
-            stored += 1
+    for club_id, size in pending:
+        club_id = int(club_id)
+        print(f"club={club_id}", flush=True)
+        marked = session.execute(
+            update(ClubLogo)
+            .where(ClubLogo.club_id == club_id, ClubLogo.share_png.is_(None))
+            .values(share_png=SHARE_SKIPPED)
+        )
         session.commit()
-        for row in rows:
-            session.expire(row)
+        if marked.rowcount != 1:
+            print(f"stored={stored}", flush=True)
+            continue
+        length = int(size or 0)
+        png: bytes | None = None
+        if _MIN_LOGO_BYTES <= length <= _MAX_LOGO_BYTES:
+            body = session.scalar(select(ClubLogo.image_bytes).where(ClubLogo.club_id == club_id))
+            session.expire_all()
+            try:
+                png = share_crest_png(bytes(body)) if body else None
+            finally:
+                del body
+        if png is not None:
+            session.execute(update(ClubLogo).where(ClubLogo.club_id == club_id).values(share_png=png))
+            session.commit()
+            stored += 1
+        session.expire_all()
         print(f"stored={stored}", flush=True)
     return stored
 
@@ -327,12 +342,18 @@ def copy_club_logos() -> None:
 
 @router.get("/logos/{club_id}/card")
 def club_logo_card(club_id: int, session: Annotated[Session, Depends(get_session)]) -> Response:
-    """Stored 74px PNG. Missing thumbnails are not resized on this request."""
+    """Stored 74px PNG. Missing thumbnails are not resized on this request.
 
-    row = session.get(ClubLogo, club_id)
-    if row is None or club_id < 1 or not row.share_png:
+    Reads share_png only. An empty marker means the original was skipped, and
+    this request does not load image_bytes.
+    """
+
+    if club_id < 1:
         raise HTTPException(status_code=404, detail="Logo not found")
-    return Response(content=bytes(row.share_png), media_type="image/png", headers={"Cache-Control": LOGO_CACHE_CONTROL})
+    share_png = session.scalar(select(ClubLogo.share_png).where(ClubLogo.club_id == club_id))
+    if not share_png:
+        raise HTTPException(status_code=404, detail="Logo not found")
+    return Response(content=bytes(share_png), media_type="image/png", headers={"Cache-Control": LOGO_CACHE_CONTROL})
 
 
 @router.get("/logos/{club_id}")
